@@ -271,3 +271,9 @@ Theo yêu cầu: kết quả paired-polish gắn với nguyên văn/revision; gi
 - Dùng chung LanguageEngine và bộ đọc với worker local. OCI giữ một bộ TXT có thứ tự trong một profile SHA-256. Ghi ứng viên trên cùng volume, kiểm byte/UTF-8 và dựng chỉ mục trước khi đổi profile; khôi phục từ đĩa khi service khởi động.
 - Máy chủ được bật bằng origin HTTPS tường minh. Dùng mTLS với CA thiết bị riêng và Origin/CSP chính xác. App có máy chủ yêu cầu chọn đích; lỗi server giữ nguyên đích. Reader Bản gốc giữ nội dung nguồn và tiêu đề có sẵn, không khởi chạy Convert.
 - Chưa cấp hoặc phát hành OCI/Pages. Hạn mức, file triển khai, bằng chứng và giới hạn ở private-novel/docs/OCI-CONVERT.md.
+<<<<<<< HEAD
+=======
+
+## 11/11/2026 — Cache chỉ mục từ điển local đã đóng gói
+Giữ TXT hiện có trong DB chính làm nguồn chuẩn; lưu packed index dẫn xuất trong IndexedDB riêng để không đổi schema/backup/cloud và chỉ bật tại language Worker local. Cache theo format + SHA-256 + updatedAt, có thể dựng lại; phạm vi `vp`/`hanviet`, Name dictionaries vẫn là Map do reference conversion duyệt chúng. Chi tiết, nguồn tham khảo, kiểm tra và giới hạn: `private-novel/docs/DICTIONARY-PACKED-CACHE.md`.
+>>>>>>> 6edf930 (Update current Private Novel code and docs)

@@ -57,7 +57,11 @@
 - Với HTTP/Worker/gateway: thêm ca request/response đúng ranh giới runtime bị đổi; mock/unit không thay thế kiểm tra runtime đó. Smoke online vẫn dùng dữ liệu tổng hợp cô lập cloud; không lấy dữ liệu người dùng làm fixture hoặc âm thầm ghi thật để thử.
 - Từ private-novel: `npm.cmd test -- tests/<file>.test.ts`; `npm.cmd run build`; `npm.cmd run test:e2e -- e2e/<spec>.spec.ts --workers=4 --reporter=line`.
 - Dùng npm test, npm run test:watch hoặc npm run test:e2e để mỗi lượt có thư mục tạm riêng, được dọn khi runner kết thúc. Trên Windows dùng đường dẫn ngắn dưới .dsh-tmp/t. Xem cách xử lý lượt bị tắt cưỡng bức trong private-novel/scripts/README.md.
+<<<<<<< HEAD
 - Giữ log fail; known bugs dùng it.fails với invariant đúng, unexpected pass cần review trước bỏ fails. Phân biệt automated/layout với Android thật; build không phải deploy. Deploy khi được yêu cầu/đã được phép, smoke bằng dữ liệu tổng hợp cô lập cloud.
+=======
+- Giữ log fail; known bugs dùng it.fails với invariant đúng, unexpected pass cần review trước bỏ fails. Phân biệt automated/layout với Android thật; build không phải deploy. Mặc định deploy thay đổi ứng dụng sau khi kiểm tra đạt, rồi xác minh production bằng dữ liệu tổng hợp cô lập cloud. Tuân theo yêu cầu hoãn deploy của người dùng nếu có.
+>>>>>>> 6edf930 (Update current Private Novel code and docs)
 - Chỉ báo hoàn thành khi có bằng chứng theo nghiệm thu; phân biệt unit/build/runtime/ảnh/deploy và ghi rõ giới hạn như Android mô phỏng, AI upstream giả lập hoặc chưa xác minh dữ liệu thật.
 
 ## Bàn giao

@@ -32,6 +32,11 @@ export interface AiTranslateClientRequest {
 /** Safe lease evidence returned by the server: identifiers only, never credential material. */
 export interface AiLeaseInfo {requestId:string;leaseIdHash:string;keySlot?:number;keysAvailable?:number;freeKeys?:number}
 export interface AiTranslateClientResponse extends AiHanAudits {
+<<<<<<< HEAD
+=======
+  /** Actual models in an assembled Convert polish result when they differ. */
+  polishModels?: string[];
+>>>>>>> 6edf930 (Update current Private Novel code and docs)
   polishTerms?:PolishTerm[];
   polishSkipped?:SkippedPolishPart[];
   polishFallback?:PolishFallbackRange[];
