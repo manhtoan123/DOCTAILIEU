@@ -126,6 +126,11 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
     await checkDevice(context);
 
     if(cached&&catalog.publicAccess!==cached.publicAccess){
+      await db.transaction('rw',db.settings,async()=>{
+        await checkDevice(context);
+        await db.settings.delete(catalogCacheKey());
+      });
+      if(!catalog.publicAccess)onAccessLoss?.();
       catalog=await observe(readCloudCatalog(context));
       await checkDevice(context);
     }

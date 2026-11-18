@@ -365,6 +365,7 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
           });
         }
         // Full catalog fetch without rev in private mode
+        expect(await db.settings.get('cloud-public-catalog:v1:https://example.test')).toBeUndefined();
         return new Response(JSON.stringify({books: [bookPrivate], cursor: null, revision: 10}), {
           status: 200,
           headers: {'Content-Type': 'application/json'},
