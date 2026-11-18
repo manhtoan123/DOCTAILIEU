@@ -323,21 +323,124 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     expect(await db.settings.get('cloud-public-catalog:v1:https://example.test')).toBeUndefined();
   });
 
-  it('updates publicAccess from server headers and evicts cache when unchanged response changes to private', async () => {
-    const book1: CloudBook = {
+  it('handles public->private transition when server returns unchanged: discards cache, fetches full private catalog once, evicts public cache, does not repeat', async () => {
+    const bookPublic: CloudBook = {
       id: '00000000-0000-4000-8000-000000000001',
-      title: 'Book One',
+      title: 'Public Book',
+      sha256: 'a'.repeat(64),
+      bytes: 100,
+      updatedAt: 1000,
+    };
+    const bookPrivate: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000002',
+      title: 'Private Book',
+      sha256: 'b'.repeat(64),
+      bytes: 200,
+      updatedAt: 2000,
+    };
+
+    // Pre-seed cache as public with revision 10
+    await db.settings.put({
+      key: 'cloud-public-catalog:v1:https://example.test',
+      value: {
+        books: [bookPublic],
+        publicAccess: true,
+        revision: 10,
+      },
+    });
+
+    const requestsMade: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      requestsMade.push(path);
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path === '/api/cloud/deletions') return Response.json({ids: [], cursor: null});
+      if (path.startsWith('/api/cloud/books')) {
+        const url = new URL(path, 'https://example.test');
+        const rev = url.searchParams.get('rev');
+        if (rev === '10') {
+          // Unchanged response in private mode (no X-Library-Access: public)
+          return new Response(JSON.stringify({unchanged: true, revision: 10}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          });
+        }
+        // Full catalog fetch without rev in private mode
+        return new Response(JSON.stringify({books: [bookPrivate], cursor: null, revision: 10}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json'},
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    // First refresh: switches from public to private
+    const result1 = await refreshCloudCatalog();
+    expect(result1.publicAccess).toBe(false);
+    // MUST NOT return cached bookPublic! Must return full private catalog
+    expect(result1.books).toEqual([bookPrivate]);
+
+    // Verify requests made: 1) books?rev=10, 2) books (full reload without rev), 3) deletions
+    expect(requestsMade.filter(r => r.startsWith('/api/cloud/books'))).toEqual([
+      '/api/cloud/books?rev=10',
+      '/api/cloud/books',
+    ]);
+    expect(requestsMade).toContain('/api/cloud/deletions');
+
+    // Public cache in IndexedDB must be evicted (not stored for private mode)
+    expect(await db.settings.get('cloud-public-catalog:v1:https://example.test')).toBeUndefined();
+
+    // Second refresh: cache was evicted, so client simply performs a standard full fetch without cached rev
+    requestsMade.length = 0;
+    const result2 = await refreshCloudCatalog();
+    expect(result2.publicAccess).toBe(false);
+    expect(result2.books).toEqual([bookPrivate]);
+    // Does not call books?rev=10 because cache is gone; fetches books without rev directly
+    expect(requestsMade.filter(r => r.startsWith('/api/cloud/books'))).toEqual(['/api/cloud/books']);
+  });
+
+  it('handles private->public transition when server returns unchanged: discards cache, fetches full public catalog once, saves cache, does not repeat', async () => {
+    const bookPrivate: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000002',
+      title: 'Private Book',
+      sha256: 'b'.repeat(64),
+      bytes: 200,
+      updatedAt: 2000,
+    };
+    const bookPublic: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Public Book',
       sha256: 'a'.repeat(64),
       bytes: 100,
       updatedAt: 1000,
     };
 
-    // First request: public access, cache saved with publicAccess: true
+    // Pre-seed cache with publicAccess: false and revision 10
+    await db.settings.put({
+      key: 'cloud-public-catalog:v1:https://example.test',
+      value: {
+        books: [bookPrivate],
+        publicAccess: false,
+        revision: 10,
+      },
+    });
+
+    const requestsMade: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      requestsMade.push(path);
       if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
       if (path === '/api/cloud/deletions') return Response.json({ids: [], cursor: null});
       if (path.startsWith('/api/cloud/books')) {
-        return new Response(JSON.stringify({books: [book1], cursor: null, revision: 10}), {
+        const url = new URL(path, 'https://example.test');
+        const rev = url.searchParams.get('rev');
+        if (rev === '10') {
+          // Server is in public mode, returns unchanged
+          return new Response(JSON.stringify({unchanged: true, revision: 10}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+          });
+        }
+        // Full catalog fetch without rev in public mode
+        return new Response(JSON.stringify({books: [bookPublic], cursor: null, revision: 10}), {
           status: 200,
           headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
         });
@@ -345,35 +448,32 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
       return Response.json({error: 'not_found'}, {status: 404});
     }));
 
+    // First refresh: transitions from private to public
     const result1 = await refreshCloudCatalog();
     expect(result1.publicAccess).toBe(true);
-    const cached1 = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+    // MUST NOT return cached bookPrivate! Must return full public catalog
+    expect(result1.books).toEqual([bookPublic]);
+
+    // Check that public cache is now updated and saved in IndexedDB
+    const savedCache = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
       books: CloudBook[];
       publicAccess: boolean;
       revision: number;
     };
-    expect(cached1.publicAccess).toBe(true);
+    expect(savedCache).toBeDefined();
+    expect(savedCache.publicAccess).toBe(true);
+    expect(savedCache.books).toEqual([bookPublic]);
+    expect(savedCache.revision).toBe(10);
 
-    // Second request: revision unchanged (10), but connection switches to private (no X-Library-Access: public header)
-    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
-      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
-      if (path.startsWith('/api/cloud/books')) {
-        return new Response(JSON.stringify({unchanged: true, revision: 10}), {
-          status: 200,
-          headers: {'Content-Type': 'application/json'}, // Not public
-        });
-      }
-      return Response.json({error: 'not_found'}, {status: 404});
-    }));
-
+    // Second refresh: now cached.publicAccess === true matches catalog.publicAccess === true
+    // Server returns unchanged, client reuses cache without full refetch!
+    requestsMade.length = 0;
     const result2 = await refreshCloudCatalog();
-    // Must NOT use stale cached.publicAccess (true), but reflect private state
-    expect(result2.publicAccess).toBe(false);
-    expect(result2.books).toEqual([book1]);
-
-    // Cache should be evicted because catalog is no longer public
-    const cached2 = await db.settings.get('cloud-public-catalog:v1:https://example.test');
-    expect(cached2).toBeUndefined();
+    expect(result2.publicAccess).toBe(true);
+    expect(result2.books).toEqual([bookPublic]);
+    // Single request to books?rev=10, no deletions, no full reload!
+    expect(requestsMade.filter(r => r.startsWith('/api/cloud/books'))).toEqual(['/api/cloud/books?rev=10']);
+    expect(requestsMade).not.toContain('/api/cloud/deletions');
   });
 
   it('fails safely without corrupting cache or exposing deleted books when deletions request fails during catalog change', async () => {

@@ -122,18 +122,15 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
   }
   try{
     const cached=await readCachedCatalogEntry();
-    const catalog=await observe(readCloudCatalog(context,cached?.revision));
+    let catalog=await observe(readCloudCatalog(context,cached?.revision));
     await checkDevice(context);
 
+    if(cached&&catalog.publicAccess!==cached.publicAccess){
+      catalog=await observe(readCloudCatalog(context));
+      await checkDevice(context);
+    }
+
     if(catalog.unchanged&&cached){
-      if(!catalog.publicAccess){
-        try{
-          await db.transaction('rw',db.settings,async()=>{
-            await checkDevice(context);
-            await db.settings.delete(catalogCacheKey());
-          });
-        }catch(error){if(error instanceof CloudRequestError)throw error;}
-      }
       return {books:cached.books,publicAccess:catalog.publicAccess};
     }
 
