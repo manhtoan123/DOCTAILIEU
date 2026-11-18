@@ -148,7 +148,7 @@ describe('3.2 AI Log Keyset Pagination (handleAiLogs)', () => {
     }
   });
 
-  it('correctly parses cursors with multiple underscores and colons in ID, and handles page boundary when all rows share identical started_at', async () => {
+  it('correctly parses cursors splitting at first underscore, and handles page boundary when all rows share identical started_at', async () => {
     const {sqlite, env} = setupPaginationDb();
     const fixedTime = Date.now() - 10_000;
 
@@ -157,14 +157,11 @@ describe('3.2 AI Log Keyset Pagination (handleAiLogs)', () => {
       VALUES (?, 'request', ?, ?, ?, 'success', 1, ?)
     `);
 
-    // Insert 60 rows all having IDENTICAL started_at = fixedTime, with realistic and complex IDs containing ':' and '_'
+    // Insert 60 rows all having IDENTICAL started_at = fixedTime, with realistic IDs (request:<uuid>)
     const insertedIds: string[] = [];
     for (let i = 0; i < 60; i++) {
-      // Real format: request:<uuid>, plus stress test containing underscores and multiple colons
       const uuid = crypto.randomUUID();
-      const id = i % 2 === 0
-        ? `request:${uuid}`
-        : `request:sub_work_${i}_tag:${uuid}`;
+      const id = `request:${uuid}`;
       insertedIds.push(id);
       const eventJson = JSON.stringify({
         id,

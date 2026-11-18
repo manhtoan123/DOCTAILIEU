@@ -16,7 +16,7 @@ const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'
 export function readAiLogEvent(value:unknown,now=Date.now(),client=false):AiLogEvent|undefined{
  if(!object(value)||Object.keys(value).some(key=>!fields.has(key)))return;
  const v=value;if(v.kind!=='request'&&v.kind!=='chapter'||client&&v.kind!=='chapter')return;
- if(typeof v.id!=='string'||!new RegExp(`^${v.kind}:[a-zA-Z0-9_:-]{1,128}$`).test(v.id))return;
+ if(typeof v.id!=='string'||!new RegExp(`^${v.kind}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`).test(v.id))return;
  if(!integer(v.startedAt,now-retentionMs,now+300000)||!integer(v.updatedAt,v.startedAt,now+300000)||!integer(v.durationMs,0,2147483647)||!integer(v.sourceChars,0,128000)||!integer(v.attempts,1,100000))return;
  if(!['success','error','cancelled','cache'].includes(String(v.status))||v.kind==='request'&&v.status==='cache'||typeof v.model!=='string'||!models.has(v.model))return;
  if(v.errorCode!==undefined&&(typeof v.errorCode!=='string'||!AI_LOG_ERROR_CODES.has(v.errorCode)))return;
