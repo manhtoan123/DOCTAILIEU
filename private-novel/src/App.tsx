@@ -116,7 +116,9 @@ export default function App(){
       do{
         catalogAgain.current=false;
         try{
-          const catalog=await refreshCloudCatalog(clearCloudCatalog);
+          const catalog=await refreshCloudCatalog(clearCloudCatalog,visibleIds=>{
+            if(catalogGeneration.current===generation)setCloudBooks(books=>books.filter(book=>visibleIds.has(book.id)));
+          });
           if(catalogGeneration.current!==generation||catalogAgain.current)continue;
           setCloudBooks(catalog.books);setPublicMode(catalog.publicAccess);setCloudLoaded(true);setCatalogCached(false);setCloudError('');
           catalogFetchedAt.current=Date.now();

@@ -520,8 +520,9 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
       return Response.json({error: 'not_found'}, {status: 404});
     }));
 
-    // Calling refreshCloudCatalog must fail (throw) rather than returning unfiltered books
-    await expect(refreshCloudCatalog()).rejects.toThrow();
+    const onDeletionsError=vi.fn();
+    await expect(refreshCloudCatalog(undefined,onDeletionsError)).rejects.toThrow();
+    expect(onDeletionsError).toHaveBeenCalledWith(new Set([incomingBook.id]));
 
     // The existing cache must remain completely untouched (not overwritten by unfiltered incomingBook)
     const preservedCache = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {

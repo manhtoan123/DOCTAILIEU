@@ -112,7 +112,7 @@ export async function readCachedCloudCatalog():Promise<CloudBook[]|undefined>{
   }catch{return undefined;}
 }
 
-export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books:CloudBook[];publicAccess:boolean}>{
+export async function refreshCloudCatalog(onAccessLoss?:()=>void,onDeletionsError?:(visibleIds:ReadonlySet<string>)=>void):Promise<{books:CloudBook[];publicAccess:boolean}>{
   const context={token:await getCloudDeviceToken()};
   function observe<T>(task:Promise<T>):Promise<T>{
     return task.catch(error=>{
@@ -139,7 +139,13 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
       return {books:cached.books,publicAccess:catalog.publicAccess};
     }
 
-    const deletions=await observe(readDeletedCloudBooks(context));
+    const deletions=await observe(readDeletedCloudBooks(context)).catch(async error=>{
+      if(!(error instanceof CloudRequestError&&error.kind==='access')){
+        await checkDevice(context);
+        onDeletionsError?.(new Set(catalog.books.map(book=>book.id)));
+      }
+      throw error;
+    });
     await checkDevice(context);
 
     const books=catalog.books.filter(book=>!deletions.has(book.id));
