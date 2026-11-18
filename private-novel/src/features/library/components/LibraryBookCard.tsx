@@ -12,6 +12,7 @@ interface LibraryBookCardProps {
   index: number;
   displayTitle: string;
   isLocal: boolean;
+  canEdit?: boolean;
   deletedOnCloud: boolean;
   opening: boolean;
   onOpenDetails: () => void;
@@ -32,6 +33,7 @@ export function LibraryBookCard({
   index,
   displayTitle,
   isLocal,
+  canEdit=isLocal,
   deletedOnCloud,
   opening,
   onOpenDetails,
@@ -83,7 +85,7 @@ export function LibraryBookCard({
           <NavigationLink className="text-button" disabled={opening} href={readerRoutePath({kind:'read',bookId:book.id})} onNavigate={onRead}>
             Mở sách →
           </NavigationLink>
-          {!onToggle&&!hideActions&&<BookActions id={book.id} title={displayTitle||book.title} editable={isLocal} disabled={opening} onEdit={onEdit} onRemove={onRemove}/>}
+          {!onToggle&&!hideActions&&<BookActions id={book.id} title={displayTitle||book.title} editable={canEdit} disabled={opening} onEdit={onEdit} onRemove={onRemove}/>}
         </div>
       </div>
     </article>

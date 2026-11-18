@@ -33,3 +33,17 @@ Kiểm chứng: 67 ca engine/kho/Worker, 19 ca compact cloud snapshot và Album 
 Đã deploy Pages `7d654427` và Worker Convert `4d446a93`. Bundle production `index-Cxd09fhi.js` khớp SHA bản build; smoke production 2/2 trên Edge desktop và Pixel 7 mô phỏng, chặn API và dùng dữ liệu mẫu. Không thay schema hay ghi dữ liệu cloud. Client cũ từ chối giá trị rỗng; cần tải lại trang và lưu ý khi rollback sau khi kho đã có mục rỗng.
 
 Full trước sửa cuối: 2.789 pass / 46 fail / 7 skip. Ca Reader từ chối chỉ khoảng trắng đã được giữ lại và kiểm lại 36/36 ca Reader; không chạy lại toàn bộ suite. Log: `.dsh-tmp/name-empty/`.
+
+## Nhãn Convert trong Kho Name
+
+Kho Name sắp xếp danh sách theo nhãn Album/truyện đã Convert, ưu tiên tiêu đề hiển thị đã lưu của truyện và dùng lại ConvertedTitle của Tủ sách cho nhãn chữ Hán. Khi chưa có kết quả Convert, nhãn lấy tên hiện có. Giá trị option vẫn trỏ đúng mã Album/truyện gốc, kể cả Album có nhiều series. Tham khảo cách tách khóa và nhãn của [React Aria Select](https://github.com/adobe/react-spectrum/blob/main/packages/react-aria-components/src/Select.tsx).
+
+Build đạt, preview 2/2 và production 2/2 trên Edge desktop và Android mô phỏng. Dữ liệu mẫu xác nhận hai series cùng Album giữ đúng phạm vi và chọn được truyện ngoài Album bằng tên Convert. Pages aeb52b14, rollback 381cf948. Log .dsh-tmp/name-convert-label-*.log.
+
+## Name chung 2 trong Cài đặt
+
+Tab Name chung 2 đọc và chỉnh đúng file từ điển Names2 hiện có. Chỉnh sửa dùng cập nhật dictionary và đồng bộ blob theo SHA đã có. Names chung cũ trong Reader và Name riêng giữ nguồn lưu riêng. Convert ưu tiên Name của truyện hoặc Album, rồi đến Names2 và Names trong các lớp từ điển. Truyện trong Album hiện thêm số mục lưu riêng trực tiếp để phân biệt với danh sách của cả Album. Các mục đã lưu được giữ nguyên.
+
+Tham khảo [Dexie transaction](https://github.com/dexie/Dexie.js/wiki/Dexie.transaction%28%29/5ccb592d721f661a1d3a634c697f37b2f3659903). Áp dụng giao dịch hiện có cho bản ghi từ điển và dữ liệu đồng bộ. Nếu ô Names2 đang chứa file đại từ kiểu cũ, thao tác sửa báo rõ để giữ an toàn dữ liệu.
+
+Build đạt, Name/Album/sync 59/59, unit dialog 3/3, preview và production mỗi nơi 2/2 trên Edge desktop/Android mô phỏng với cloud giả lập. Full 2823 đạt, 41 lỗi, 7 bỏ qua trước khi sửa hai assertion cũ về mục Tiếng Anh. Hai ca đó chạy lại đạt; 39 lỗi còn lại đối chiếu trùng baseline txt-parts-full.log. Chưa đối chiếu 13 mục thật trên thiết bị. Pages a9c17b4b (rollback 9654f841). Log .dsh-tmp/names2-*.log.

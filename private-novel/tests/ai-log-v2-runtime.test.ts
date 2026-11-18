@@ -2,6 +2,7 @@ import {build} from 'esbuild';
 import {readFile} from 'node:fs/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {expect,it} from 'vitest';
+import {unstable_splitSqlQuery} from 'wrangler';
 import {AI_LOG_CONTEXT_HEADER,type AiLogEvent,type AiLogResponse} from '../src/shared/types/ai-log';
 const origin='https://synthetic.example',workId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',epoch='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const trace={workId,partPath:'0',purpose:'foreground',initialPurpose:'prewarm',fallbackIndex:1} as const;
@@ -9,7 +10,10 @@ async function fixture(outboundService?:(request:Request)=>Promise<Response>){
  const bundle=await build({stdin:{contents:`import worker from './server/ai-worker';import {handleAiLogs} from './server/ai-log';export default {fetch(r,e,c){return new URL(r.url).pathname.endsWith('/logs')?handleAiLogs(r,e):worker.fetch(r,e,c)}}`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'browser'});
  const runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-01-01',d1Databases:['DB'],bindings:{PUBLIC_LIBRARY:'1',GEMINI_API_KEYS:JSON.stringify(['synthetic-v2-alpha','synthetic-v2-beta'])},...(outboundService?{outboundService}:{})}));
  const db=await runtime.getD1Database('DB');
- for(const name of ['0006_ai_keys.sql','0008_ai_key_health.sql','0016_ai_log.sql','0017_ai_key_model_blocks.sql']){const sql=(await readFile('migrations/'+name,'utf8')).replace(/--[^\n]*/g,'');for(const statement of sql.split(';').filter(s=>s.trim()))await db.prepare(statement).run();}
+ for(const name of ['0006_ai_keys.sql','0008_ai_key_health.sql','0016_ai_log.sql','0017_ai_key_model_blocks.sql','0020_ai_log_count.sql']){
+  const sql=await readFile('migrations/'+name,'utf8');
+  await db.batch(unstable_splitSqlQuery(sql).map(statement=>db.prepare(statement)));
+ }
  const get=async()=>await (await runtime.dispatchFetch(origin+'/api/ai/logs')).json() as AiLogResponse;
  const post=(body:unknown)=>runtime.dispatchFetch(origin+'/api/ai/logs',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
  return {runtime,db,get,post};

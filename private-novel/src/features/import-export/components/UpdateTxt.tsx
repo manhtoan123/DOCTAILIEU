@@ -1,7 +1,9 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type DragEvent} from 'react';
 import {prepareTxtAppend,commitTxtAppend,discardAppendPreview,appendEligibleChapters,type AppendPreview,type AppendMode} from '../services/chapter-append';
 import {textEncodingLabel} from '../services/text-encoding';
-import {ChapterLimit,validChapterLimit} from './ChapterSplitPreview';
+import ChapterSplitPreview,{ChapterLimit,validChapterLimit} from './ChapterSplitPreview';
+import {ORIGINAL_TXT_DRAG_TYPE,readOriginalTxtForPreview,exportOriginalTxt} from '../services/original-txt-preview';
+import {txtProgressFraction,txtPhaseLabel} from '../services/txt-import-progress';
 import UpdateTxtPreview from './UpdateTxtPreview';
 import '../styles/txt-update.css';
 export function UpdateTxt({bookId}:{bookId:string}){
@@ -9,6 +11,7 @@ export function UpdateTxt({bookId}:{bookId:string}){
  const [selected,setSelected]=useState<string[]>([]);
  const fileInput=useRef<HTMLInputElement>(null);
  const [mode,setMode]=useState<AppendMode>('full');
+ const [original,setOriginal]=useState<File>();
  const controller=useRef<AbortController|undefined>(undefined),current=useRef<AppendPreview|undefined>(undefined),alive=useRef(true);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort();if(current.current)void discardAppendPreview(current.current);};},[bookId]);
  const clear=async()=>{const previous=current.current;current.current=undefined;if(alive.current)setPreview(undefined);if(previous)await discardAppendPreview(previous);};
@@ -25,7 +28,48 @@ export function UpdateTxt({bookId}:{bookId:string}){
  };
  const eligible=preview?appendEligibleChapters(preview):[];
  const step=preview?2:file?1:0;
- return <details className="panel txt-update"><summary>Cập nhật chương từ file TXT</summary>
+ const acceptsOriginal=(event:DragEvent)=>!busy&&!preview&&!original&&event.dataTransfer.types.includes(ORIGINAL_TXT_DRAG_TYPE);
+ async function dropOriginal(event:DragEvent<HTMLDetailsElement>){
+  if(!event.dataTransfer.types.includes(ORIGINAL_TXT_DRAG_TYPE))return;
+  event.preventDefault();
+  if(!acceptsOriginal(event))return;
+  const [dragBookId,sourceId,extra]=event.dataTransfer.getData(ORIGINAL_TXT_DRAG_TYPE).split(':');
+  if(dragBookId!==bookId||!sourceId||extra!==undefined)return;
+  event.currentTarget.open=true;
+  const stop=new AbortController();controller.current=stop;setBusy(true);setMessage('Đang đọc file TXT gốc…');
+  try{
+   const next=await readOriginalTxtForPreview(bookId,sourceId,stop.signal);
+   if(alive.current&&!stop.signal.aborted){setOriginal(next);setMessage('');}
+  }catch(error){
+   if(alive.current)setMessage(stop.signal.aborted?'Đã hủy xem trước.':error instanceof Error?error.message:'Không đọc được file gốc.');
+  }finally{if(alive.current)setBusy(false);}
+ }
+ return <details className="panel txt-update" onDragOver={event=>{
+  if(acceptsOriginal(event)){event.preventDefault();event.dataTransfer.dropEffect='copy';}
+ }} onDrop={event=>void dropOriginal(event)}><summary>Cập nhật chương từ file TXT</summary>
+  {original?<OriginalTxtSplitPreview file={original} busy={busy} message={message}
+   onClose={()=>{setOriginal(undefined);setMessage('');}}
+   onCancel={()=>controller.current?.abort()}
+   onDownload={async(pattern,maxChars)=>{
+    if(busy)return;
+    const stop=new AbortController();controller.current=stop;
+    setBusy(true);setMessage('Đang tạo ZIP…');
+    try{
+     const zip=await exportOriginalTxt(original,pattern,maxChars,stop.signal,event=>{
+      if(alive.current&&!stop.signal.aborted)setMessage(`${txtPhaseLabel(event.phase)} · ${Math.round(txtProgressFraction(event)*100)}%`);
+     });
+     if(!alive.current||stop.signal.aborted)return;
+     const url=URL.createObjectURL(zip);
+     const link=document.createElement('a');
+     link.href=url;
+     link.download=original.name.replace(/\.txt$/iu,'')+'-chuong.zip';
+     document.body.append(link);
+     try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
+     setMessage('Đã tạo ZIP chứa các chương.');
+    }catch(error){
+     if(alive.current)setMessage(stop.signal.aborted?'Đã hủy xuất ZIP.':error instanceof Error?error.message:'Không tạo được tệp ZIP.');
+    }finally{if(alive.current)setBusy(false);}
+   }}/> : <>
   <ol className="txt-update-steps" aria-label="Các bước cập nhật chương">
    {['Chọn file','Kiểm tra chương','Xác nhận thêm'].map((label,index)=><li key={label} aria-current={step===index?'step':undefined} data-complete={index<step||undefined}><span aria-hidden="true">{index+1}</span>{label}</li>)}
   </ol>
@@ -60,11 +104,26 @@ export function UpdateTxt({bookId}:{bookId:string}){
    </>:<button className="txt-update-primary" disabled={!file||busy} onClick={()=>void prepare()}>Kiểm tra chương mới</button>}
    {busy?<button onClick={()=>controller.current?.abort()}>Hủy cập nhật</button>:!preview&&<span className="txt-update-help">Xem trước, rồi xác nhận thêm.</span>}
   </div>
+  </>}
  </details>;
 }
 
-
-
-
-
-
+function OriginalTxtSplitPreview({file,busy,message,onClose,onCancel,onDownload}:{
+ file:File;busy:boolean;message:string;onClose:()=>void;onCancel:()=>void;onDownload:(pattern:string,maxChars:number)=>Promise<void>;
+}){
+ const files=useMemo(()=>[file],[file]);
+ const [pattern,setPattern]=useState(''),[maxChars,setMaxChars]=useState(0);
+ const [valid,setValid]=useState(false);
+ return <section aria-label="Chia lại chương từ TXT gốc">
+  <h3>Xem trước chia lại chương</h3>
+  <p className="txt-update-help">{file.name}</p>
+  <label>Regex nhận diện chương<input value={pattern} disabled={busy} onChange={event=>{setValid(false);setPattern(event.target.value);}} placeholder="Để trống để tự nhận diện"/></label>
+  <ChapterLimit value={maxChars} disabled={busy} onChange={value=>{setValid(false);setMaxChars(value);}}/>
+  <ChapterSplitPreview files={files} encoding="auto" pattern={pattern} maxChars={maxChars} onValidity={setValid}/>
+  {message&&<p className="txt-update-status" role="status">{message}</p>}
+  <div className="txt-update-actions">
+   <button type="button" disabled={!valid||busy} onClick={()=>void onDownload(pattern,maxChars)}>Tải các chương (.zip)</button>
+   {busy?<button type="button" onClick={onCancel}>Hủy xuất ZIP</button>:<button type="button" onClick={onClose}>Đóng bản xem trước</button>}
+  </div>
+ </section>;
+}

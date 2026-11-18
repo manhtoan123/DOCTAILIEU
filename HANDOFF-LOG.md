@@ -1,4 +1,4 @@
-
+﻿
 15/10/2026 00:02 ICT — AI Codex, runtime model ID chưa xác minh; reviewer cấu hình gpt-6.1-sol/high. Hybrid prompt v2: ai-hybrid-prompt/ai-hybrid/ai-reading/cache/AiPanel/server + targeted tests/E2E/scripts; template riêng, một lượt/quote bounds, đổi phần sau giữ first v1 (cả 2 Lite), source/model/cancel guards. Full114/1518, build, E2E24 + reload10, review193/41 PASS; sau copy24unit/build/prodMock PASS. Logs private-novel/.dsh-tmp/ai-hybrid-prompt/. Real refined3.5Lite2/2 sạchHán5,47/6,36s,3.1Lite0/2 502; không bảo đảm nghĩa/SLA, chưa gửi original firstSource. Pages85077c59/index-DttUmfZz.js Workerb209f899-8c1d-4c57-8667-ff31e2bb65a5; không Git/keys/source rewrites. Next: lỗi tiêu đề AI/TOC SSS và audit mục lục các truyện theo yêu cầu mới. AI-HYBRID-PROMPT-2.md.
 
 15/10/2026 — AI Codex, runtime ID chưa xác minh; reviewer cấu hình gpt-6.1-sol/high. Splitter scoped wrappers/credit/episode counters/numerals/duplicate-space/damaged-sequence/fullwidth math; Reader AI header ConvertedTitle, RAW metadata giữ. Review 51 PASS gồm17 independent; root full116/1546 PASS, build PASS, E2E12 PASS; selector TXT cũ fail đã sửa theo UI TXT/EPUB, log fail giữ. Production tổng hợp/cô lập cloud và hybrid v2 smoke PASS, Pagesfd1ce8bb/index-gh9PLx5A.js; Workerb209f899 không đổi. Audit14book cloud readonly/SHA; SSS preview401=400episode+intro/alltextSHA, chưa migration truyện cũ; EPUB giữ spine. Scratch ignore bổ sung, không Git/D/keys. Gemma2model: short16chars200/STOP9,35/11,36s; firsthalf1371chars504~30,8s/no retry/fallback; fixture invalid_names400 giữ riêng không tínhmodel. Logs private-novel/.dsh-tmp/chapter-audit/. CHAPTER-SPLIT-2.md/GEMMA-REQUEST-2.md; next CHAPTER-REPAIR-M0.md dữ liệu cũ, firstHalfSource chưa có.
@@ -725,8 +725,6 @@ EPUB live Name: build cuối exit0 tsc client/server+Vite, node--check0, review 
 09/11/2026 20:29 ICT — Codex. Chuyển nhấp/chạm 2 dòng, 3 đoạn sang ←/→ của popup Convert; dùng vị trí từ ban đầu, tô đúng DOM Range hoặc token khớp nguồn. Build0, Edge mouse893/touch393 đạt cả hai hướng, HTML production khớp SHA. Pages1ed7a036 index-VRCJMJKm.js, rollback1dda9704. Log .dsh-tmp/arrow-selection/.
 
 10/11/2026 01:07 ICT — Codex. Dọn 5 thư mục build/cache cũ vào vùng cách ly, giữ ảnh đính kèm và công cụ SXSY ngoài Git. Checkpoint c9ea547 và ghi hướng Android trong private-novel/docs/README.md. Build0, full Vitest 2784 qua/46 lỗi/7 bỏ qua, targeted mới 36 qua/4 lỗi, D1 báo không có migration cần áp dụng. Review độc lập xác nhận race xóa đã có trong dòng production. Dựng lại frontend trước sửa route khớp SHA với 1ed7a036. Pages b56d1e87, JS/CSS production khớp SHA, Edge desktop/Pixel 7 mô phỏng 2/2 với API cô lập. Không chạy migration hay redeploy AI Worker. Log private-novel/.dsh-tmp/release-*.log. Rollback Pages 1ed7a036. Next: mẫu APK với TXT/EPUB, Convert local, đọc và nghe ngoại tuyến.
-<<<<<<< HEAD
-=======
 
 10/11/2026 ICT — Codex. Reader TXT Convert kéo chọn qua dòng, bấm một từ vẫn mở tra nghĩa. Build0, Pages 772e333b index-DjsD6fH1.js, HTTP200 và SHA JS/CSS khớp. Smoke Edge production đạt với truyện mẫu, API cô lập. Rollback b56d1e87. Log private-novel/.dsh-tmp/select-release-*.log.
 
@@ -755,4 +753,124 @@ EPUB live Name: build cuối exit0 tsc client/server+Vite, node--check0, review 
 12/11/2026 23:04 ICT — Codex (model chưa xác minh). EPUB Convert lag: memoize spine Convert/polish/signatures; đổi reindex bridge từ một Range/text node sang một lượt đếm ký tự theo wrapper, giữ whitespace/offset/highlight. `epub-render-security-review.test.ts` 8/8; build exit 0; production HTML/app JS/bridge HTTP 200, bridge SHA khớp. Pages `93e4a17a`, rollback `4dccdc08`, deploy dirty tree gồm thay đổi ngoài EPUB; không đo frame-time/thiết bị thật. Chi tiết `private-novel/docs/READER-PERFORMANCE.md`; log runner `.dsh-tmp/t/epub-perf-20261112`.
 
 - 13/11/2026 15:26 +07 — model chat chưa xác minh. Sửa production cloud DELETE: `private-novel/server/cloud-library.ts`; regression `private-novel/tests/library-management-native.test.ts`; cập nhật cloud-delete handoff. Nguyên nhân theo request production: Pages phát `Content-Length: 0`/stream cho DELETE rỗng; `Request.body` truthiness đưa legacy request vào parse JSON 400. Chỉ parse precondition khi Content-Type có mặt hoặc Content-Length sai/ >0; giữ Cloud ACK trước local-delete. `npm.cmd run build` exit 0; `npm.cmd test -- tests/library-management-native.test.ts` không chạy ca do Miniflare internal error ở beforeAll/D1, 6 skipped. Deploy Pages production `4c0c90a3`, `7dc4f5d6` chưa sửa; `e0c166f4` sửa và production UI click đúng UUID `0b7fc9e1-7aac-4e19-8f8a-927ff61b0ee9` nhận HTTP 200, thẻ mất khỏi catalog/local sau ACK; mục trùng tên khác còn. Reviewer Astra High unavailable; không có independent review. Tham khảo Cloudflare Request docs: https://developers.cloudflare.com/workers/runtime-apis/request/. Giới hạn: regression automated chưa pass; deploy working tree dirty gồm thay đổi khác. NextID: none.
->>>>>>> 6edf930 (Update current Private Novel code and docs)
+
+- 2026-11-15 ICT | Codex GPT-6.1 Sol | Audit Đợt 2: xóa 6 component không có đường render, SharedSyncBadge, album-removal cũ, name-server-client và test riêng, bridge EPUB v1. Giữ ai-source-copy và test vì benchmark vẫn import. Giữ test Names/staging, chuyển test hiển thị sang ReaderAiProgress và harness Name Images sang bridge v2. Tham khảo kiểm entry point của Knip: https://github.com/webpro-nl/knip/blob/main/packages/docs/src/content/docs/reference/configuration.md. Review độc lập GPT-6.1 Sol High không thấy blocker ở phạm vi album-removal và bridge v1. Build exit 0, dist chỉ còn bridge v2, focused 38 đạt/7 skip, log private-novel/.dsh-tmp/audit-stage2/. Không chạm D:, không commit/push/deploy. Tiếp: đối chiếu riêng diff có trước audit trong Đợt 3.
+
+- 2026-11-15 ICT | Codex GPT-6.1 Sol | Audit Đợt 3: đối chiếu blob HEAD b84f718, 48 tệp trước dọn (41 chọn nguyên phía 6edf930, 6 chỉ bỏ marker, 1 log bỏ marker + append Đợt 2). Git không unmerged, không còn marker theo scan phạm vi, working tree vẫn dirty. Build exit 0. Chọn lọc 293 pass/12 fail (11 AI contract, 1 Miniflare Request tái hiện riêng). Review độc lập GPT-6.1 Sol High nêu lệch node legacy EPUB, lặp CSS khi chia, điều kiện xóa cloud thiếu metadata và nguy cơ worker còn chạy sau kết quả. Probe Edge tổng hợp xác nhận 2 lỗi EPUB. Log và phân loại: private-novel/.dsh-tmp/audit-stage3/. Viết bàn giao, không sửa logic, không chạm D:, không commit/push/deploy.
+
+- 2026-11-15 ICT | Codex GPT-6.1 Sol | Sửa 4 lỗi từ audit EPUB/cloud-delete bằng sanitizer giữ node khi render, CSS liên kết dùng một lần và dedup bản cũ, khóa revision shared metadata trong tombstone SQL và chờ worker đang chạy. Review độc lập GPT-6.1 Sol High không có blocker, SQLite xác nhận revision NULL. Build exit 0, 71/71 focused, full 2804 pass/42 fail/7 skip. Edge built preview hai phần EPUB giữ SHA/CSS và xóa lô 31 sách mock lỗi/retry pass, 0 cloud writes. E2E EPUB dev 1 pass/1 timeout page.goto/1 skip. Log private-novel/.dsh-tmp/audit-remediation/. Không đụng D:, không commit/push/deploy. Checkout giữ các chỉnh sửa chưa chốt.
+
+- 2026-11-15 ICT | Codex GPT-6.1 Sol | EPUB E2E trên bản build: fixture đọc/ghi IndexedDB trực tiếp thay import /src và chờ domcontentloaded. Thêm playwright.epub-preview.config.ts giới hạn localhost; test raw/Convert/AI mock/ảnh/CSS và ca tách chương 2/2 đạt, ca sách thật chủ động skip. Log private-novel/.dsh-tmp/audit-remediation/epub-preview-e2e.log. Chỉ đổi fixture/config, không đổi mã app, không chạm D:, không commit/push.
+
+
+- 2026-11-16 ICT | Audit release | Pages d6800f17 từ checkout riêng nền master 734de47 + diff audit, không commit/push. Build đạt, native DELETE 7/7, EPUB preview 2/2 (1 skip), PWA/library preview 5/5, full 2809 pass / 42 fail / 7 skip. Canonical SHA-256 11/11, offline smoke 1/1 dữ liệu tổng hợp/API chặn. Rollback e5ec48c7. Logs và release.patch trong .dsh-tmp/audit-release/ của checkout phát hành.
+
+- 2026-11-16 ICT | Cải thiện Kho chung | Cloud client và Phòng tối tải danh mục/danh sách xóa song song, giữ cache công khai, báo đủ lỗi theo truyện và retry có giới hạn. Giữ ACK, byte/SHA và cả hai bản khi 409. Review độc lập GPT-6.1 Sol High hoàn tất. 162 client/schema + 20 HTTP native đạt, full đối chiếu 3 lệch checksum đã sửa và kiểm lại 15/15, build đạt. Pages b14155e3 trên nền d6800f17; SHA canonical 3/3, E2E production 4/4 và offline 1/1. Chưa xác minh metadata lỗi trên Edge người dùng. Chi tiết private-novel/docs/CLOUD-SYNC-RECOVERY.md. Không commit/push.
+
+- 2026-11-16 ICT | TXT gốc | Kéo tệp gốc cùng truyện vào khung cập nhật để xem trước regex. Build và smoke Edge local/production đạt, API cô lập. Pages a53fe863, rollback b14155e3. Chưa có áp dụng và đồng bộ cách chia mới. Chi tiết private-novel/docs/TXT-ORIGINAL-RESPLIT.md. Không commit/push.
+
+- 2026-11-16 ICT | TXT gốc | Xem trước hiện phạm vi chương cùng sourceId và số chương thiếu liên kết. Build và smoke cục bộ/production Edge đạt. Pages f13139a7, rollback a53fe863. Chưa có áp dụng hoặc đồng bộ. Chi tiết private-novel/docs/TXT-ORIGINAL-RESPLIT.md.
+
+- 2026-11-16 ICT | Xuất ZIP chương từ TXT gốc | Dùng lại worker chia chương, xuất UTF-8 và gỡ mã áp dụng/đồng bộ đang thử. Build và smoke Edge với 302 chương đạt cục bộ và production. Pages e98a3fde, rollback f13139a7. Chi tiết private-novel/docs/TXT-ORIGINAL-RESPLIT.md.
+
+- 2026-11-16 ICT | Reader EPUB | Bridge bỏ thanh cuộn bị ép trong nếp đọc EPUB, không ẩn nội dung tràn. Build và Edge trên local/production với EPUB mẫu đạt. Pages 92bdfd3f, rollback e98a3fde. Chi tiết private-novel/docs/EPUB-HTML-REPAIR.md.
+
+- 2026-11-16 ICT | Reader EPUB | Đợi bridge áp dụng giao diện và đo chiều cao trước khi hiện khung; thiếu tín hiệu chuyển dạng văn bản với thử lại. Build qua, production E2E Edge 2/2 có fixture bố cục và giả lập tin nhắn trễ/mất. Pages 9527e82b, rollback 92bdfd3f. Chưa xác minh chương người dùng.
+
+- 2026-11-16 ICT | Dịch AI | Client bỏ yêu cầu sửa chữ Hán để nhận bản dịch hợp lệ còn chữ Trung. 35/35 test client, build đạt với TEMP riêng. Chưa deploy vì chưa xác minh được nền phát hành tách khỏi các thay đổi khác. Chi tiết private-novel/docs/AI-RETRY-UX-1.md.
+
+- 2026-11-16 ICT | Tái sử dụng thao tác thư viện và Reader | Menu/thanh chọn dùng chung LibraryManagement, giữ ACK trước local. Hai công cụ Reader dùng chung khung, bộ lọc và model; ba công cụ chia sẻ bố cục tiến độ. Tủ sách/Phòng tối dùng chung tìm truyện. Review độc lập luồng xóa/metadata; build đạt; 20 quản lý + 7 HTTP native + 3 tìm kiếm đạt; preview E2E 8/8. Full 2797 đạt, 55 lỗi, 7 bỏ qua. Chưa deploy hoặc kiểm tra ghi metadata lên kho thật. Log private-novel/.dsh-tmp/reuse-*.log. Chi tiết private-novel/docs/LIBRARY-ACTION-REUSE.md.
+
+- 2026-11-16 ICT | EPUB anthology theo mục lục | Chia EPUB lồng TOC thành truyện trong Album, cắt XHTML theo anchor và giữ CSS/source bytes/SHA; 38 truyện mẫu có 173 mục NCX, 8 qua ranh giới file nên nhập 181 phần bố cục. Build đạt, E2E anthology build 2/2 gồm xem trước tệp người dùng chỉ đọc; production synthetic 1/1. Pages 53d634fa, rollback 9527e82b, canonical JS/CSS 200. Chưa nhập dữ liệu thật. Chi tiết private-novel/docs/EPUB-ANTHOLOGY.md; log private-novel/.dsh-tmp/epub-toc-*.log.
+
+- 2026-11-16 ICT | EPUB import | Mở rộng plan cho TOC phẳng/fragment, TOC anthology và fallback spine; nhập thường dùng mọi ranh giới chương, tách truyện vẫn tùy chọn. Build pass với TEMP riêng; không chạy test/runtime. Chưa deploy vì dist checkout chứa nhiều thay đổi ngoài phạm vi, chưa có bản build cô lập. EPUB đã nhập không tự đổi. Chi tiết private-novel/docs/EPUB-ANTHOLOGY.md.
+
+- 2026-11-16 ICT | EPUB import deploy | Pages 851b0718 production; Wrangler 4.147.0. Build đã đạt với TEMP riêng; production HTML 200 khớp dist, JS/CSS 200 và SHA khớp. Không chạy nhập EPUB runtime. Deploy dùng full dist từ working tree có nhiều thay đổi; chưa nhập/sửa dữ liệu EPUB cũ. Chi tiết private-novel/docs/EPUB-ANTHOLOGY.md.
+
+- 2026-11-16 ICT | EPUB TOC fallback deploy | Planner TOC/anchor lỗi thì dùng spine và hiển thị lý do, thay vì chặn nhập thường. Build pass với TEMP riêng. Pages 3ea6198 production; HTML 200 khớp dist, JS/CSS 200 hash khớp. Chưa chạy nhập EPUB thực. Deployment có toàn bộ thay đổi trong dist hiện tại. Chi tiết private-novel/docs/EPUB-ANTHOLOGY.md.
+
+- 2026-11-16 ICT | EPUB theo tên cấu trúc | Nhận diện page_N_M khi toàn spine khớp nhóm/chương liên tục; dùng TOC làm tên; ghép 	itlepage_N vào đầu chương 1 và rebase resource path. Build pass. Pages 4be12cdf production; canonical HTML/JS/CSS 200 và hash khớp dist. Chưa nhập EPUB thật; rollback còn giữ nguyên dữ liệu. Chi tiết private-novel/docs/EPUB-ANTHOLOGY.md.
+
+- 2026-11-16 ICT | EPUB giảm tải | gpt-6.1-sol triển khai và Sol review độc lập. ZIP/Reader hỗ trợ font 24 MiB, preview ảnh 8 MiB/mục và 16 MiB tổng, lỗi ảnh giữ chữ, planner nhận TOC đầu trước nhóm page_N_M. ZIP thật 80 mục, CRC font 21.996.848 byte đạt; không nhập thật. Unit ZIP 11/11; build đạt; Edge E2E 2/2; full 2809/44/7, retry ca cloud timeout đạt. Pages 609e2209 từ dist checkout, rollback 4be12cdf; HTML/asset khớp, synthetic production 1/1. Log private-novel/.dsh-tmp/epub-light-*.log.
+
+- 2026-11-16 ICT | EPUB lớn | gpt-6.1-sol. Thay trần 256 MiB bằng biên ZIP32, đọc OPF 2 MiB, giữ giới hạn từng mục và giới hạn DOCX. D1 0019, tối đa 256 phần, giữ SHA và ngân sách gộp. Đọc ZIP tệp thật 1,03 GiB đạt; build, unit trọng tâm 165/165, native 18/18, E2E 2/2; full 2809/44/7 trước cập nhật ca biên. D1 production giữ 1678 nguồn và sổ đặt chỗ, FK 0 lỗi. Pages 8f7d2320, canonical khớp, smoke tổng hợp 1/1. Chưa đồng bộ toàn tệp thật. Log private-novel/.dsh-tmp/epub-zip32-*.log.
+
+- 17/11/2026 08:30 ICT | Codex, model ID chưa xác minh | D1 AI log 0020, server/ai-log và hai native fixture. Bộ đếm cùng giao dịch giữ 5.000/30 ngày. D1 cô lập 10.001 → 2–6 dòng/lần; targeted 7/7, build đạt, full 2812/41/7 với lỗi đã có, E2E preview và production 4/4 mỗi nơi. Migration 0020 đạt, Pages 339d9a57, Worker 2709f876 chạy 100%; GET kho/log 200. Không review độc lập. Chờ D1 Insights 48 giờ. Chi tiết private-novel/docs/AI-LOG-M0.md và .dsh-tmp/ai-log-count-*.log.
+
+- 2026-11-17 ICT | Kiểm tra lại Kho chung | GPT-6.1 Sol. App.tsx báo tiến trình và kết quả lượt thủ công, ưu tiên lượt chờ trước auto và hiển thị nút khi chỉ còn xung đột. Giữ nguyên xác nhận và điều kiện ghi dữ liệu. Unit 4/4, build đạt, preview E2E 4/4, production giả lập 2/2. Pages fa22719b, trước đó 8f7d2320. Log private-novel/.dsh-tmp/sync-recheck-*.log.
+
+- 2026-11-17 ICT | Hàng đợi kiểm tra lại Kho chung | App.tsx giữ nút khả dụng khi đồng bộ nền, báo trạng thái ngay cạnh nút và chỉ khóa lượt thủ công đã chờ/chạy. Build đạt, Edge và Android mô phỏng build 2/2 và production giả lập 2/2. Pages 8d9e087f, bản trước fa22719b. Log private-novel/.dsh-tmp/sync-queue-*.log.
+
+- 2026-11-17 ICT | Sửa đồng bộ tệp gốc cũ | Chuẩn hóa tên và độ dài khi gửi, kiểm SHA hiện có, giữ local; xuất snapshot của bản local xung đột theo ID/SHA hiện hành. Unit 146/146, native chạy riêng 31/31, build và E2E 4/4, smoke production 2/2. Full 2801/53/7. Pages 3793aa65. Người dùng chọn thay cùng ID và đường dẫn, còn thiếu ba snapshot từ thiết bị. Log private-novel/.dsh-tmp/sync-source-fix-*.log.
+
+- 2026-11-17 ICT | Xung đột snapshot giữ ID và TXT 64 MiB | D1 0020/0021 giữ sổ dung lượng, quyền thay đúng SHA quản trị duyệt, xác minh R2 trước CAS, giữ bản cũ. Pages 57629e21; HTTP native 14/14, unit 161/161, persistence 40/40, build và production cô lập đạt. Đã tạo một quyền chờ browser gửi lại bản đã duyệt. Hai dòng thiếu bản catalog đã có nút xuất. Log private-novel/.dsh-tmp/sync-exact-*.log.
+
+- 2026-11-17 ICT | EPUB Convert Cache & Bridge Recovery | Gemini 3.8 Flash. convert-cache.ts, EpubFrame.tsx, docs/EPUB-HTML-REPAIR.md. Tăng cache entry từ 2 MiB lên 16 MiB (tổng 64 MiB) lưu token chương EPUB dài đến 128k ký tự; nới lỏng bridge timeout 4s lên 10s và thêm nút đọc dạng văn bản khi layout lỗi. Unit convert-cache 17/17, epub-render 8/8, preview E2E 5/5 (2 skip), build đạt 0 lỗi (index-CsCMthbj.js). Đã deploy Pages 94bda729 (canonical HTTP 200). Chi tiết private-novel/docs/EPUB-HTML-REPAIR.md.
+
+- 2026-11-17 ICT | Mặc định mở chương bản gốc hoặc Convert | Gemini 3.8 Flash. domain.ts, shared-state-schema.ts, reader-theme.ts, ReaderTools.tsx, Reader.tsx, App.tsx, ui-theme-independent-review.test.ts. Bổ sung cấu hình `defaultMode: 'raw' | 'convert'` (mặc định 'raw' bảo toàn tương thích ngược); hỗ trợ thay đổi mặc định mở chương trong Cài đặt > Giao diện và trong Reader > Cài đặt hiển thị (bánh răng ⚙); lưu bền vững IndexedDB dưới khóa 'reader', validate an toàn qua schema sync cloud. Unit preference/schema 9/9 PASS, E2E preview 5/5 PASS (2 skip), build đạt 0 lỗi (index-u9nETl4L.js). Đã deploy Pages master 7a0a871a (canonical https://thu-phong-private.pages.dev HTTP 200, index-u9nETl4L.js).
+
+- 2026-11-17 ICT | TXT từng phần và duyệt snapshot đang chờ | Pages 7b010519, D1 0022/0023. Native TXT 65 MiB và thay bản đang chờ cùng ID đạt. Hai quyền đúng SHA đã tạo, chờ trình duyệt gửi. D: chỉ đọc. Log .dsh-tmp/txt-parts-*.log và .dsh-tmp/pending-snapshot-*.log.
+
+- 17/11/2026 15:51 ICT | Codex | Bật/tắt model dự phòng và dãy Hydrogen. AiFallbackOrderSettings, ai-fallback, ai-reader-settings và cache TXT/EPUB giữ model cố định và bản dịch hoàn tất. Build đạt, unit/workerd 41/41, preview 2/2, production synthetic 2/2 và 4/4 ca cố định cũ. Pages 9ce723de, Worker 960a7aa3, canonical JS/CSS xác minh SHA-256. Không review độc lập. Chưa kiểm Google thật hoặc Android thật. Xem private-novel/docs/AI-FALLBACK-ORDER-SETTINGS.md. NextID none.
+
+- 17/11/2026 ICT | Codex | NameEditDialog bỏ tiếng Anh, thêm nghĩa Vietphrase ưu tiên qua Reader/Worker và cài đặt local. Dữ liệu từ điển gốc và Name giữ nguyên. Unit 3/3, build đạt, production TXT 6/6 và EPUB tập trung 2/2. Pages 381cf948, rollback 9ce723de. EPUB rộng có sai lệch ký tự đã xác nhận từ baseline. Android mô phỏng. Xem private-novel/docs/NAME-STV-2.md. NextID none.
+
+- 17/11/2026 ICT | Codex | Kho Name hiển thị nhãn Album/truyện đã Convert qua ConvertedTitle, giữ ID và phạm vi. Build, preview 2/2, production cô lập 2/2, Android mô phỏng. Pages aeb52b14. Xem private-novel/docs/ALBUM-NAMES-M0.md. NextID none.
+
+- 17/11/2026 ICT | Codex | Kho Name thêm phạm vi Name chung, dùng lại CommonNamesPanel, tìm không dấu và phân trang. Build đạt, preview 2/2, production tổng hợp 2/2 sau sửa chờ DB fixture Android. Pages 9654f841. Xem private-novel/docs/LIBRARY-ACTION-REUSE.md. NextID none.
+
+- 17/11/2026 ICT | Codex | Kho Name dùng Names2 hiện có cho Name chung 2; hiển thị số Name riêng trực tiếp khi đang xem Album. Build, 59 unit, dialog 3/3, preview 2/2 và production 2/2 với dữ liệu mẫu. Full còn lỗi baseline theo docs. Pages a9c17b4b. Xem private-novel/docs/ALBUM-NAMES-M0.md. NextID none.
+
+- 17/11/2026 ICT | Codex | Dịch tạm /dich-tam. Worker cục bộ bỏ qua cache, Name tạm và sửa theo vùng nguồn. Build đạt, unit 43/43, preview 2/2, production dữ liệu mẫu 2/2. Pages cf39ce2a, rollback a9c17b4b, dựng cách ly khỏi Kho Name đang sửa. Chưa thử Android thật. Xem private-novel/docs/TEMPORARY-TRANSLATION.md. NextID none.
+- 17/11/2026 17:42 ICT | Codex | Dịch tạm sửa Name trực tiếp từ Kết quả theo UI nguồn index.html. Thêm hộp Thêm name/Chỉnh name với Hán Việt, Vietphrase, nghĩa tùy chỉnh, áp dụng một chỗ, thêm/cập nhật/xóa Name tạm; cập nhật thay dòng cũ. Build workspace và gói cách ly đạt; preview 2/2, production 2/2 Edge/Android mô phỏng bằng dữ liệu mẫu, API bị chặn. Pages b4ff2a6b, rollback cf39ce2a, canonical index-BfPtLnL2.js. Không phát hành Kho Name đang sửa; chưa thử Android thật. Xem private-novel/docs/TEMPORARY-TRANSLATION.md. NextID none.
+- 17/11/2026 17:55 ICT | Gemini 3.8 Flash | Làm lại Kho Name: hợp nhất ô sửa nhiều dòng mở sẵn, responsive mobile cao hơn. Tách Name riêng theo truyện (bảo toàn 13 mục hiện có), bỏ tìm/thêm từng tên/bảng mục/form 2 ô. Thêm saveCommonNames2 lưu gộp Names2 từ rỗng, giữ nháp khi lỗi. Dùng chung 3 thao tác: Nhập file, Lưu nhiều dòng, Xuất bản nháp. BookNamesSettings, NameBatchEditor, common-names.ts, name-manager.css. Unit 19/19 đạt (tests/kho-name-rework.test.ts, book-names.test.ts, name-format.test.ts), build đạt (exit 0). Đã deploy Pages aab513f3 (https://aab513f3.thu-phong-private.pages.dev). Xem private-novel/docs/LIBRARY-ACTION-REUSE.md và ke-hoach-lam-lai-kho-name.md. NextID none.
+
+## 17/11/2026 18:15 ICT — Sửa Dịch tạm / Dịch Name: nạp từ điển, mở rộng ngoặc góc và hỗ trợ Name truyện
+- Lý do: Người dùng báo tính năng Dịch tạm tại `/dich-tam` không convert sang tiếng Việt như truyện bình thường, xuất hiện nút từ chữ Hán nguyên tác (`什`, `啊`, `这`, `别在意`, `让`, `厕所`).
+- Nguyên nhân:
+  1. `TemporaryTranslation.tsx` không gọi `installDefaultDictionaries()`. Khi người dùng mở `/dich-tam` trên trình duyệt chưa bấm Convert trong Reader, `db.dictionaries` rỗng nên `LanguageEngine` nạp 0 từ điển, mọi chữ Hán đều không khớp và giữ nguyên bản gốc.
+  2. `reference-convert.ts`: `openings` và `closings` thiếu ngoặc góc chữ Hán `「`, `『` và `」`, `』`, khiến cụm ngoặc và chữ Hán liền kề bị gộp thành token đơn chưa dịch (ví dụ `「什`).
+  3. `TemporaryTranslation.tsx` chỉ cho phép `backend === 'local'`, không chuyển đổi được nếu người dùng dùng Convert server; đồng thời thiếu các tùy chọn `standardizePunctuation: true`, `capitalize: true`.
+  4. Người dùng không chọn được Name riêng của truyện trong Tủ sách khi thử nghiệm bản dịch tạm.
+- Thay đổi:
+  1. `src/features/names-convert/services/reference-convert.ts`: Thêm `「`, `『` vào `openings` và `」`, `』` vào `closings`.
+  2. `src/features/names-convert/services/language-client.ts`: `convertTemporary` hỗ trợ cả `backend === 'server'` (gọi `convertOnServer`) lẫn `local`.
+  3. `src/features/names-convert/components/TemporaryTranslation.tsx`:
+     - Tự động nạp `installDefaultDictionaries()` khi vào trang và trước khi Convert nếu từ điển trống.
+     - Thêm tùy chọn "Áp dụng Name truyện" để nạp Name riêng của truyện đã chọn vào tiến trình Convert, cùng nút "Nạp vào ô Name tạm".
+     - Bật `standardizePunctuation: true`, `capitalize: true`.
+     - Cho phép Convert trên cả thiết bị lẫn máy chủ riêng.
+     - Hiển thị từ chưa dịch kèm chữ Hán để bấm thêm Name.
+  4. `tests/convert-temporary.test.ts`: Thêm bài kiểm tra unit cho ngoặc góc và Convert chuẩn như Reader (2/2 pass).
+- Kiểm tra:
+  - Unit: 14/14 pass (`tests/convert-temporary.test.ts`, `tests/reference-convert.test.ts`, `tests/kho-name-rework.test.ts`).
+  - Build: `tsc` + `vite build` exit 0 (8.05s).
+  - Deploy: `npx wrangler pages deploy dist --project-name thu-phong-private --branch master --commit-dirty=true` exit 0, deployment `69e0ea26.thu-phong-private.pages.dev` (và `thu-phong-private.pages.dev`).
+
+## 17/11/2026 18:20 ICT — Trả Name riêng về phân nhóm theo Album
+- Lý do: Người dùng yêu cầu Name riêng giữ phân nhóm theo Album như cũ chứ không chia riêng theo từng truyện.
+- Thay đổi:
+  - `src/features/names-convert/components/BookNamesSettings.tsx`: Phục hồi dropdown `Album / Truyện`, gom nhóm theo Album (`album ? 'album:' + album : 'book:' + book.id`). Tải và lưu Name qua `readNameScope` và `saveScopedBookNames` để các truyện trong cùng Album dùng chung toàn bộ danh sách Name riêng của Album.
+  - `src/features/names-convert/components/TemporaryTranslation.tsx`: Mục chọn Name riêng cũng gom theo Album / Truyện qua `readNameScope`.
+- Kiểm tra:
+  - Build: `tsc` + `vite build` exit 0 (7.40s).
+  - Deploy: `npx wrangler pages deploy dist` exit 0, deployment `1585d23b.thu-phong-private.pages.dev` (và `thu-phong-private.pages.dev`).
+
+## 17/11/2026 18:30 ICT — Dịch tạm: Đổi thành "Bản Convert" và nâng cấp chỉnh sửa Name trực tiếp
+- Lý do: Người dùng yêu cầu đổi "Kết quả" thành "Bản Convert" ở trang Dịch tạm, và làm rõ/sửa lỗi không thể edit name tiện lợi tại đây.
+- Thay đổi:
+  - `src/features/names-convert/components/TemporaryTranslation.tsx`:
+    - Đổi toàn bộ nhãn hiển thị từ "Kết quả" sang "Bản Convert" (tiêu đề h2, placeholder, nút tải TXT, nhãn trợ năng).
+    - Khắc phục hạn chế chỉnh sửa Name: cho phép bấm vào mọi từ trong Bản Convert (không giới hạn chỉ chữ Hán), thêm nút mở rộng từ trước/sau (`← Thêm chữ trước`, `Thêm chữ sau →`) để gộp nhanh cụm Name dài.
+    - Hỗ trợ lưu Name với 4 tùy chọn: Lưu trực tiếp vào Album đã chọn, Lưu vào Name chung 2, Thêm vào Name tạm, hoặc Sửa trực tiếp vị trí này.
+- Kiểm tra:
+  - Unit: 14/14 pass (`tests/convert-temporary.test.ts`, `tests/reference-convert.test.ts`, `tests/kho-name-rework.test.ts`).
+  - Build: `tsc` + `vite build` exit 0 (7.96s).
+  - Deploy: `npx wrangler pages deploy dist` exit 0, deployment `7922a0ba.thu-phong-private.pages.dev` (và `thu-phong-private.pages.dev`).
+
+
+17/11/2026 22:50 ICT — Codex. Rút gọn AGENTS.md theo bài Kaize, cập nhật AGENTS-MD-RESEARCH và đánh dấu MODEL-USAGE-RULES-DRAFT là lịch sử. Giữ dữ liệu/secrets, model/agent/review 16/11 và kiểm thử theo rủi ro. git diff --check và kiểm liên kết/anchor cùng 16 ràng buộc đạt. Phạm vi tài liệu, chưa đo usage.
+
+17/11/2026 ICT — gpt-6.1-sol. Dịch tạm dùng chung ReaderProse, ReaderParagraphs, WordPopup và NameEditDialog. Lưu mặc định Name tạm, Album và Names2 theo lựa chọn. Build trước/sau exit 0, npm test tập trung 70/70, E2E Reader trên preview giữ 8 lỗi baseline, smoke trang mới 2/2 preview và 2/2 production. Pages af8b5e7b. Ảnh và log reader-preview trong .dsh-tmp. Chưa thử Android thật, tải sát giới hạn hay lưu Album trong smoke. Xem private-novel/docs/TEMPORARY-TRANSLATION.md.
+
+18/11/2026 00:49 ICT — gpt-6.1-sol. Refactor bố cục Cài đặt AI thành ba khu vực, danh sách/soạn prompt desktop-mobile, banner xung đột và Modal, hàng model gọn. Tái sử dụng state/save/sync/pointer callbacks. Build exit 0; baseline, preview và production E2E đều 4/4. Unit 69/73, bốn lỗi ở service/test không sửa và lặp lại khi chạy riêng. Pages c1bcade5, rollback af8b5e7b, canonical index-BvKUr9ne.js. API giả lập và Android mô phỏng. Chi tiết, nguồn W3C, ảnh/log trong private-novel/docs/PROMPT-LIST-1.md.

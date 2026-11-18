@@ -13,8 +13,12 @@ describe('candidate immutable original descriptor',()=>{
     for(const encoding of ORIGINAL_ENCODINGS)expect(parseOriginalDescriptor({...descriptor,encoding,...(['epub','pdf','docx'].includes(encoding)?{name:`truyện😀.${encoding}`,relativePath:`Kho chữ Hán/Root/A/truyện😀.${encoding}`}:{})}).encoding).toBe(encoding);
   });
   it.each([null,undefined,[],1,'text',{},new Date(),{...descriptor,version:2},{...descriptor,version:'1'},{...descriptor,extra:'future'},{...descriptor,sourceId:undefined}])('rejects unsupported shape/version %j',value=>{expect(()=>parseOriginalDescriptor(value)).toThrow('invalid_original_descriptor');});
-  it.each([0,-1,1.5,NaN,Infinity,MAX_ORIGINAL_BYTES+1,Number.MAX_SAFE_INTEGER+1,'1'])('rejects invalid declared byte count %j',bytes=>{expect(()=>parseOriginalDescriptor({...descriptor,bytes})).toThrow();});
-  it('accepts exactly one byte and exactly the existing 40MiB cap',()=>{expect(parseOriginalDescriptor({...descriptor,bytes:1}).bytes).toBe(1);expect(MAX_ORIGINAL_BYTES).toBe(41943040);expect(parseOriginalDescriptor(descriptor).bytes).toBe(MAX_ORIGINAL_BYTES);});
+  it.each([0,-1,1.5,NaN,Infinity,0x100000000,Number.MAX_SAFE_INTEGER+1,'1'])('rejects invalid declared byte count %j',bytes=>{expect(()=>parseOriginalDescriptor({...descriptor,bytes})).toThrow();});
+  it('allows TXT originals above the single request threshold within shared staging capacity',()=>{
+    expect(parseOriginalDescriptor({...descriptor,bytes:1}).bytes).toBe(1);
+    expect(parseOriginalDescriptor({...descriptor,bytes:65*1024*1024}).bytes).toBe(65*1024*1024);
+    expect(()=>parseOriginalDescriptor({...descriptor,encoding:'pdf',name:'source.pdf',relativePath:'source.pdf',bytes:MAX_ORIGINAL_BYTES+1})).toThrow();
+  });
   it.each(['a'.repeat(63),'a'.repeat(65),'AB'.repeat(32),'gg'.repeat(32),'../'+ 'a'.repeat(61)])('rejects noncanonical hashes %j',sha256=>{expect(()=>parseOriginalDescriptor({...descriptor,sha256})).toThrow();});
   it.each([source.toUpperCase(),source.replaceAll('-',''),`{${source}}`,source+'/',source+'\n','../../escape'])('rejects noncanonical book/source IDs %j',id=>{
     expect(()=>parseOriginalDescriptor({...descriptor,sourceId:id})).toThrow();expect(()=>originalObjectKey(id,descriptor)).toThrow();
@@ -61,8 +65,12 @@ it('applies the per-encoding original limit to local downloads',()=>{
   const local=(encoding:string,bytes:number)=>({encoding,bytes,blob:{size:bytes},sha256:'a'.repeat(64)} as unknown as SourceFile);
   expect(usableLocalOriginal(local('epub',41*1024*1024))).toBe(true);
   expect(usableLocalOriginal(local('epub',256*1024*1024))).toBe(true);
-  expect(usableLocalOriginal(local('epub',256*1024*1024+1))).toBe(false);
+  expect(usableLocalOriginal(local('epub',1106777670))).toBe(true);
+  expect(usableLocalOriginal(local('epub',0xffffffff))).toBe(true);
+  expect(usableLocalOriginal(local('epub',0x100000000))).toBe(false);
   expect(usableLocalOriginal(local('utf-8',40*1024*1024))).toBe(true);
-  expect(usableLocalOriginal(local('utf-8',40*1024*1024+1))).toBe(false);
+  expect(usableLocalOriginal(local('utf-8',46_624_427))).toBe(true);
+  expect(usableLocalOriginal(local('utf-8',65*1024*1024))).toBe(true);
+  expect(usableLocalOriginal(local('utf-8',0x100000000))).toBe(false);
   expect(usableLocalOriginal(undefined)).toBe(false);
 });

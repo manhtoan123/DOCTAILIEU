@@ -2,16 +2,16 @@ import {useId,useMemo,useState} from 'react';
 import {NavigationLink} from '../../../shared/components/NavigationLink';
 import type {Book,Progress} from '../../../core/domain';
 import {albumContains,type AlbumNode} from '../services/album-tree';
-import {normalizeLibrarySearch} from '../services/library-search';
+import {matchesLibraryBook,normalizeLibrarySearch} from '../services/library-search';
 import {readerRoutePath} from '../../reader/services/reader-route';
 import {ConvertedTitle} from '../../names-convert/components/ConvertedTitle';
 interface Props {
- albums:AlbumNode[];heading:string;onSelect:(name:string)=>void;
+ albums:AlbumNode[];heading:string;catalogStatus?:string;onSelect:(name:string)=>void;
  books:Book[];titles:Record<string,string>;progress:Progress[];
  search:string;onSearch:(value:string)=>void;onRead:(id:string)=>void;opening:boolean;
  showSearch?:boolean;selected?:string[];onToggle?:(path:string)=>void;
 }
-export function AlbumShelf({albums,heading,onSelect,books,titles,progress,search,onSearch,onRead,opening,showSearch=true,selected=[],onToggle}:Props){
+export function AlbumShelf({albums,heading,catalogStatus,onSelect,books,titles,progress,search,onSearch,onRead,opening,showSearch=true,selected=[],onToggle}:Props){
  const id=useId(),[expanded,setExpanded]=useState<string[]>([]);
  const [view,setView]=useState<'detail'|'grid'|'list'>(()=>{try{const saved=localStorage.getItem('album-view');return saved==='grid'||saved==='list'?saved:'detail';}catch{return 'detail';}});
  const changeView=(next:typeof view)=>{setView(next);try{localStorage.setItem('album-view',next);}catch{}};
@@ -21,7 +21,7 @@ export function AlbumShelf({albums,heading,onSelect,books,titles,progress,search
  const titleCallbacks=useMemo(()=>Object.fromEntries(albums.map(album=>[album.path,(result:{value:string})=>setAlbumTitles(old=>old[album.path]?.source===album.name&&old[album.path]?.value===result.value?old:{...old,[album.path]:{source:album.name,value:result.value}})])),[albumIdentity]);
  const needle=normalizeLibrarySearch(search),reading=new Map(progress.filter(p=>p.reading).map(p=>[p.bookId,p]));
  const title=(book:Book)=>titles[book.id]||book.displayTitle||book.title;
- const matches=(book:Book)=>normalizeLibrarySearch(`${title(book)} ${book.title} ${book.author} ${book.album??''}`).includes(needle);
+ const matches=(book:Book)=>matchesLibraryBook([title(book),book.title],book.author,book.album,needle);
  const groups=albums.map(album=>{
   const all=books.filter(book=>albumContains(album.path,book.album)),translated=albumTitles[album.path];
   const albumMatch=normalizeLibrarySearch(`${album.name} ${album.path} ${translated?.source===album.name?translated.value:''}`).includes(needle);
@@ -32,7 +32,7 @@ export function AlbumShelf({albums,heading,onSelect,books,titles,progress,search
  }).filter(group=>!needle||group.albumMatch||group.items.length);
  return <section className={`album-shelf-section album-preview-shelf album-view-${view}`} aria-label="Danh sách Album">
   {albums.map(album=><ConvertedTitle key={album.path} text={album.name} bookId="" render={false} onReady={titleCallbacks[album.path]}/>)}
-  <div className="section-heading album-view-heading"><h2>{heading} ({albums.length})</h2><div className="album-view-switch" role="group" aria-label="Cách xem Album">{([['detail','Chi tiết'],['grid','Lưới gọn'],['list','Danh sách']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={view===value} onClick={()=>changeView(value)}>{label}</button>)}</div></div>
+  <div className="section-heading album-view-heading"><div><h2>{heading} ({albums.length})</h2>{catalogStatus&&<small className="muted" role="status">{catalogStatus}</small>}</div><div className="album-view-switch" role="group" aria-label="Cách xem Album">{([['detail','Chi tiết'],['grid','Lưới gọn'],['list','Danh sách']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={view===value} onClick={()=>changeView(value)}>{label}</button>)}</div></div>
   {showSearch&&<input className="album-search" aria-label="Tìm trong Album" type="search" value={search} onChange={event=>onSearch(event.target.value)} placeholder="Tìm Album, tác giả hoặc truyện…"/>}
   {needle&&<p className="muted" role="status">{groups.length} Album phù hợp</p>}
   <div className="album-card-grid">{groups.map(({album,items},index)=>{

@@ -8,7 +8,7 @@ import {filterNamesForText} from './ai-translate';
 import {readAiDivision} from './ai-division';
 import {validAiTextMap} from './ai-text-map';
 import {readAiHanAudits} from './ai-han-audit';
-import {completedAiCandidates} from './ai-completed-reuse';
+import {completedAiCandidates,mayReuseCompletedAi,validCompletedAi} from './ai-completed-reuse';
 
 export const AI_READING_CACHE_PREFIX='ai-reading-cache:v1:';
 export const AI_PART_CACHE_PREFIX='ai-reading-cache:parts:v1:';
@@ -94,14 +94,16 @@ async function readCompletedCache(source:AiReadingSource,settings:ReadingAiSetti
     // Prompt, Names, source/revision and every non-model option remain in the hash.
     const candidates=keepCompleted?completedAiCandidates(settings):[settings];
     const expected=new Map<string,ReadingAiSettings>();
-    for(const candidate of candidates)for(const key of [aiReadingKey(source,candidate,names),legacyAiReadingKey(source,candidate,names)])if(!expected.has(key))expected.set(key,candidate);
+    for(const candidate of candidates)for(const key of [aiReadingKey(source,candidate,names,false),legacyAiReadingKey(source,candidate,names)])if(!expected.has(key))expected.set(key,candidate);
     const hashes=await Promise.all([...expected].map(async([key,candidate])=>[await digest(key),candidate] as const));cancelled(signal);
     const result=await transaction(async tx=>{
       if(!await current(tx,source))return;
       const store=tx.objectStore('settings');
       for(const [hash,candidate] of hashes){
         const row=await request(store.get(AI_READING_CACHE_PREFIX+hash)) as Row|undefined,cached=row&&entry(row);
-        if(!cached||cached.bookId!==source.bookId||cached.chapterId!==source.id||!validReadingResult(cached.response,candidate))continue;
+        if(!cached||cached.bookId!==source.bookId||cached.chapterId!==source.id)continue;
+        const reusable=keepCompleted&&!!settings.autoModels&&mayReuseCompletedAi(candidate)&&validCompletedAi(cached.response);
+        if(!reusable&&!validReadingResult(cached.response,candidate))continue;
         cancelled(signal);await request(store.put({key:row!.key,value:{...cached,accessedAt:Date.now()}}));
         return cached.response;
       }
@@ -119,7 +121,7 @@ export async function readCompletedAiReadingCache(source:AiReadingSource,setting
 
 export async function writeAiReadingCache(source:AiReadingSource,settings:ReadingAiSettings,names:Names,result:AiTranslateClientResponse,signal?:AbortSignal):Promise<boolean>{
   try{
-    source={...source};const key=aiReadingKey(source,settings,names),completed=response(result);if(!completed||!validReadingResult(completed,settings))return false;
+    source={...source};const key=aiReadingKey(source,settings,names,false),completed=response(result);if(!completed||!validReadingResult(completed,settings))return false;
     cancelled(signal);const hash=await digest(key);cancelled(signal);
     const saved=await transaction(async tx=>{
       if(!await current(tx,source))return false;

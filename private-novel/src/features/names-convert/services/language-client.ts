@@ -72,7 +72,7 @@ export async function convert(text:string,names:{key:string;value:string}[],opti
   if(backend==='unset')throw new Error(chooseBackendMessage);
   return serverConversion(names,scoped=>convertOnServer(text,scoped,effectiveConvertOptions(options),signal),signal);
 }
-export async function convertAndLookup(source:string,names:{key:string;value:string}[],signal:AbortSignal){
+export async function convertAndLookup(source:string,names:{key:string;value:string}[],signal:AbortSignal):Promise<readonly [LanguageLookup,Token[]]>{
   const options={standardizePunctuation:true,capitalize:false};
   const backend=convertBackend();
   if(backend==='unset')throw new Error(chooseBackendMessage);
@@ -88,13 +88,20 @@ export async function convertAndLookup(source:string,names:{key:string;value:str
   if(initial!==current||convertBackend()!=='local')throw new Error('Từ điển đã thay đổi. Hãy thử lại.');
   return result;
 }
-export async function convertLocal(text:string,names:{key:string;value:string}[],options?:ConvertOptions,includeOverrides=true):Promise<Token[]> {
+export function convertTemporary(text:string,names:{key:string;value:string}[],options:ConvertOptions):Promise<Token[]> {
+  const backend=convertBackend();
+  if(backend==='server')return convertOnServer(text,names,effectiveConvertOptions(options));
+  return convertLocal(text,names,options,true,false);
+}
+export async function convertLocal(text:string,names:{key:string;value:string}[],options?:ConvertOptions,includeOverrides=true,persistCache=true):Promise<Token[]> {
   if(convertBackend()!=='local')throw new Error('Đích Convert đã thay đổi.');
   const expected=epoch,bookNames=names.map(n=>({key:n.key,value:n.value})),effectiveOptions=effectiveConvertOptions(options);
-  const initial=await conversionSnapshot(expected,includeOverrides);
-  const initialKey=await convertCacheKey({text,options:effectiveOptions,globalNames:initial.saved,bookNames,dictionarySignature:initial.dictionarySignature});checkEpoch(expected);
-  const cached=await convertCache.get(initialKey,text);checkEpoch(expected);
-  if(cached){const current=await conversionSnapshot(expected,includeOverrides);if(current.identity===initial.identity)return cached;}
+  if(persistCache){
+    const initial=await conversionSnapshot(expected,includeOverrides);
+    const initialKey=await convertCacheKey({text,options:effectiveOptions,globalNames:initial.saved,bookNames,dictionarySignature:initial.dictionarySignature});checkEpoch(expected);
+    const cached=await convertCache.get(initialKey,text);checkEpoch(expected);
+    if(cached){const current=await conversionSnapshot(expected,includeOverrides);if(current.identity===initial.identity)return cached;}
+  }
   // A hit returns before the startup warm-load queue. A miss retains the
   // serial worker protocol, including reset/cancellation checks.
   const job=queue.catch(()=>{}).then(async()=>{
@@ -103,6 +110,7 @@ export async function convertLocal(text:string,names:{key:string;value:string}[]
     const loaded=await conversionSnapshot(expected,includeOverrides);if(loaded.identity!==snapshot.identity)throw new Error('Từ điển hoặc Name đã thay đổi. Hãy Convert lại.');
     const tokens=await request('convert',{text,names:[...snapshot.saved,...bookNames],options:effectiveOptions}) as Token[];checkEpoch(expected);
     const current=await conversionSnapshot(expected,includeOverrides);if(current.identity!==snapshot.identity)throw new Error('Từ điển hoặc Name đã thay đổi. Hãy Convert lại.');
+    if(!persistCache)return tokens;
     const key=await convertCacheKey({text,options:effectiveOptions,globalNames:snapshot.saved,bookNames,dictionarySignature:snapshot.dictionarySignature});checkEpoch(expected);
     const beforeWrite=await conversionSnapshot(expected,includeOverrides);if(beforeWrite.identity!==snapshot.identity)throw new Error('Từ điển hoặc Name đã thay đổi. Hãy Convert lại.');
     await convertCache.put(key,text,tokens);checkEpoch(expected);
@@ -110,14 +118,15 @@ export async function convertLocal(text:string,names:{key:string;value:string}[]
     return tokens;
   });queue=job;return job;
 }
-export function lookup(source:string):Promise<{meanings:string[];hanviet:string;english?:string[];names?:string[]}> {
+export interface LanguageLookup {meanings:string[];hanviet:string;english?:string[];names?:string[];baseMeanings?:string[]}
+export function lookup(source:string):Promise<LanguageLookup> {
   const backend=convertBackend();
   if(backend==='unset')return Promise.reject(new Error(chooseBackendMessage));
   if(backend==='server')return lookupOnServer(source);
   const expected=epoch;
   const job=queue.catch(()=>{}).then(async()=>{
     const initial=await ensureLoaded(expected);
-    const result=await request('lookup',{source}) as {meanings:string[];hanviet:string;english?:string[];names?:string[]};
+    const result=await request('lookup',{source}) as LanguageLookup;
     const current=await localDictionarySignature();
     checkEpoch(expected);
     if(initial!==current)throw new Error('Từ điển đã thay đổi. Hãy thử lại.');

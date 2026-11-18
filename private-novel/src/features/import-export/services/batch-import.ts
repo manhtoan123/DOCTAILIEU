@@ -18,7 +18,7 @@ export function validateBatchSelection(files:File[]):number{
  let bytes=0,documentBytes=0;
  for(const file of files){
   if(!/\.(txt|epub|pdf|docx)$/i.test(file.name))throw Error(`${file.name}: chỉ hỗ trợ TXT, EPUB, PDF hoặc DOCX.`);
-  if(!file.size||file.size>(/\.epub$/i.test(file.name)?MAX_EPUB_ORIGINAL_BYTES:MAX_BATCH_FILE_BYTES))throw Error(`${file.name}: file rỗng hoặc vượt giới hạn TXT/PDF/DOCX 40 MiB / EPUB 256 MiB.`);
+  if(!file.size||file.size>(/\.epub$/i.test(file.name)?MAX_EPUB_ORIGINAL_BYTES:MAX_BATCH_FILE_BYTES))throw Error(`${file.name}: file rỗng hoặc vượt giới hạn TXT/PDF/DOCX 40 MiB / EPUB dưới 4 GiB.`);
   bytes+=file.size;if(/\.(pdf|docx)$/i.test(file.name))documentBytes+=file.size;
  }
  if(bytes>selectionByteLimit(files)||documentBytes>MAX_BATCH_SOURCE_BYTES)throw Error(`Lô nhập vượt giới hạn: ${selectionByteLimit(files)/1048576} MiB toàn lô và 256 MiB nguồn PDF/DOCX; hãy chọn lô nhỏ hơn.`);

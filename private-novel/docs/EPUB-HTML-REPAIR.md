@@ -60,3 +60,55 @@
 - `openEpubPackage()` vẫn kiểm tra ID manifest duy nhất và mọi đường dẫn qua bộ kiểm tra path an toàn. Mục phụ không có file trong ZIP bị bỏ qua; nếu spine trỏ tới mục bị thiếu thì nhập vẫn báo mục lục sai. NCX/navigation/cover thiếu cũng không được dùng làm tài nguyên.
 - Nguyên nhân được xác nhận trên EPUB người dùng đã chỉ định: 529 mục manifest, trong đó 434 ảnh trỏ tới `.jpg`/`.png` không có trong archive; archive có ảnh WebP. Cả 47 mục spine đều đọc được sau khi bỏ qua entry ảnh thiếu. Chỉ đọc trong bộ nhớ; không ghi vào app hoặc tải lên.
 - Regression tổng hợp `epub-manifest-review.test.ts` 3/3; bộ EPUB sau sửa 72/72; build exit 0. Production synthetic smoke sau deploy xác nhận có thể bỏ qua một asset phụ thiếu. Bản user file chỉ đọc trong bộ nhớ, không upload.
+
+## Khắc phục tương thích EPUB đã lưu — 15/11/2026
+
+- Khi mở chương, Reader kiểm lại markup và giữ nguyên ranh giới các text node dùng cho bố cục đã lưu. Bước rút gọn wrapper và gộp node tiếp tục áp dụng cho lúc nhập mới. Hai đường dùng chung bước loại markup nguy hiểm. Tham khảo [DOM Standard của WHATWG](https://github.com/whatwg/dom) và [mô hình resource trong Readium](https://github.com/readium/ts-toolkit).
+- Khi chia chương dài, đọc mỗi CSS liên kết một lần rồi gắn vào từng phần theo thứ tự. Reader bỏ các mục CSS liên kết trùng hoàn toàn trong dữ liệu cũ trước khi tính giới hạn CSS. Các block style nội tuyến giữ nguyên. Bản EPUB gốc, dữ liệu chương cũ và thứ tự spine giữ nguyên.
+- Edge với dữ liệu tổng hợp xác nhận chương cũ mở đúng ba text node, hai phần mới mỗi phần có một CSS, và phần đã lưu với CSS 300 KiB lặp hai lần vẫn mở được. Test MIME/CSP và sandbox hiện có vẫn pass trong lượt chọn lọc. Chưa triển khai lượt sửa này.
+
+### Chạy E2E EPUB trên bản build
+
+Từ private-novel, chạy npm.cmd run build, đặt $env:EPUB_SELECTED_FILE='' trong phiên PowerShell, sau đó chạy npm.cmd run test:e2e -- --config=playwright.epub-preview.config.ts --workers=1 --reporter=line. Config Edge dùng preview localhost 4177. Fixture dùng IndexedDB trực tiếp, theo mẫu e2e/dictionary-persistence.spec.ts, và chờ giao diện sau domcontentloaded. Hai ca EPUB tổng hợp đạt, gồm Raw/Convert/AI giả lập và tách chương dài. Ca EPUB thật bỏ qua khi không đặt EPUB_SELECTED_FILE.
+
+## Thanh cuộn trong khung EPUB
+
+Reader đo chiều cao chương để dùng thanh cuộn của trang. Bridge đặt cuộn dọc của viewport ở chế độ tự động và bỏ thanh cuộn ép trên body. Nếu nội dung vượt khung, viewport vẫn cuộn được. Smoke Edge đã nhập EPUB mẫu có body ép thanh cuộn, xác nhận khung khớp chiều cao và Bản gốc, Convert, AI giữ bố cục. Build và smoke trước/sau deploy đạt. Pages 92bdfd3f, rollback e98a3fde. Chưa kiểm chứng trên chương của người dùng.
+
+### Tránh lóe nền khi mở chương EPUB
+
+Iframe chỉ hiện sau khi nhận chiều cao từ bridge sau khi đã nạp tài nguyên và áp dụng giao diện. Khi thiếu tín hiệu sau 4 giây, Reader dùng dạng văn bản hiện có và có nút thử lại bố cục. Edge với EPUB mẫu xác nhận khung giữ ẩn khi tin nhắn tới chậm và nền tối đã có khi hiện. Ca bố cục Raw/Convert/AI và ca tín hiệu trễ/mất đạt trên production với API giả lập. Build đạt. Pages 9527e82b, rollback 92bdfd3f. Chưa xác minh chương thực tế trong ảnh.
+
+
+## Khắc phục nghẽn Convert Worker và lỗi mở chương EPUB — 17/11/2026
+
+### Hành vi đã làm
+- **Tăng dung lượng đệm Convert (`convertCache`) cho chương EPUB lớn**:
+  - Nâng `CONVERT_CACHE_ENTRY_BYTES` từ 2 MB lên 16 MB và `CONVERT_CACHE_TOTAL_BYTES` từ 16 MB lên 64 MB trong `convert-cache.ts`.
+  - Chương EPUB dài (đến 128.000 ký tự, sinh 60.000–90.000 token với payload JSON 6–12 MB) trước đây bị âm thầm từ chối lưu cache do trần 2 MB, nay được lưu đầy đủ vào IndexedDB.
+  - Lần mở thứ hai của chương EPUB dài trở thành warm cache hit (~1 ms), triệt tiêu tình trạng lặp lại thông báo "Đang Convert trong Worker…" kéo dài hàng chục giây.
+- **Nới lỏng Bridge Timeout trong `EpubFrame.tsx`**:
+  - Tăng ngưỡng timeout từ 4 giây lên 10 giây trước khi kích hoạt `onBridgeUnavailable`.
+  - Tránh tình trạng hạ cấp giao diện giả (false fallback) khi CPU đang xử lý nặng hoặc thiết bị tải nhiều hình ảnh/font chữ.
+- **Thêm nút chuyển nhanh "Đọc dạng văn bản" khi EPUB lỗi**:
+  - Tại màn hình báo lỗi của `EpubFrame.tsx`, bổ sung nút `<button onClick={()=>unavailable.current?.()}>Đọc dạng văn bản</button>`.
+  - Giúp người dùng không bị kẹt nếu chương EPUB bị lỗi bố cục DOM (`Số đoạn dịch không khớp bố cục EPUB.`) hoặc thiếu tệp gốc.
+
+### Nguồn tham khảo mã mở
+- [foliate-js](https://github.com/johnfactotum/foliate-js): Nghiên cứu kiến trúc iframe bridge trong `view.js` và `text-walker.js`, cơ chế bắt tay `postMessage` đa bước và tránh hủy frame quá sớm khi tiến trình render DOM/font chưa hoàn tất.
+
+### Bằng chứng kiểm tra
+- **Unit & Regression Tests**:
+  - `tests/convert-cache.test.ts`: 6/6 pass (xác nhận warm hit 1 ms, bypass blocked worker).
+  - `tests/convert-cache-review.test.ts`: 11/11 pass.
+  - `tests/epub-render-security-review.test.ts`: 8/8 pass.
+  - `tests/epub-convert.test.ts` & `tests/epub-reader-3-independent-review.test.ts`: 10/10 pass.
+- **Build Production**: `tsc -b && tsc -p tsconfig.server.json && vite build` đạt (exit 0), tạo bundle `dist/assets/index-CsCMthbj.js`.
+- **Deploy Cloudflare Pages**:
+  - Deployment ID: `94bda729` (Preview: `https://94bda729.thu-phong-private.pages.dev`).
+  - Canonical URL: `https://thu-phong-private.pages.dev/` (HTTP 200, asset khớp bundle).
+- **E2E Playwright (`playwright.epub-preview.config.ts`)**: 5/5 pass, 2 skipped (gồm cả test chia spine item, chuyển đổi chế độ và bridge fallback).
+
+### Giới hạn còn lại
+- Lần đầu tiên mở một chương EPUB lớn chưa từng Convert vẫn cần thời gian xử lý thực tế của Worker trước khi được nạp vào cache.
+- Chưa đo trực tiếp trên phần cứng Android thật.

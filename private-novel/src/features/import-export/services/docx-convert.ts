@@ -18,7 +18,7 @@ function imageExtension(contentType:string,bytes:Uint8Array):string{
 export async function convertDocx(file:File,signal:AbortSignal):Promise<{sections:{title:string;html:string}[];assets:Record<string,Uint8Array>}>{
  signal.throwIfAborted();
  if(file.size>40*MIB)throw Error('DOCX vượt giới hạn 40 MiB; chưa nhập dữ liệu.');
- const entries=await openEpubZip(file,signal);
+ const entries=await openEpubZip(file,signal,'docx');
  if(!entries.has('[Content_Types].xml')||!entries.has('word/document.xml'))throw Error('File không phải tài liệu DOCX được hỗ trợ.');
  let expanded=0;
  for(const entry of entries.values()){

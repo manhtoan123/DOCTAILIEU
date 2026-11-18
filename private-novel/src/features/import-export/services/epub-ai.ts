@@ -8,7 +8,7 @@ import {AiRecovery} from '../../ai/services/ai-recovery';
 import {AiReadingSession,aiReadingKey,type AiReadingSource,type AiReadingCache,type ReadingAiSettings,type AiReadingRequestOptions} from '../../ai/services/ai-reading';
 import {aiTranslate,filterNamesForText,assertAiTranslationCoverage,type AiLeaseInfo,type AiTranslateClientResponse} from '../../ai/services/ai-translate';
 import {runHybridStages,hybridResult,type HybridMemory} from '../../ai/services/ai-hybrid';
-import {aiUserPromptPreview,isHybridLiteModel,hybridTemplateValid} from '../../ai/services/ai-hybrid-prompt';
+import {aiUserPromptPreview,hybridTemplateValid} from '../../ai/services/ai-hybrid-prompt';
 import {AiTranslateClientError} from '../../ai/services/ai-translate';
 import {mayFallbackModel} from '../../ai/services/ai-fallback';
 import {EPUB_MAX_RENDERED_CHARS,type EpubLayout} from './epub-layout-schema';
@@ -16,7 +16,7 @@ import {AiChapterJob,EPUB_AI_CHAPTER_LIMITS,selectAiChapterBudget,type AiChapter
 import {runAiParts,splitAiText,aiQuotaFeedback,withAiRequestCapacity,AI_TEXT_REQUEST_CHARS,type AiPartRecord,type AiPartsControl,type AiPartsProgress,type AiPart} from '../../ai/services/ai-parts';
 import {AiJobHandoff} from '../../ai/services/ai-job-handoff';
 import {nameSourceKey} from '../../names-convert/services/name-images';
-import {readingAiModels} from '../../ai/services/ai-fallback';
+import {hasHybridFirstModel,readingAiModels} from '../../ai/services/ai-fallback';
 import {aiRecoveryCut} from '../../ai/services/ai-complete';
 import {AiRunMetrics,aiMetricPartPath} from '../../ai/services/ai-metrics';
 import {AiCompletedMemory,mayReuseCompletedAi,validCompletedAi} from '../../ai/services/ai-completed-reuse';
@@ -69,7 +69,7 @@ export class EpubAiSession {
  request(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],layout:EpubLayout,onModel?:(model:string)=>void,onProgress?:(state:AiPartsProgress)=>void,options:AiReadingRequestOptions={}):Promise<EpubAiResult>{
   if(this.sharedControl)resetIdleAiCapacity(this.sharedControl);
   source={...source};settings={...settings,...(settings.hybrid?{hybrid:{...settings.hybrid}}:{}),...(settings.continuation?{continuation:{...settings.continuation}}:{}),...(settings.fallbackModels?{fallbackModels:[...settings.fallbackModels]}:{})};names=names.map(n=>({...n}));layout={...layout,nodes:[...layout.nodes]};
-  if(settings.hybrid&&(isHybridLiteModel(settings.model)||!hybridTemplateValid(settings.userPromptTemplate)||settings.systemPrompt.length+instruction.length>8000))return Promise.reject(new AiTranslateClientError('invalid_prompt','Dịch kết hợp EPUB cần model ưu tiên, đúng một {{text}} và System Prompt cùng yêu cầu EPUB không quá 8.000 ký tự.'));
+  if(settings.hybrid&&(!hasHybridFirstModel(settings)||!hybridTemplateValid(settings.userPromptTemplate)||settings.systemPrompt.length+instruction.length>8000))return Promise.reject(new AiTranslateClientError('invalid_prompt','Dịch kết hợp EPUB cần model ưu tiên, đúng một {{text}} và System Prompt cùng yêu cầu EPUB không quá 8.000 ký tự.'));
   const key=aiReadingKey(source,settings,names),hit=this.cache.get(key);if(hit)return Promise.resolve(hit);
   const reuseCompleted=!!this.persisted?.readCompleted&&mayReuseCompletedAi(settings),kept=reuseCompleted?this.completed.get(source,settings,names):undefined;
   if(kept&&kept.nodes.length===layout.nodes.length){this.cache.set(key,kept);return Promise.resolve(kept);}

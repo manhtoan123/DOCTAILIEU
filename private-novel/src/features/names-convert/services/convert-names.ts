@@ -59,12 +59,8 @@ export async function saveConvertNames(text:string,options?:{forAi:true}):Promis
   const edits=parseConvertNames(text);
   return db.transaction('rw',db.settings,async()=>{
     const rows=await readConvertNames(),resolveKey=nameKeyResolver(rows),names=new Map(rows.map(n=>[n.key,n.value]));
-<<<<<<< HEAD
-    for(const entry of edits){const key=resolveKey(entry.key);names.set(key,entry.value);await db.settings.delete(convertTombKey(key));}
-=======
     const aiKeys=options?.forAi?await readAiCommonKeys():undefined;
     for(const entry of edits){const key=resolveKey(entry.key);names.set(key,entry.value);aiKeys?.add(key);await db.settings.delete(convertTombKey(key));}
->>>>>>> 6edf930 (Update current Private Novel code and docs)
     const merged=[...names].map(([key,value])=>({key,value}));checkSize(merged);
     await db.settings.put({key:CONVERT_NAMES_KEY,value:merged});
     if(aiKeys)await db.settings.put({key:AI_COMMON_KEYS,value:merged.filter(row=>aiKeys.has(row.key)).map(row=>row.key)});

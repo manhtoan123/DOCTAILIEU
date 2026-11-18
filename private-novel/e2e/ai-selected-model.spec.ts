@@ -19,3 +19,67 @@ test('model picker persists through prompt switch/reload and retries only the ch
 test('long Retry-After schedules the same-model retry and Stop cancels it',async({page})=>{
  await seed(page);await page.clock.install();const models:string[]=[];await page.route('**/api/ai/translate',r=>{models.push(r.request().postDataJSON().model);return r.fulfill({status:429,headers:{'Retry-After':'60'},json:{error:'ai_rate_limited'}});});await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect.poll(()=>models.length).toBe(1);const dialog=await panel(page);await expect(dialog.getByText(/Tự thử lại sau/)).toBeVisible();await dialog.getByRole('button',{name:'Dừng chương này',exact:true}).first().click();await page.clock.runFor(61000);expect(models).toEqual(['gemini-3.7-flash']);await expect(dialog.getByLabel('Chương này',{exact:true})).toContainText('Đã dừng');
 });
+
+test.describe('custom automatic model list',()=>{
+ test.use({serviceWorkers:'block'});
+
+ test('persists the Hydrogen preset and skips disabled models in Reader',async({page})=>{
+  await seed(page);
+  await page.goto('/settings/ai');
+  const list=page.getByRole('list',{name:'Thứ tự model dự phòng'});
+  const hydrogen=list.getByRole('switch',{name:/Gemini 4 Hydrogen/});
+  const flash38=list.getByRole('switch',{name:/Gemini 3\.8 Flash/});
+  await page.getByRole('button',{name:'Dùng dãy ưu tiên Hydrogen'}).click();
+  await expect(hydrogen).toBeChecked();
+  expect(await list.locator('[data-ai-model-id]').evaluateAll(rows=>rows.slice(0,8).map(row=>row.getAttribute('data-ai-model-id')))).toEqual([
+   'gemini-4-hydrogen','gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemma-4-31b-it','gemma-4-26b-a4b-it','gemini-2.5-flash','qwen/qwen3.8-27b',
+  ]);
+  await expect(list.getByRole('switch',{name:/Gemini 3\.1 Pro/})).not.toBeChecked();
+  await flash38.uncheck();
+  await expect(flash38).not.toBeChecked();
+  await expect(flash38).toBeEnabled();
+  await page.reload();
+  await expect(flash38).not.toBeChecked();
+  await expect(hydrogen).toBeChecked();
+  await expect(list.getByRole('button',{name:'Đưa Gemini 4 Hydrogen lên'})).toBeDisabled();
+  expect(await list.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+  await page.goto('/read/selected-model/selected-model-1');
+  const dialog=await panel(page);
+  const auto=dialog.getByRole('button',{name:'Tự động hạ model'});
+  await auto.click();
+  await expect(auto).toHaveAttribute('aria-pressed','true');
+  await dialog.getByRole('button',{name:'Ẩn Dịch AI'}).click();
+  const models:string[]=[];
+  await page.route('**/api/ai/translate',route=>{
+   const model=route.request().postDataJSON().model;
+   models.push(model);
+   return model==='gemini-4-hydrogen'?route.fulfill({status:503,json:{error:'ai_upstream_error'}}):
+    route.fulfill({json:{model,result:'Bản dịch sau khi chuyển model.',finishReason:'STOP',inputTokens:1,outputTokens:1}});
+  });
+  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
+  await expect(page.locator('.prose')).toContainText('Bản dịch sau khi chuyển model.');
+  expect(models).toEqual(['gemini-4-hydrogen','gemini-3.7-flash']);
+  await page.goto('/settings/ai');
+  const flash37=list.getByRole('switch',{name:/Gemini 3\.7 Flash/});
+  await flash37.uncheck();
+  await expect(flash37).not.toBeChecked();
+  await expect(flash37).toBeEnabled();
+  await page.goto('/read/selected-model/selected-model-1');
+  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
+  await expect(page.locator('.prose')).toContainText('Bản dịch sau khi chuyển model.');
+  expect(models).toEqual(['gemini-4-hydrogen','gemini-3.7-flash']);
+  await page.goto('/settings/ai');
+  const settingsGroup=page.getByLabel('Nhóm cài đặt');
+  for(const [theme,label] of [['light','Trắng'],['sepia','Giấy'],['dark','Tối']]){
+   await settingsGroup.selectOption('appearance');
+   await page.getByRole('group',{name:'Màu giao diện'}).getByRole('button',{name:label,exact:true}).click();
+   await expect(page.locator('html')).toHaveAttribute('data-ui-theme',theme);
+   await settingsGroup.selectOption('ai');
+   await expect(hydrogen).toBeChecked();
+   await expect(flash38).not.toBeChecked();
+   await expect(list.getByRole('button',{name:'Đưa Gemini 4 Hydrogen lên'})).toBeDisabled();
+   await hydrogen.focus();
+   await expect(hydrogen).toBeFocused();
+  }
+ });
+});

@@ -11,8 +11,8 @@ import {ALBUM_NAMES_PREFIX,albumNameKey,albumNameSetting,nameAlbumRoot,parseAlbu
 export async function readNameScope(bookId:string){
  return db.transaction('r',[db.books,db.names,db.settings],async()=>{
   const book=await db.books.get(bookId),album=nameAlbumRoot(book?.album);
-  if(!book||book.status!=='ready')return {album:undefined,rows:[] as NameEntry[],conflicts:0,members:0};
-  if(!album)return {album,rows:await db.names.where('bookId').equals(bookId).toArray(),conflicts:0,members:1};
+  if(!book||book.status!=='ready')return {album:undefined,rows:[] as NameEntry[],conflicts:0,members:0,directCount:0};
+  if(!album){const rows=await db.names.where('bookId').equals(bookId).toArray();return {album,rows,conflicts:0,members:1,directCount:rows.length};}
   const members=(await db.books.where('status').equals('ready').toArray()).filter(b=>nameAlbumRoot(b.album)===album);
   const privateRows=await db.names.where('bookId').anyOf(members.map(b=>b.id)).toArray();
   const prefix=ALBUM_NAMES_PREFIX+encodeURIComponent(JSON.stringify([album]).slice(0,-1)+',');
@@ -31,7 +31,7 @@ function resolveAlbum(bookId:string,album:string,members:Book[],privateRows:Name
    if(record.value===null)rows.delete(key);else rows.set(key,{id:'album:'+record.key,bookId,key,value:record.value as string});
   }
   if(rows.size>20000)throw Error('Kho Name Album vượt 20.000 tên.');
-  return {album,rows:[...rows.values()].sort((a,b)=>a.key.localeCompare(b.key)),conflicts,members:members.length};
+  return {album,rows:[...rows.values()].sort((a,b)=>a.key.localeCompare(b.key)),conflicts,members:members.length,directCount:own.size};
 }
 
 /** One DB snapshot for the library; avoid one full-library scan per title. */

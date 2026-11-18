@@ -2,8 +2,8 @@ import {db} from '../../../core/db';
 import {hashBlob} from './backup';
 import {downloadOriginal} from '../../sync-cloud/services/cloud-original-client';
 import {openEpubPackage,epubText,type EpubPackage} from './epub-package';
-import {readEpubEntry,resolveEpubPath} from './epub-zip';
-import {sanitizeEpubChapter,epubXml,epubElements} from './epub-model';
+import {EPUB_FONT_BYTES,isEpubFontPath,readEpubEntry,resolveEpubPath} from './epub-zip';
+import {sanitizeStoredEpubBody,epubElements} from './epub-model';
 import {rasterBlob} from '../../sync-cloud/services/shared-images';
 import {EPUB_MAX_RENDERED_CHARS,validateEpubLayout,type EpubLayout} from './epub-layout-schema';
 import type {Token} from '../../names-convert/services/language';
@@ -39,10 +39,10 @@ export function epubFrameContent(layout:EpubLayout,nodes:string[],words:EpubWord
 }
 /** Archive URLs/CSS stay local; validated Name images are added only after sanitization. */
 export async function buildEpubFrame(pkg:EpubPackage,value:EpubLayout,nodes:string[],nonce:string,signal:AbortSignal,words:EpubWordRange[]=[],nameImages:NameImage[]=[]){
- const layout=validateEpubLayout(value),clean=sanitizeEpubChapter(`<html xmlns="http://www.w3.org/1999/xhtml">${layout.body}</html>`,layout.path),doc=epubXml(`<html xmlns="http://www.w3.org/1999/xhtml">${clean.body}</html>`),body=epubElements(doc,'body')[0],urls:string[]=[],resources=new Map<string,string>(),assets:{id:string;mime:string;bytes:ArrayBuffer}[]=[];let resourceBytes=0,cssBytes=0;
+ const layout=validateEpubLayout(value),body=sanitizeStoredEpubBody(layout.body),doc=body.ownerDocument,urls:string[]=[],resources=new Map<string,string>(),assets:{id:string;mime:string;bytes:ArrayBuffer}[]=[];let resourceBytes=0,cssBytes=0;
  const dispose=()=>{assets.length=0;urls.forEach(url=>URL.revokeObjectURL(url));};
  try{const walker=doc.createTreeWalker(body,4),texts:Text[]=[];while(walker.nextNode()){const text=walker.currentNode as Text;if(text.data.trim())texts.push(text);}if(nodes.length!==texts.length||nodes.length!==layout.nodes.length)throw Error('Số đoạn dịch không khớp bố cục EPUB.');if(nodes.some(node=>typeof node!=='string')||nodes.join('\n').length>EPUB_MAX_RENDERED_CHARS)throw Error('Nội dung hiển thị EPUB vượt 512.000 ký tự.');texts.forEach((text,i)=>{text.data=nodes[i];});
- const resource=async(base:string,href:string):Promise<string>=>{signal.throwIfAborted();try{const path=resolveEpubPath(base,cssUnescape(href));if(resources.has(path))return resources.get(path)!;const entry=pkg.entries.get(path);if(!entry||resourceBytes+entry.bytes>32*1048576)return '';resourceBytes+=entry.bytes;const bytes=await readEpubEntry(pkg.blob,entry,/\.(woff2?|ttf|otf)$/i.test(path)?16*1048576:8*1048576,signal);let blob:Blob;if(/\.(png|jpe?g|webp)$/i.test(path))blob=await rasterBlob(new Blob([new Uint8Array(bytes)]));else{const magic=String.fromCharCode(...bytes.slice(0,4));if(magic==='wOFF'||magic==='wOF2')blob=new Blob([new Uint8Array(bytes)],{type:magic==='wOFF'?'font/woff':'font/woff2'});else if(magic==='OTTO'||bytes[0]===0&&bytes[1]===1&&bytes[2]===0&&bytes[3]===0)blob=new Blob([new Uint8Array(bytes)],{type:'font/ttf'});else return '';}const id=String(assets.length),url='urn:epub:'+id;assets.push({id,mime:blob.type,bytes:await blob.arrayBuffer()});resources.set(path,url);return url;}catch(error){signal.throwIfAborted();return '';}};
+ const resource=async(base:string,href:string):Promise<string>=>{signal.throwIfAborted();try{const path=resolveEpubPath(base,cssUnescape(href));if(resources.has(path))return resources.get(path)!;const entry=pkg.entries.get(path);if(!entry||resourceBytes+entry.bytes>32*1048576)return '';resourceBytes+=entry.bytes;const bytes=await readEpubEntry(pkg.blob,entry,isEpubFontPath(path)?EPUB_FONT_BYTES:8*1048576,signal);let blob:Blob;if(/\.(png|jpe?g|webp)$/i.test(path))blob=await rasterBlob(new Blob([new Uint8Array(bytes)]));else{const magic=String.fromCharCode(...bytes.slice(0,4));if(magic==='wOFF'||magic==='wOF2')blob=new Blob([new Uint8Array(bytes)],{type:magic==='wOFF'?'font/woff':'font/woff2'});else if(magic==='OTTO'||bytes[0]===0&&bytes[1]===1&&bytes[2]===0&&bytes[3]===0)blob=new Blob([new Uint8Array(bytes)],{type:'font/ttf'});else return '';}const id=String(assets.length),url='urn:epub:'+id;assets.push({id,mime:blob.type,bytes:await blob.arrayBuffer()});resources.set(path,url);return url;}catch(error){signal.throwIfAborted();return '';}};
  const rewrite=async(text:string,base:string)=>{const input=cssUnescape(text).replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,quoted=>/^(?:https?:|[\/\\]{2})/i.test(quoted.slice(1,-1).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,'').replace(/[\t\r\n]/g,''))?'""':quoted);let result='',at=0;for(const m of input.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi)){result+=input.slice(at,m.index);const url=await resource(base,m[1]??m[2]??m[3]??'');result+=url?`url("${url}")`:'none';at=m.index!+m[0].length;}return result+input.slice(at);};
  const css=async(text:string,path:string,visited:Set<string>,depth=0):Promise<string>=>{cssBytes+=text.length;if(cssBytes>524288||depth>4)throw Error('CSS EPUB vượt giới hạn trang.');let imports='';const pending:{path:string;media:string}[]=[];const decoded=cssUnescape(text),without=decoded.replace(/@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s;)]+))\s*\)?\s*([^;]*);/gi,(raw,a,b,c,media)=>{const href=a??b??c;try{const resolved=resolveEpubPath(path,href);if(!visited.has(resolved)&&pkg.entries.has(resolved)){visited.add(resolved);pending.push({path:resolved,media:media.trim()});}}catch{}return '';});
  // Constructable sheets do not fetch @import or URLs. The final frame has a restrictive CSP.
@@ -53,7 +53,18 @@ export async function buildEpubFrame(pkg:EpubPackage,value:EpubLayout,nodes:stri
   if(key.startsWith('data-epub-resource-')||key==='data-epub-style'||key.startsWith('data-epub-word-')||key==='data-epub-node-start'||key==='data-epub-node-index'||key.startsWith('data-name-image'))element.removeAttribute(attr.name);
   else if(attr.name!==key&&(key==='style'||key.startsWith('data-epub-'))){element.removeAttribute(attr.name);if(!element.hasAttribute(key))element.setAttribute(key,attr.value);}
  }
- const sheets:string[]=[];for(const style of layout.styles)sheets.push(await css(style.text,style.path,new Set([style.path])));
+ const sheets:string[]=[];
+ const linkedStyles=new Map<string,Set<string>>();
+ // Older split imports could store the same linked CSS more than once.
+ for(const style of layout.styles){
+  if(style.path!==layout.path){
+   const texts=linkedStyles.get(style.path)??new Set<string>();
+   if(texts.has(style.text))continue;
+   texts.add(style.text);
+   linkedStyles.set(style.path,texts);
+  }
+  sheets.push(await css(style.text,style.path,new Set([style.path])));
+ }
  for(const element of [body,...Array.from(body.querySelectorAll('*'))]){if(element.hasAttribute('style')){const sheet=new CSSStyleSheet();sheet.replaceSync(`x{${element.getAttribute('style')}}`);const rule=sheet.cssRules[0] as CSSStyleRule|undefined;element.setAttribute('data-epub-style',await rewrite(rule?.style?.cssText??'',layout.path));element.removeAttribute('style');}for(const attribute of Array.from(element.attributes)){if(attribute.name.startsWith('data-epub-word-')||!attribute.name.startsWith('data-epub-')||attribute.name==='data-epub-style'||attribute.name.startsWith('data-epub-resource-'))continue;const name=attribute.name.slice(10);element.removeAttribute(attribute.name);if(name==='src'||name==='href'&&element.localName==='image'){const url=await resource(layout.path,attribute.value);if(url)element.setAttribute('data-epub-resource-'+name,url.slice(9));}else if(name==='background'){const url=await resource(layout.path,attribute.value);if(url)element.setAttribute('data-epub-resource-background',url.slice(9));}}}
  const content=epubFrameContent(layout,nodes,words,nameImages);
  for(const [index,text] of texts.entries()){

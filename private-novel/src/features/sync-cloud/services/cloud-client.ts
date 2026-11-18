@@ -122,38 +122,35 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
   }
   try{
     const cached=await readCachedCatalogEntry();
-    const [catalog,deletions]=await Promise.allSettled([observe(readCloudCatalog(context,cached?.revision)),observe(readDeletedCloudBooks(context))]);
-    for(const result of [catalog,deletions]){
-      if(result.status==='rejected'&&result.reason instanceof CloudRequestError&&result.reason.kind==='access')throw result.reason;
-    }
-    if(catalog.status==='rejected')throw catalog.reason;
-    if(deletions.status==='rejected')throw deletions.reason;
+    const catalog=await observe(readCloudCatalog(context,cached?.revision));
     await checkDevice(context);
 
-    if(catalog.value.unchanged&&cached){
-      const books=cached.books.filter(book=>!deletions.value.has(book.id));
-      return {books,publicAccess:cached.publicAccess};
+    if(catalog.unchanged&&cached){
+      return {books:cached.books,publicAccess:cached.publicAccess};
     }
 
-    const books=catalog.value.books.filter(book=>!deletions.value.has(book.id));
+    const deletions=await observe(readDeletedCloudBooks(context));
+    await checkDevice(context);
+
+    const books=catalog.books.filter(book=>!deletions.has(book.id));
     try{
       await db.transaction('rw',db.settings,async()=>{
         await checkDevice(context);
         const encoded=new TextEncoder().encode(JSON.stringify(books)).byteLength;
-        if(catalog.value.publicAccess&&encoded<=8*1024*1024){
+        if(catalog.publicAccess&&encoded<=8*1024*1024){
           await db.settings.put({
             key:catalogCacheKey(),
             value:{
               books,
-              publicAccess:catalog.value.publicAccess,
-              ...(catalog.value.revision!==undefined?{revision:catalog.value.revision}:{})
+              publicAccess:catalog.publicAccess,
+              ...(catalog.revision!==undefined?{revision:catalog.revision}:{})
             }
           });
         }else await db.settings.delete(catalogCacheKey());
       });
     }catch(error){if(error instanceof CloudRequestError)throw error;}
     await checkDevice(context);
-    return {books,publicAccess:catalog.value.publicAccess};
+    return {books,publicAccess:catalog.publicAccess};
   }catch(error){
     if(error instanceof CloudRequestError&&error.kind==='access')await db.transaction('rw',db.settings,async()=>{
       await checkDevice(context);

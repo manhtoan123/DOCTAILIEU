@@ -6,8 +6,8 @@ import {validNameImage,NAME_IMAGE_LIMIT} from './name-images';
 // deliberately separate from the library, backups and their migrations.
 export const CONVERT_CACHE_VERSION=3;
 export const CONVERT_CACHE_DB='thu-phong-convert-cache-v1';
-export const CONVERT_CACHE_TOTAL_BYTES=16*1024*1024;
-export const CONVERT_CACHE_ENTRY_BYTES=2*1024*1024;
+export const CONVERT_CACHE_TOTAL_BYTES=64*1024*1024;
+export const CONVERT_CACHE_ENTRY_BYTES=16*1024*1024;
 const ENTRY_COUNT_LIMIT=256;
 type Row={key:string;version:number;payload:string;digest:string;bytes:number;touchedAt:number};
 export type CacheInputs={text:string;options:ConvertOptions;globalNames:{key:string;value:string}[];bookNames:{key:string;value:string}[];dictionarySignature:string};

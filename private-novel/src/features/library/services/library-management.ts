@@ -13,7 +13,7 @@ export interface ManagedBook {id:string;title:string;album?:string;updatedAt?:nu
 export interface DeletionPlan {books:ManagedBook[];albums:AlbumEntry[];roots:string[];shared:boolean}
 const sameOwner=(a:ManagedBook,b:ManagedBook)=>a.album===b.album;
 const sameSnapshot=(a:ManagedBook,b:ManagedBook)=>sameOwner(a,b)&&a.title===b.title&&(b.updatedAt===undefined||a.updatedAt===b.updatedAt);
-const sameRemote=(a:CloudBook|undefined,b:CloudBook|undefined)=>a===undefined&&b===undefined||!!a&&!!b&&sameSnapshot(a,b)&&a.sha256===b.sha256&&a.bytes===b.bytes&&a.author===b.author&&a.displayTitle===b.displayTitle&&JSON.stringify(a.cover)===JSON.stringify(b.cover);
+const sameRemote=(a:CloudBook|undefined,b:CloudBook|undefined)=>a===undefined&&b===undefined||!!a&&!!b&&sameSnapshot(a,b)&&a.sha256===b.sha256&&a.bytes===b.bytes&&a.metadataRevision===b.metadataRevision&&a.author===b.author&&a.displayTitle===b.displayTitle&&JSON.stringify(a.cover)===JSON.stringify(b.cover);
 /** Freeze exact IDs for review; never discover more books while executing. */
 export async function previewLibraryDeletion(bookIds:string[],albumNames:string[],shared:boolean):Promise<DeletionPlan>{
   const [local,registry,cloud]=await Promise.all([db.books.toArray(),getAlbumRegistry(),listCloudBooks()]);
@@ -28,12 +28,8 @@ export async function previewLibraryDeletion(bookIds:string[],albumNames:string[
   return {books,albums:registry.albums.filter(a=>roots.some(root=>albumContains(root,a.name))),roots,shared:shared||cloud.length>0||albumNames.length>0};
 }
 export interface DeletionResult {completed:string[];cloudDeleted:string[];localDeleted:string[];removedAlbums:string[];failed:{id:string;message:string}[]}
-<<<<<<< HEAD
-/** Remote batch is intentionally partial: stop on first failure and report exact completion. */
-=======
 const DELETE_CONCURRENCY=4;
 /** Bounded remote batch: each item remains guarded and local cleanup follows its own cloud ACK. */
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 export async function executeLibraryDeletion(plan:DeletionPlan):Promise<DeletionResult>{
   const result:DeletionResult={completed:[],cloudDeleted:[],localDeleted:[],removedAlbums:[],failed:[]};
   try{
@@ -42,24 +38,15 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
     const registryBefore=await readStoredAlbumRegistry();
     for(const album of plan.albums)if(registryBefore?.albums.find(a=>a.id===album.id)?.name!==album.name)throw Error('Album đã thay đổi; hãy xem lại lựa chọn trước khi xóa.');
     for(const target of plan.books){const local=await db.books.get(target.id),remote=cloud.find(b=>b.id===target.id);if(!sameRemote(remote,target.remote)||local&&(!sameSnapshot(local,target)||local.status!=='ready')||!local&&(!remote||!sameSnapshot(remote,target)))throw Error('Danh sách đã thay đổi; hãy xem lại lựa chọn trước khi xóa.');}
-<<<<<<< HEAD
-    for(const target of plan.books){
-=======
     let next=0,stopped=false;
     const removeOne=async(target:ManagedBook)=>{
->>>>>>> 6edf930 (Update current Private Novel code and docs)
       try{await withBookLock(target.id,async()=>{
         const current=await db.books.get(target.id);
         if(current&&(!sameSnapshot(current,target)||current.status!=='ready'))throw Error('Truyện đã thay đổi hoặc đang nhập; giữ bản local.');
         const uploaded=!!await db.settings.get(`cloud-uploaded:${location.origin}:${target.id}`);
         if(plan.shared||uploaded||cloud.some(b=>b.id===target.id)){
-<<<<<<< HEAD
-          const remote=(await listCloudBooks()).find(b=>b.id===target.id);
-          if(!sameRemote(remote,target.remote))throw Error('Truyện trên kho đã thay đổi; dừng xóa.');
-=======
           // The DELETE carries the reviewed snapshot as a server-side conditional;
           // another full catalog fetch per book only serialized extra network waits.
->>>>>>> 6edf930 (Update current Private Novel code and docs)
           await deleteCloudBook(target.id,target.remote??null);
           result.cloudDeleted.push(target.id);
         }
@@ -71,17 +58,23 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
         if(fresh)result.localDeleted.push(target.id);
         await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);
       });result.completed.push(target.id);}catch(error){
+        stopped=true;
+        const failure={id:target.id,message:error instanceof Error?error.message:String(error)};
+        result.failed.push(failure);
         if(error&&typeof error==='object'&&'cloudDeleted'in error&&error.cloudDeleted===true&&'bookId'in error&&error.bookId===target.id&&!result.cloudDeleted.includes(target.id))result.cloudDeleted.push(target.id);
-<<<<<<< HEAD
-        if(!await db.books.get(target.id)){if(target.localPresent&&!result.localDeleted.includes(target.id))result.localDeleted.push(target.id);await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);}result.failed.push({id:target.id,message:error instanceof Error?error.message:String(error)});return result;}
-    }
-=======
-        if(!await db.books.get(target.id)){if(target.localPresent&&!result.localDeleted.includes(target.id))result.localDeleted.push(target.id);await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);}result.failed.push({id:target.id,message:error instanceof Error?error.message:String(error)});}
+        try{
+          if(!await db.books.get(target.id)){
+            if(target.localPresent&&!result.localDeleted.includes(target.id))result.localDeleted.push(target.id);
+            await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);
+          }
+        }catch{
+          failure.message+=' Không thể kiểm tra lại trạng thái trên thiết bị.';
+        }
+      }
     };
-    const worker=async()=>{while(!stopped){const index=next++;if(index>=plan.books.length)return;const target=plan.books[index];const before=result.failed.length;await removeOne(target);if(result.failed.length>before)stopped=true;}};
+    const worker=async()=>{while(!stopped){const index=next++;if(index>=plan.books.length)return;await removeOne(plan.books[index]);}};
     await Promise.all(Array.from({length:Math.min(DELETE_CONCURRENCY,plan.books.length)},worker));
     if(result.failed.length)return result;
->>>>>>> 6edf930 (Update current Private Novel code and docs)
     if(plan.roots.length){
       const [local,cloud,registry]=await Promise.all([db.books.toArray(),listCloudBooks(),readStoredAlbumRegistry()]);
       if([...local,...cloud].some(b=>plan.roots.some(root=>albumContains(root,b.album))))throw Error('Album có truyện mới hoặc đã thay đổi; giữ Album. Hãy xem lại lựa chọn.');
@@ -104,32 +97,48 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
 }
 
 export async function renameManagedBook(target:ManagedBook,value:string,remote?:CloudBook){
+  return updateManagedBook(target,value,remote);
+}
+
+type EditableBookDetails = Partial<Pick<Book,'author'|'cover'>>;
+
+export async function updateManagedBook(target:ManagedBook,value:string,remote?:CloudBook,details?:EditableBookDetails){
   const title=value.trim();if(!title||title.length>BOOK_METADATA_MAX_CHARS)throw Error(`Tên truyện cần từ 1 đến ${BOOK_METADATA_MAX_CHARS} ký tự.`);
-  if(title===target.title)return;
-  if(!await db.books.get(target.id)){if(!remote)throw Error('Truyện không còn tồn tại.');await materializeManagedBook(remote);}
-  return withBookLock(target.id,async()=>{
+  if(details?.author!==undefined&&details.author.length>BOOK_METADATA_MAX_CHARS)throw Error('Tên tác giả quá dài.');
+  if(!details&&title===target.title)return;
+  const cloudOnly=!!remote&&target===remote;
+  let downloaded:Book|undefined;
+  if(!await db.books.get(target.id)){
+    if(!remote||(details&&!cloudOnly))throw Error('Truyện không còn tồn tại.');
+    downloaded=await materializeManagedBook(remote);
+  }
+  return withBookLock(target.id,()=>db.transaction('rw',db.books,async()=>{
     const current=await db.books.get(target.id);if(!current||current.status!=='ready'||!sameOwner(current,target))throw Error('Truyện đã thay đổi; hãy chọn lại.');
-    // Same metadata path as the existing book editor, with a fresh owner check.
-    await db.books.update(target.id,{title,displayTitle:undefined,updatedAt:Date.now()});
-  });
+    if(details&&(cloudOnly
+      ?!downloaded||!sameSnapshot(current,downloaded)||JSON.stringify(metadata(current))!==JSON.stringify(metadata(downloaded))
+      :!sameSnapshot(current,target)))throw Error('Thông tin truyện đã thay đổi; hãy chọn lại.');
+    await db.books.update(target.id,{...details,title,...(title!==current.title?{displayTitle:undefined}:{}),updatedAt:Date.now()});
+  }));
 }
 const metadata=(book:Pick<Book,'title'|'author'|'album'|'displayTitle'|'cover'>|CloudBook)=>({title:book.title,author:book.author??'',album:book.album,displayTitle:book.displayTitle,cover:book.cover});
 /** Restore immutable bytes first, then reconcile only a newly-added, untouched row
  * with the independently validated current catalog metadata. Never overwrite an
  * existing local book or a shared-sync/user edit that won the race. */
 async function materializeManagedBook(remote:CloudBook){
-  await withBookLock(remote.id,async()=>{
+  return withBookLock(remote.id,async()=>{
     if(await db.books.get(remote.id))return;
     const result=await downloadCloudBook(remote);if(result!=='added')return;
     const currentRemote=(await listCloudBooks()).find(b=>b.id===remote.id);
     if(!sameRemote(currentRemote,remote))throw Error('Metadata trên kho đã thay đổi trong lúc tải; bản đã tải được giữ, hãy thử lại.');
-    await db.transaction('rw',[db.books,db.settings,db.names],async()=>{
+    return db.transaction('rw',[db.books,db.settings,db.names],async()=>{
       const current=await db.books.get(remote.id),row=await db.settings.get('shared-download-baseline:'+remote.id);
       const baseline=row?.value as {book?:Parameters<typeof metadata>[0];names?:unknown}|undefined;
       if(!current||current.status!=='ready'||!baseline?.book||JSON.stringify(metadata(current))!==JSON.stringify(metadata(baseline.book)))throw Error('Bản vừa tải đã được chỉnh sửa; giữ nguyên và chọn lại.');
-      await db.books.update(remote.id,{...metadata(remote)});
+      const next=metadata(remote.metadataRevision==null?{...metadata(current),...remote,album:remote.album}:remote);
+      await db.books.update(remote.id,next);
       await validateAlbumNameCapacity([nameAlbumRoot(current.album),nameAlbumRoot(remote.album)].filter((root):root is string=>!!root));
-      await db.settings.put({key:'shared-download-baseline:'+remote.id,value:{...baseline,book:metadata(remote)}});
+      await db.settings.put({key:'shared-download-baseline:'+remote.id,value:{...baseline,book:next}});
+      return {...current,...next};
     });
   });
 }

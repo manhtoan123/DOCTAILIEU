@@ -1,8 +1,22 @@
 import {test,expect,type Page} from '@playwright/test';
-async function isolate(page:Page){await page.route('**/api/cloud/**',r=>r.fulfill({json:r.request().url().includes('dictionaries')?{version:1,dictionaries:[]}:{books:[]}}));await page.route('**/api/state**',r=>r.fulfill({status:503,json:{error:'isolated'}}));await page.route('**/api/prompts**',r=>r.fulfill({json:{revision:0,rows:[]}}));}
+async function isolate(page:Page){await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated'}}));await page.route('**/api/cloud/**',r=>r.fulfill({json:r.request().url().includes('dictionaries')?{version:1,dictionaries:[]}:{books:[]}}));await page.route('**/api/prompts**',r=>r.fulfill({json:{revision:0,rows:[]}}));}
 async function open(page:Page){
  await isolate(page);
- await page.goto('/');await page.evaluate(async()=>{localStorage.setItem('convert-backend','local');const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);await db.dictionaries.bulkPut([{kind:'vp',name:'Vietphrase.txt',blob:new Blob(['山门=sơn môn/cổng núi']),sha256:'fixture-vp',updatedAt:1},{kind:'hanviet',name:'HanViet.txt',blob:new Blob(['山=sơn\n门=môn']),sha256:'fixture-hv',updatedAt:1}]);await db.books.add({id:'popup-book',title:'Popup fixture',author:'',status:'ready',createdAt:1,updatedAt:1,chapterCount:1,charCount:6});await db.chapters.add({id:'popup-chapter',bookId:'popup-book',order:0,title:'Chương 1',text:'山门。山门。',revision:1,sourceId:''});});
+ await page.goto('/',{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(async()=> (await indexedDB.databases()).some(database=>database.name==='thu-phong-v1'&&(database.version??0)>0));
+ await page.evaluate(async()=>{
+  localStorage.setItem('convert-backend','local');
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{const open=indexedDB.open('thu-phong-v1');open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+  try{await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction(['dictionaries','books','chapters'],'readwrite');
+   const dictionaries=tx.objectStore('dictionaries');
+   dictionaries.put({kind:'vp',name:'Vietphrase.txt',blob:new Blob(['山门=sơn môn/cổng núi']),sha256:'fixture-vp',updatedAt:1});
+   dictionaries.put({kind:'hanviet',name:'HanViet.txt',blob:new Blob(['山=sơn\n门=môn']),sha256:'fixture-hv',updatedAt:1});
+   tx.objectStore('books').put({id:'popup-book',title:'Popup fixture',author:'',status:'ready',createdAt:1,updatedAt:1,chapterCount:1,charCount:6});
+   tx.objectStore('chapters').put({id:'popup-chapter',bookId:'popup-book',order:0,title:'Chương 1',text:'山门。山门。',revision:1,sourceId:''});
+   tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+  });}finally{db.close();}
+ });
  await page.goto('/read/popup-book/popup-chapter');await page.getByRole('button',{name:'Convert',exact:true}).click();await expect(page.locator('.prose')).toContainText('Sơn môn.');
  await page.locator('.word-token').filter({hasText:/sơn môn/i}).first().click();const popup=page.getByRole('dialog',{name:'Chỉnh Name',exact:true});await expect(popup.getByLabel('Hán-Việt',{exact:true})).toHaveValue('sơn môn');return popup;
 }
@@ -41,7 +55,11 @@ test('Add Name offers STV capitalization variants and persists the chosen spelli
    await modal.getByRole('button',{name:label,exact:true}).click();
    await expect(modal.getByLabel('Tên Việt để lưu',{exact:true})).toHaveValue(result);
  }
- expect(await page.evaluate(async()=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);return db.names.count();})).toBe(0);
+ expect(await page.evaluate(async()=>{
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{const open=indexedDB.open('thu-phong-v1');open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+  try{return await new Promise<number>((resolve,reject)=>{const count=db.transaction('names').objectStore('names').count();count.onsuccess=()=>resolve(count.result);count.onerror=()=>reject(count.error);});}
+  finally{db.close();}
+ })).toBe(0);
  await modal.getByRole('button',{name:'Thêm Hán Việt',exact:true}).click();
  await expect(page.locator('.prose')).toContainText('Trương Tam Phong');
  await page.reload();await page.goto('/read/popup-book/popup-chapter');await page.getByRole('button',{name:'Convert',exact:true}).click();await expect(page.locator('.prose')).toContainText('Trương Tam Phong');
@@ -64,7 +82,27 @@ test('retokenizing a saved Name drops only incompatible temporary ranges',async(
 test('STV Name dialog refreshes source suggestions and deletes only the book Name',async({page})=>{
  const popup=await open(page);await popup.getByRole('button',{name:'Thêm Name',exact:true}).click();let modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});
  await expect(modal.getByLabel('Vietphrase gợi ý')).toHaveValue('sơn môn');await modal.getByLabel('Vietphrase gợi ý').selectOption('cổng núi');await modal.getByRole('button',{name:'Dùng Vietphrase',exact:true}).click();await expect(page.locator('.prose')).toContainText('Cổng núi. Cổng núi.');
- await page.locator('.word-token').filter({hasText:/cổng núi/i}).first().click();await page.getByRole('button',{name:'Thêm Name',exact:true}).click();modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});await expect(modal.getByLabel('Name trong kho')).toHaveValue('cổng núi');await modal.getByLabel('Tên Anh để lưu').fill('Mountain Gate');await page.screenshot({path:`docs/screenshots/name-stv-${test.info().project.name}.png`});await modal.getByRole('button',{name:'Thêm Name Anh',exact:true}).click();await expect(page.locator('.prose')).toContainText('Mountain Gate. Mountain Gate.');
- await page.locator('.word-token').filter({hasText:'Mountain Gate'}).first().click();await page.getByRole('button',{name:'Thêm Name',exact:true}).click();modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});await modal.getByLabel('Chữ Trung để lưu').fill('山');await expect(modal.getByLabel('Tên Việt để lưu')).toHaveValue('sơn');await expect(modal.getByLabel('Tên Anh để lưu')).toHaveValue('');await expect(modal.getByRole('button',{name:'Xóa name',exact:true})).toBeDisabled();await modal.getByLabel('Chữ Trung để lưu').fill('山门');await expect(modal.getByLabel('Tên Việt để lưu')).toHaveValue('sơn môn');await expect(modal.getByRole('button',{name:'Xóa name',exact:true})).toBeEnabled();await modal.getByRole('button',{name:'Xóa name',exact:true}).click();await expect(page.locator('.prose')).toContainText('Sơn môn. Sơn môn.');
+ await page.locator('.word-token').filter({hasText:/cổng núi/i}).first().click();await page.getByRole('button',{name:'Thêm Name',exact:true}).click();modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});await expect(modal.getByLabel('Name trong kho')).toHaveValue('cổng núi');await modal.getByLabel('Tên Việt để lưu').fill('Cổng Môn Phái');await modal.getByRole('button',{name:'Thêm Hán Việt',exact:true}).click();await expect(page.locator('.prose')).toContainText('Cổng Môn Phái. Cổng Môn Phái.');
+ await page.locator('.word-token').filter({hasText:'Cổng Môn Phái'}).first().click();await page.getByRole('button',{name:'Thêm Name',exact:true}).click();modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});await modal.getByLabel('Chữ Trung để lưu').fill('山');await expect(modal.getByLabel('Tên Việt để lưu')).toHaveValue('sơn');await expect(modal.getByRole('button',{name:'Xóa name',exact:true})).toBeDisabled();await modal.getByLabel('Chữ Trung để lưu').fill('山门');await expect(modal.getByLabel('Tên Việt để lưu')).toHaveValue('sơn môn');await expect(modal.getByRole('button',{name:'Xóa name',exact:true})).toBeEnabled();await modal.getByRole('button',{name:'Xóa name',exact:true}).click();await expect(page.locator('.prose')).toContainText('Sơn môn. Sơn môn.');
  expect(await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');const {nameTombKey}=await import('/src/features/sync-cloud/services/shared-name-intents.ts');return {names:await db.names.count(),intent:(await db.settings.get(nameTombKey('popup-book','山门')))?.value};})).toEqual({names:0,intent:{kind:'name',bookId:'popup-book',key:'山门',value:null}});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('Vietphrase priority saves the new meaning first and keeps earlier options',async({page})=>{
+ const popup=await open(page);
+ await popup.getByRole('button',{name:'Thêm Name',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Thêm name/Chỉnh name',exact:true});
+ const save=modal.getByRole('button',{name:'Lưu nghĩa lên đầu'});
+ await expect(modal.getByLabel('Tên Anh để lưu')).toHaveCount(0);
+ await expect(save).toBeDisabled();
+ await modal.getByLabel('Nghĩa Vietphrase ưu tiên').fill('cửa vào môn phái');
+ await save.click();
+ await expect(modal).toHaveCount(0);
+ await expect(page.locator('.prose')).toContainText('Cửa vào môn phái. Cửa vào môn phái.');
+ await page.reload();
+ await page.getByRole('button',{name:'Convert',exact:true}).click();
+ await page.locator('.word-token').filter({hasText:/cửa vào môn phái/i}).first().click();
+ await popup.getByRole('button',{name:'Thêm Name',exact:true}).click();
+ await expect(modal.getByLabel('Vietphrase gợi ý').locator('option')).toHaveText(['cửa vào môn phái','sơn môn','cổng núi']);
+ await expect(modal.getByLabel('Name trong kho')).toHaveValue('');
+ expect(await modal.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
 });

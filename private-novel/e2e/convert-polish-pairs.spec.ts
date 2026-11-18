@@ -1,12 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 const original='清晨花园很安静。小林打开门。\n'.repeat(160),book='paired-polish',chapter='paired-polish-1';
-<<<<<<< HEAD
-async function seed(page:Page,repeat=160){
- const fixtureOriginal='清晨花园很安静。小林打开门。\n'.repeat(repeat);
-=======
 async function seed(page:Page,repeat=160,indexed=false){
  const fixtureOriginal=indexed?Array.from({length:repeat},(_,i)=>`清晨花园很安静。小林打开门。 ${i+1000}\n`).join(''):'清晨花园很安静。小林打开门。\n'.repeat(repeat);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
  await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated synthetic fixture'}}));
  await page.goto('/');await expect(page.getByRole('button',{name:'Thêm truyện',exact:true})).toBeVisible();
  await page.evaluate(async({original,book,chapter})=>{
@@ -49,8 +44,6 @@ for(const invalid of ['label','cut','refusal'])test(`does not accept or replay i
  await seed(page);let calls=0;await page.route('**/api/ai/translate',r=>{calls++;const body=r.request().postDataJSON();if(invalid==='refusal')return r.fulfill({status:502,headers:{'X-AI-Failure-Reason':'upstream_finish_reason'},json:{error:'ai_incomplete_result'}});return r.fulfill({json:invalid==='cut'?{...reply(body),finishReason:'MAX_TOKENS'}:reply(body,'[Convert 1]\nKết quả có nhãn sai.')});});
  await start(page);await expect(page.getByRole('button',{name:'Thử lại phần lỗi',exact:true})).toBeVisible();expect(calls).toBeGreaterThan(0);await expect(page.locator('.polish-inline [role="alert"]')).toHaveCount(0);await expect(page.getByRole('button',{name:'Convert',exact:true})).toHaveAttribute('aria-pressed','true');await expect(page.getByRole('progressbar').locator('[data-state="done"]')).toHaveCount(0);expect((await snapshot(page)).cache).toHaveLength(0);await expect(page.locator('.prose')).toContainText('buổi sáng');
 });
-<<<<<<< HEAD
-=======
 test('switching polish models retries only skipped roots and preserves accepted prose',async({page})=>{
  await seed(page,360,true);
  const a='gemini-2.5-flash',b='gemini-3.8-flash',c='gemini-3.7-flash';
@@ -142,7 +135,6 @@ test('polish saves Vietphrase and shared AI Names with separate buttons',async({
  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
  await expect.poll(()=>requests.find(body=>!body.text.startsWith('[Nguyên văn'))?.names).toMatchObject({'花园':'Vườn hoa'});
 });
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 test('saving Edit Name preserves completed polish and active narration without a reload or restart',async({page})=>{
  await page.addInitScript(()=>{(window as any).__audios=[];(window as any).__plays=0;(window as any).Audio=class{onended?:()=>void;playbackRate=1;src='';currentTime=0;duration=30;readyState=1;constructor(){(window as any).__audios.push(this);}removeAttribute(){}load(){}play(){if(this.onended)(window as any).__plays++;return Promise.resolve();}pause(){}};});
  await seed(page);let calls=0,release!:()=>void;const gate=new Promise<void>(r=>release=r);await page.route('**/api/ai/translate',async r=>{const body=r.request().postDataJSON();if(++calls>1)await gate;await r.fulfill({json:reply(body)}).catch(()=>{});});

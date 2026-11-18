@@ -32,11 +32,8 @@ export interface AiTranslateClientRequest {
 /** Safe lease evidence returned by the server: identifiers only, never credential material. */
 export interface AiLeaseInfo {requestId:string;leaseIdHash:string;keySlot?:number;keysAvailable?:number;freeKeys?:number}
 export interface AiTranslateClientResponse extends AiHanAudits {
-<<<<<<< HEAD
-=======
   /** Actual models in an assembled Convert polish result when they differ. */
   polishModels?: string[];
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   polishTerms?:PolishTerm[];
   polishSkipped?:SkippedPolishPart[];
   polishFallback?:PolishFallbackRange[];
@@ -204,7 +201,7 @@ async function translateResponse(req: AiTranslateClientRequest, signal: AbortSig
   const {reportFreeKeys,polishOutput,...body}=req;
   try { res = await fetch('/api/ai/translate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json','Accept':AI_STREAM_TYPE,...(polishOutput?{}:{'X-AI-Han-Repair':'1'}),...aiLogRequestHeaders(logContext),...(reportFreeKeys?{'X-AI-Free-Keys':'1'}:{}),...(onText?{'X-AI-Preview':'1'}:{}),...(immediate?{'X-AI-Immediate':'1'}:{}),...(immediate&&Number.isSafeInteger(avoidKeySlot)&&avoidKeySlot!>=1&&avoidKeySlot!<=32?{'X-AI-Avoid-Key-Slot':String(avoidKeySlot)}:{}) },
+    headers: { 'Content-Type': 'application/json','Accept':AI_STREAM_TYPE,...aiLogRequestHeaders(logContext),...(reportFreeKeys?{'X-AI-Free-Keys':'1'}:{}),...(onText?{'X-AI-Preview':'1'}:{}),...(immediate?{'X-AI-Immediate':'1'}:{}),...(immediate&&Number.isSafeInteger(avoidKeySlot)&&avoidKeySlot!>=1&&avoidKeySlot!<=32?{'X-AI-Avoid-Key-Slot':String(avoidKeySlot)}:{}) },
     body: JSON.stringify(body),
     signal,
   }); } catch (error) {

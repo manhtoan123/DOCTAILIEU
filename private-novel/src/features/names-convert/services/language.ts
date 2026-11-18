@@ -148,11 +148,7 @@ export class LanguageEngine {
       }
       const image=found.type.startsWith('name')?parseNameValue(found.value).image:undefined;
       budget?.(160+6*(found.key.length+found.value.length+target.length)+choices.length*32);
-<<<<<<< HEAD
-      result.push({sourceStart:at,sourceEnd:at+found.key.length,source:found.key,targetText:target,type:found.type,meanings:choices,hanviet:'',...(image&&imageCount++<NAME_IMAGE_LIMIT?{nameImage:image}:{})});at+=found.key.length;
-=======
       result.push({sourceStart:at,sourceEnd:at+found.key.length,source:found.key,targetText:target,type:found.type,meanings:choices,hanviet:'',...(image&&imageCount++<NAME_IMAGE_LIMIT?{nameImage:image}:{})});if(!hidden)previous=result[result.length-1];at+=found.key.length;
->>>>>>> 6edf930 (Update current Private Novel code and docs)
     }
     return result;
   }

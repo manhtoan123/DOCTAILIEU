@@ -125,7 +125,7 @@ export function StoryDetail({ bookId, backHref='/', backLabel='← Tủ sách', 
       </details>
     </header>
     <div className="story-tools">
-      <OriginalFiles key={bookId} bookId={bookId}/>
+      <OriginalFiles key={bookId} bookId={bookId} enableTxtDrag={!book.epub}/>
       {!book.epub&&<UpdateTxt key={'update:'+bookId} bookId={bookId}/>}
     </div>
     <section className="story-chapters" aria-labelledby="story-chapters-title">

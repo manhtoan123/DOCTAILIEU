@@ -40,17 +40,13 @@ function validateRecord(value:unknown,descriptorOnly:boolean):SharedRecord{
  if(kind==='convert-name'&&(typeof input.value!=='string'||input.value.length>2048||input.value!==input.value.trim()))invalid();
  if(kind==='chapter-state')record.value=validateChapterState(input.value);
  else if(kind==='chapter-append'||kind==='chapter-append-packet')record.value=validateAppendValue(kind,bookId!,key,input.value);
-<<<<<<< HEAD
- else if(['name','album-name','convert-name','common-name'].includes(kind))record.value=nameValue(input.value);
-=======
  else if(['name','album-name','convert-name','common-name'].includes(kind))record.value=nameValue(input.value,kind!=='common-name');
->>>>>>> 6edf930 (Update current Private Novel code and docs)
  else if(kind==='book'){const v=object(input.value);record.value={title:string(v.title,BOOK_METADATA_MAX_CHARS),author:string(v.author,BOOK_METADATA_MAX_CHARS,true),...(v.displayTitle===undefined?{}:{displayTitle:string(v.displayTitle,BOOK_METADATA_MAX_CHARS)}),...(v.cover===undefined?{}:{cover:validateSharedImage(v.cover)}),...(v.album===undefined?{}:{album:album(v.album)})};}
  else if(kind==='ai-settings'){
   const v=object(input.value),settings=validatePromptSettings(v);
   record.value={...settings,...(v.chosenProfileId===undefined?{}:{chosenProfileId:string(v.chosenProfileId,300),chosenProfileSettings:validatePromptSettings(v.chosenProfileSettings)})};
  }else if(kind==='reader'){
-  const v=object(input.value);record.value={...(v.libraryBackground===undefined?{}:{libraryBackground:v.libraryBackground===null?null:validateSharedImage(v.libraryBackground)}),theme:enumValue(v.theme,['light','sepia','dark','gray']),font:enumValue(v.font,['serif','sans','arial','tahoma','times','palatino']),fontSize:number(v.fontSize,8,100),lineHeight:number(v.lineHeight,0.5,5,false),width:number(v.width,200,3000),voiceId:enumValue(v.voiceId,ttsVoiceIds),ttsRate:number(v.ttsRate,0.5,5,false),ttsPitch:number(v.ttsPitch,0.5,2,false),ttsFlex:number(v.ttsFlex,0,1,false),highlightColor:string(v.highlightColor,100),background:string(v.background??'',100,true),textColor:string(v.textColor??'',100,true),align:enumValue(v.align??'left',['left','center','right','justify']),textShadow:v.textShadow===true};
+  const v=object(input.value);record.value={...(v.libraryBackground===undefined?{}:{libraryBackground:v.libraryBackground===null?null:validateSharedImage(v.libraryBackground)}),theme:enumValue(v.theme,['light','sepia','dark','gray']),font:enumValue(v.font,['serif','sans','arial','tahoma','times','palatino']),fontSize:number(v.fontSize,8,100),lineHeight:number(v.lineHeight,0.5,5,false),width:number(v.width,200,3000),voiceId:enumValue(v.voiceId,ttsVoiceIds),ttsRate:number(v.ttsRate,0.5,5,false),ttsPitch:number(v.ttsPitch,0.5,2,false),ttsFlex:number(v.ttsFlex,0,1,false),highlightColor:string(v.highlightColor,100),background:string(v.background??'',100,true),textColor:string(v.textColor??'',100,true),align:enumValue(v.align??'left',['left','center','right','justify']),textShadow:v.textShadow===true,...(v.defaultMode===undefined?{}:{defaultMode:enumValue(v.defaultMode,['raw','convert'])})};
  }else if(kind==='reader-options'){
   const v=object(input.value);if(typeof v.preloadAi!=='boolean'||typeof v.autoNext!=='boolean')invalid();record.value={preloadAi:v.preloadAi,autoNext:v.autoNext};
  }else if(kind==='progress'){

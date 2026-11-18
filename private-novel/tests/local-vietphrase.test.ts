@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
 import {convertCache} from '../src/features/names-convert/services/convert-cache';
 import {convertAndLookup,convertLocal,localDictionarySignature,resetLanguage} from '../src/features/names-convert/services/language-client';
-import {readLocalVietphrase,saveLocalVietphrase,saveLocalVietphrases} from '../src/features/names-convert/services/local-vietphrase';
+import {prioritizeLocalVietphrase,readLocalVietphrase,saveLocalVietphrase,saveLocalVietphrases} from '../src/features/names-convert/services/local-vietphrase';
 
 beforeEach(async()=>{
   await db.settings.clear();
@@ -44,7 +44,7 @@ it('saves a selected group in one update or leaves every entry intact',async()=>
 });
 
 it('uses the revised Vietphrase in real worker conversion and lookup while preserving Name and the original TXT',async()=>{
-  const blob=new Blob(['江湖=nghĩa gốc\n武功=võ công']);
+  const blob=new Blob(['江湖=nghĩa gốc/giang hồ\n武功=võ công']);
   await db.dictionaries.put({kind:'vp',blob,name:'VietPhrase.txt',sha256:'original',updatedAt:1});
   type WorkerRequest={id:number;type:string};
   let currentWorker:LocalWorker;
@@ -76,6 +76,14 @@ it('uses the revised Vietphrase in real worker conversion and lookup while prese
   expect(messages.filter(type=>type==='load')).toHaveLength(2);
   expect((await convertLocal(source,[],options,false))[0].targetText).toBe('nghĩa gốc');
   expect((await convertLocal(source,[],options))[0].targetText).toBe('giới võ lâm');
+  expect(lookup.baseMeanings).toEqual(['nghĩa gốc','giang hồ']);
+  await prioritizeLocalVietphrase(source,'giang hồ',lookup.baseMeanings!);
+  const [prioritized,updated]=await convertAndLookup(source,[],new AbortController().signal);
+  expect(prioritized.meanings).toEqual(['giang hồ','giới võ lâm','nghĩa gốc']);
+  expect(updated[0]).toMatchObject({targetText:'giang hồ',type:'vp'});
+  const saved=await readLocalVietphrase();
+  await prioritizeLocalVietphrase(source,'giang hồ',lookup.baseMeanings!);
+  expect(await readLocalVietphrase()).toEqual(saved);
   const original=await db.dictionaries.get('vp');
   expect(original).toMatchObject({sha256:'original',updatedAt:1});
   expect(await original?.blob.text()).toBe(await blob.text());

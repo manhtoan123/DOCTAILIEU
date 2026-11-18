@@ -41,8 +41,25 @@ describe('original cloud standalone client',()=>{
   await sourceRow();await db.books.update(book,{status:'staging'});const fetch=vi.fn(async()=>empty());vi.stubGlobal('fetch',fetch);await expect(syncBookOriginals(book)).rejects.toThrow();expect(fetch).not.toHaveBeenCalled();await db.books.update(book,{status:'ready'});
   await db.sources.update(source,{dataStatus:'missing'});expect(await syncBookOriginals(book)).toBe(0);await db.sources.update(source,{dataStatus:undefined,blob:new Blob([])});expect(await syncBookOriginals(book)).toBe(0);expect(await db.settings.get(ack)).toBeUndefined();
  });
- it.each(['hash','length','encoding'] as const)('rejects local %s corruption before POST/body/ACK',async kind=>{
-  await sourceRow();await db.sources.update(source,kind==='hash'?{blob:new Blob([new Uint8Array(bytes.length)])}:kind==='length'?{bytes:bytes.length+1}:{encoding:'utf-99'});const fetch=vi.fn(async()=>empty());vi.stubGlobal('fetch',fetch);await expect(syncBookOriginals(book)).rejects.toThrow();expect(fetch).toHaveBeenCalledTimes(1);expect(await db.settings.get(ack)).toBeUndefined();expect(await db.sources.count()).toBe(1);
+ it.each(['hash','length-and-hash','encoding'] as const)('rejects local %s corruption before POST/body/ACK',async kind=>{
+  await sourceRow();await db.sources.update(source,kind==='encoding'?{encoding:'utf-99'}:{blob:new Blob([new Uint8Array(bytes.length+(kind==='hash'?0:1))])});const fetch=vi.fn(async()=>empty());vi.stubGlobal('fetch',fetch);await expect(syncBookOriginals(book)).rejects.toThrow();expect(fetch).toHaveBeenCalledTimes(1);expect(await db.settings.get(ack)).toBeUndefined();expect(await db.sources.count()).toBe(1);
+ });
+ it('repairs legacy wire metadata while uploading only bytes matching the stored SHA',async()=>{
+  await sourceRow();const name='Tệp\u0081.txt',declared=0;
+  await db.sources.update(source,{name,relativePath:'Root/'+name,bytes:declared});
+  vi.stubGlobal('fetch',vi.fn(async(_path:string,init?:RequestInit)=>{
+   if(!init?.method)return empty();
+   if(init.method==='POST'){
+    const wire=JSON.parse(init.body as string);
+    expect(wire).toEqual({...descriptor,name:'Tệp_.txt',relativePath:'Tệp_.txt',bytes:bytes.length});
+    return Response.json({descriptor:wire,state:'pending'});
+   }
+   expect(new Uint8Array(await (init.body as Blob).arrayBuffer())).toEqual(bytes);
+   return ready();
+  }));
+  expect(await syncBookOriginals(book)).toBe(1);
+  expect(await db.sources.get(source)).toMatchObject({name,relativePath:'Root/'+name,bytes:declared,sha256:sha});
+  expect(await db.settings.get(ack)).toBeDefined();
  });
  it.each([401,409,410,503,507])('keeps local bytes and exposes sanitized HTTP %i error',async status=>{await sourceRow();vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error:'PRIVATE_SERVER_SECRET'},{status})));await expect(syncBookOriginals(book)).rejects.toThrow();expect(await db.settings.get(ack)).toBeUndefined();expect(new Uint8Array(await (await db.sources.get(source))!.blob.arrayBuffer())).toEqual(bytes);});
  it('retries whole file after HTTP failure without false ACK',async()=>{

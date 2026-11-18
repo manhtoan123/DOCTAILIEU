@@ -1,10 +1,11 @@
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {build} from 'esbuild';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {chromium} from '@playwright/test';
 import type {OriginalDescriptor} from '../src/features/sync-cloud/services/cloud-original-schema';
+import {originalPartCount,originalPartBytes} from '../src/features/import-export/services/original-parts';
 const book='12345678-1234-4000-8000-123456789abc',chunkSize=64*1024;
 let runtime:Miniflare;
 const hash=(bytes:number)=>{const digest=createHash('sha256');for(let n=0;n<bytes;n+=chunkSize)digest.update(new Uint8Array(Math.min(chunkSize,bytes-n)).fill(97));return digest.digest('hex');};
@@ -31,7 +32,9 @@ beforeAll(async()=>{
   const compiled=await build({stdin:{contents:entry,resolveDir:process.cwd(),sourcefile:'cloud-originals-native-entry.ts',loader:'ts'},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'});
   runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:compiled.outputFiles[0].text,compatibilityDate:'2026-01-01',bindings:{PUBLIC_LIBRARY:'1'},d1Databases:['DB','BUDGET_DB'],r2Buckets:['LIBRARY_BUCKET']}));
   for(const binding of ['DB','BUDGET_DB']){const db=await runtime.getD1Database(binding);
-  for(const migration of ['0002_cloud_library.sql','0003_cloud_book_deletions.sql','0004_cloud_book_albums.sql','0005_cloud_originals.sql']){
+  const migrations=binding==='DB'?readdirSync(new URL('../migrations/',import.meta.url)).filter(file=>file.endsWith('.sql')).sort()
+    :['0002_cloud_library.sql','0003_cloud_book_deletions.sql','0004_cloud_book_albums.sql','0005_cloud_originals.sql'];
+  for(const migration of migrations){
     // Keep trigger BEGIN...END bodies whole; splitting on every ';' is invalid.
     const sql=readFileSync(new URL(`../migrations/${migration}`,import.meta.url),'utf8').replace(/^--.*$/gm,'').trim();
     const statements=sql.split(/;\s*(?=(?:CREATE|INSERT|ALTER|DROP|UPDATE)\s)/i).map(s=>s.trim()).filter(Boolean);
@@ -50,16 +53,44 @@ async function upload(value:OriginalDescriptor,actual=value.bytes,fixture=''){
 }
 const key=(v:OriginalDescriptor)=>`originals/v1/${book}/${v.sourceId}/${v.sha256}.bin`;
 describe('candidate originals actual workerd R2 and D1',()=>{
+  it('publishes an exact approved replacement over HTTP while keeping the same route',async()=>{
+    const id=source(992),url=`https://synthetic.test/api/cloud/books/${id}`;
+    const prior='{"synthetic":"old book"}',next='{"synthetic":"new book"}';
+    const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+    const put=(body:string)=>runtime.dispatchFetch(url,{method:'PUT',body,headers:{Origin:'https://synthetic.test','Content-Type':'application/json','X-Book-Title':'Synthetic','X-Content-SHA256':digest(body)}});
+    expect((await put(prior)).status).toBe(201);
+    expect((await put(next)).status).toBe(409);
+    const db=await runtime.getD1Database('DB');
+    await db.prepare("UPDATE cloud_books SET state='pending' WHERE id=?").bind(id).run();
+    await db.prepare('INSERT INTO cloud_snapshot_replacements(book_id,prior_sha256,next_sha256,next_bytes,expires_at) VALUES(?,?,?,?,?)')
+      .bind(id,digest(prior),digest(next),Buffer.byteLength(next),Date.now()+60_000).run();
+    expect((await put(next+' ')).status).toBe(409);
+    expect((await put(next)).status).toBe(200);
+    const response=await runtime.dispatchFetch(url);
+    expect(response.headers.get('X-Content-SHA256')).toBe(digest(next));
+    expect(await response.text()).toBe(next);
+  });
   it.each(['pdf','docx'] as const)('roundtrips a synthetic %s original through actual HTTP/workerd/R2',async(encoding)=>{
     const descriptor:OriginalDescriptor={version:1,sourceId:source(encoding==='pdf'?910:911),name:`synthetic.${encoding}`,relativePath:`Root/synthetic.${encoding}`,encoding,sha256:hash(256),bytes:256};
     const reserved=await runtime.dispatchFetch(`https://synthetic.test/api/cloud/books/${book}/originals/${descriptor.sourceId}`,{method:'POST',headers:{Origin:'https://synthetic.test','Content-Type':'application/json'},body:JSON.stringify(descriptor)});expect(reserved.status,await reserved.text()).toBe(201);
     const sent=await upload(descriptor);expect(sent.status,await sent.text()).toBe(201);
     const received=await runtime.dispatchFetch(`https://synthetic.test/api/cloud/books/${book}/originals/${descriptor.sourceId}/data`);expect(received.status).toBe(200);const bytes=new Uint8Array(await received.arrayBuffer());expect(bytes).toEqual(new Uint8Array(256).fill(97));expect(createHash('sha256').update(bytes).digest('hex')).toBe(descriptor.sha256);
   },30000);
-  it('roundtrips full40MiB source with native whole checksum and exact retry',async()=>{
-    const v=await reserve(1,40*1024*1024);const first=await upload(v);expect(first.status,await first.text()).toBe(201);const bucket=await runtime.getR2Bucket('LIBRARY_BUCKET'),head=await bucket.head(key(v));expect(head?.size).toBe(v.bytes);expect(Buffer.from(head!.checksums.sha256!).toString('hex')).toBe(v.sha256);
-    const retry=await upload(v);expect(retry.status,await retry.text()).toBe(200);
-    const downloaded=await runtime.dispatchFetch(`https://synthetic.test/api/cloud/books/${book}/originals/${v.sourceId}/data`);expect(downloaded.status).toBe(200);expect(downloaded.headers.get('Content-Length')).toBe(String(v.bytes));
+  it('roundtrips a 65 MiB TXT source through resumable parts and a verified whole checksum',async()=>{
+    const v=await reserve(1,65*1048576),url=`https://synthetic.test/api/cloud/books/${book}/originals/${v.sourceId}`;
+    const send=async(part:number)=>{
+      const size=originalPartBytes(v.bytes,part);
+      const response=await runtime.dispatchFetch(`${url}/parts/${part}`,{method:'PUT',headers:{Origin:'https://synthetic.test','Content-Type':'application/octet-stream','X-Part-SHA256':hash(size)},body:body(size),duplex:'half'});
+      expect(response.status,await response.text()).toBe(200);
+    };
+    await send(1);
+    const staged=await runtime.dispatchFetch(`${url}/parts`);
+    expect(await staged.json()).toMatchObject({parts:[{part:1,state:'ready'}]});
+    await send(1);
+    for(let part=2;part<=originalPartCount(v.bytes);part++)await send(part);
+    const completed=await runtime.dispatchFetch(`${url}/complete`,{method:'POST',headers:{Origin:'https://synthetic.test'}});
+    expect(completed.status,await completed.text()).toBe(201);
+    const downloaded=await runtime.dispatchFetch(`${url}/data`);expect(downloaded.status).toBe(200);expect(downloaded.headers.get('Content-Length')).toBe(String(v.bytes));
     const digest=createHash('sha256');let count=0;for await(const part of downloaded.body!){count+=part.length;digest.update(part);}expect(count).toBe(v.bytes);expect(digest.digest('hex')).toBe(v.sha256);
   },60_000);
   it.each([['truncated',2,1024*1024-1],['oversize',3,1024*1024+1]] as const)('rejects actual %s stream without object or ready row',async(_name,index,actual)=>{

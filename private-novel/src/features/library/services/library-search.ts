@@ -38,3 +38,7 @@ export async function searchChapterTitles(chapters:SearchChapter[],query:string,
   }
   return matches;
 }
+
+export function matchesLibraryBook(titles: readonly string[], author: string, album: string | undefined, needle: string): boolean {
+  return !needle || normalizeLibrarySearch([...titles, author, album ?? ''].join(' ')).includes(needle);
+}

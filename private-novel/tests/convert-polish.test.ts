@@ -13,6 +13,10 @@ it('preserves EPUB text node boundaries and refuses changes that would shift ima
  expect(polishedEpubNodes(['Một\nhai','ba'],'A\nB\nC')).toEqual(['A\nB','C']);
  expect(()=>polishedEpubNodes(['Một','hai'],'Only one')).toThrow('số dòng');
 });
-it('accepts a custom editorial prompt independently of translation settings',()=>{expect(convertPolishSettings('gemma-4-26b-a4b-it','Custom editor').systemPrompt).toBe('Custom editor');});
+it('preserves a custom editorial prompt and requires both output sections',()=>{
+ const {systemPrompt}=convertPolishSettings('gemma-4-26b-a4b-it','Custom editor');
+ expect(systemPrompt).toMatch(/^Custom editor\n\n/);
+ expect(systemPrompt).toMatch(/<BAN_TU_DIEN>.*<\/BAN_TU_DIEN>.*<BAN_DICH>.*<\/BAN_DICH>/u);
+});
 
 it('progressive replacement retains the exact unprocessed source suffix',()=>{expect(progressivePolish('old first\nkeep tail','new first',10)).toBe('new first\nkeep tail');expect(progressivePolish('source','draft',0)).toBeUndefined();expect(progressivePolish('source','draft',7)).toBeUndefined();});

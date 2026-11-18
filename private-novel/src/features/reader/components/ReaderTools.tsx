@@ -37,6 +37,7 @@ export function DisplaySettings({settings,setSettings,onNames,onSpeech,onHelp}:{
     </div>
     <label className="setting-line">Font<select aria-label="Font" value={settings.font} onChange={e=>update({font:e.target.value as ReaderSettings['font']})}><option value="arial">Arial</option><option value="tahoma">Tahoma</option><option value="times">Times New Roman</option><option value="palatino">Palatino</option><option value="serif">Georgia</option><option value="sans">Hệ thống</option></select></label>
     <label className="setting-line">Nền<select aria-label="Nền" value={settings.theme} onChange={e=>update({theme:e.target.value as ReaderSettings['theme'],background:'',textColor:''})}><option value="light">Trắng</option><option value="sepia">Giấy</option><option value="dark">Tối</option>{settings.theme==='gray'&&<option value="gray" hidden>Tối</option>}</select></label>
+    <label className="setting-line">Mặc định mở chương<select aria-label="Mặc định mở chương" value={settings.defaultMode||'raw'} onChange={e=>update({defaultMode:e.target.value as ReaderSettings['defaultMode']})}><option value="raw">Bản gốc</option><option value="convert">Bản Convert</option></select></label>
     <details className="reader-display-advanced">
       <summary>Hiển thị nâng cao</summary>
     <label className="setting-line">Màu nền<input aria-label="Màu nền tùy chọn" type="color" value={settings.background||({sepia:'#eae4d3',light:'#ffffff',dark:'#161b19',gray:'#2b3030'}[settings.theme])} onChange={e=>update({background:e.target.value})}/></label>
@@ -51,7 +52,7 @@ export function DisplaySettings({settings,setSettings,onNames,onSpeech,onHelp}:{
     </div>
     <label className="check"><input type="checkbox" checked={!!settings.textShadow} onChange={e=>update({textShadow:e.target.checked})}/>Bóng chữ nhẹ</label>
     </details>
-    <div className="tool-links"><button onClick={()=>update({theme:defaults.theme,font:defaults.font,fontSize:defaults.fontSize,lineHeight:defaults.lineHeight,width:defaults.width,background:defaults.background,textColor:defaults.textColor,align:defaults.align,textShadow:defaults.textShadow})}>Mặc định hiển thị</button><button onClick={onHelp}>Hướng dẫn</button></div>
+    <div className="tool-links"><button onClick={()=>update({theme:defaults.theme,font:defaults.font,fontSize:defaults.fontSize,lineHeight:defaults.lineHeight,width:defaults.width,background:defaults.background,textColor:defaults.textColor,align:defaults.align,textShadow:defaults.textShadow,defaultMode:defaults.defaultMode})}>Mặc định hiển thị</button><button onClick={onHelp}>Hướng dẫn</button></div>
     <footer className="config-footer"><button onClick={onSpeech}>▶ Nghe sách</button><button onClick={onNames}>✎ Name</button></footer>
   </>;
 }

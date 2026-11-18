@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {db} from '../src/core/db';
 import type {Book} from '../src/core/domain';
-import {previewLibraryDeletion,executeLibraryDeletion,renameManagedBook,renameManagedAlbum} from '../src/features/library/services/library-management';
+import {previewLibraryDeletion,executeLibraryDeletion,renameManagedBook,renameManagedAlbum,updateManagedBook} from '../src/features/library/services/library-management';
 import {getAlbumRegistry,createAlbum,readStoredAlbumRegistry} from '../src/features/library/services/album-registry';
 const cloud=vi.hoisted(()=>({rows:[] as any[],list:vi.fn(),remove:vi.fn(),download:vi.fn()}));
 vi.mock('../src/features/sync-cloud/services/cloud-client',()=>({listCloudBooks:cloud.list,deleteCloudBook:cloud.remove,downloadCloudBook:cloud.download}));
@@ -14,6 +14,13 @@ beforeEach(async()=>{
  cloud.download.mockReset().mockImplementation(async(row:any)=>{if(await db.books.get(row.id))return 'existing';const restored=book(row.id,row.album);await db.books.put(restored);await db.settings.put({key:'shared-download-baseline:'+row.id,value:{book:{title:restored.title,author:restored.author,album:restored.album},names:{}}});return 'added';});
 });
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
+
+it('keeps snapshot metadata omitted by the cloud catalog when editing the title', async () => {
+ const remote={id:'remote',title:'Original',album:'Author/Series',updatedAt:2,sha256:'a'.repeat(64),bytes:1,metadataRevision:null};
+ cloud.rows=[remote];
+ await updateManagedBook(remote,'Edited',remote,{});
+ expect(await db.books.get(remote.id)).toMatchObject({title:'Edited',author:'Fixture',album:remote.album});
+});
 
 it('freezes exact subtree IDs, deduplicates overlapping selections, includes remote-only books and no sibling',async()=>{
  await db.books.bulkPut([book('a'),book('b','Author/Other'),book('keep','Elsewhere')]);cloud.rows=[book('remote'),book('a')];
@@ -65,8 +72,6 @@ it('deletes remote-only and local subtree books then removes only reviewed empty
  const plan=await previewLibraryDeletion([],['Author'],true);const result=await executeLibraryDeletion(plan);
  expect(result.failed).toEqual([]);expect(result.completed.sort()).toEqual(['a','remote']);expect(result.removedAlbums).toEqual(['Author/Series','Author']);expect((await db.books.toArray()).map(b=>b.id)).toEqual(['keep']);
 });
-<<<<<<< HEAD
-=======
 it('deletes a reviewed batch with bounded concurrency and one execution catalog read',async()=>{
  const rows=Array.from({length:9},(_,i)=>book(`book-${i}`));await db.books.bulkPut(rows);cloud.rows=rows;
  const plan=await previewLibraryDeletion(rows.map(row=>row.id),[],true);cloud.list.mockClear();
@@ -75,7 +80,6 @@ it('deletes a reviewed batch with bounded concurrency and one execution catalog 
  const result=await executeLibraryDeletion(plan);
  expect(result.failed).toEqual([]);expect(result.completed).toHaveLength(rows.length);expect(maximum).toBeGreaterThan(1);expect(maximum).toBeLessThanOrEqual(4);expect(cloud.list).toHaveBeenCalledTimes(1);
 });
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 it('rename updates metadata only, retains exact source, chapters and progress, and rejects stale owner',async()=>{
  await db.books.put(book('a'));await db.sources.put({id:'s',bookId:'a',name:'original.txt',relativePath:'original.txt',encoding:'UTF-8',bytes:3,sha256:'immutable',blob:new Blob(['abc'])});await db.progress.put({bookId:'a',chapterId:'c',paragraph:2,offset:3,revision:1,updatedAt:10});
  const source=await db.sources.get('s'),progress=await db.progress.get('a');await renameManagedBook(book('a'),'New name');
@@ -119,4 +123,37 @@ it('materialization rolls back metadata and baseline if joining the current auth
  const remote={...book('remote','Current/Sub'),sha256:'a'.repeat(64),bytes:3};cloud.rows=[remote];
  cloud.download.mockImplementation(async()=>{await db.books.put(book('remote','Old/Sub'));await db.names.put({id:'extra',bookId:'remote',key:'Extra',value:'Extra'});await db.settings.put({key:'shared-download-baseline:remote',value:{book:{title:'remote',author:'Fixture',album:'Old/Sub'},names:{Extra:'Extra'}}});return 'added';});
  await expect(renameManagedBook(remote,'Rename',remote)).rejects.toThrow('20.000');expect((await db.books.get('remote'))?.album).toBe('Old/Sub');expect((await db.settings.get('shared-download-baseline:remote'))?.value).toMatchObject({book:{album:'Old/Sub'}});expect(await db.names.count()).toBe(1);
+});
+
+it('waits for a started sibling if the failed book cannot be read during recovery',async()=>{
+ await db.books.bulkPut([book('a'),book('b')]);
+ cloud.rows=[book('a'),book('b')];
+ const plan=await previewLibraryDeletion(['a','b'],[],true);
+ let startSibling!:()=>void,releaseSibling!:()=>void,beginRecovery!:()=>void;
+ const siblingStarted=new Promise<void>(resolve=>{startSibling=resolve;});
+ const siblingReleased=new Promise<void>(resolve=>{releaseSibling=resolve;});
+ const recoveryStarted=new Promise<void>(resolve=>{beginRecovery=resolve;});
+ const read=db.books.get.bind(db.books);
+ let rejectRecovery=false;
+ vi.spyOn(db.books,'get').mockImplementation((...args:Parameters<typeof db.books.get>)=>{
+  if(Object.is(args[0],'a')&&rejectRecovery){beginRecovery();return Promise.reject(Error('Local read failed')) as ReturnType<typeof db.books.get>;}
+  return read(...args);
+ });
+ cloud.remove.mockImplementation(async(id:string)=>{
+  if(id==='a'){await siblingStarted;rejectRecovery=true;throw Error('Cloud delete failed');}
+  startSibling();await siblingReleased;
+  cloud.rows=cloud.rows.filter(row=>row.id!==id);
+ });
+ let finished=false;
+ const pending=executeLibraryDeletion(plan).then(result=>{finished=true;return result;});
+ try{
+  await recoveryStarted;
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(finished).toBe(false);
+ }finally{releaseSibling();}
+ const result=await pending;
+ expect(result.failed).toEqual([{id:'a',message:expect.stringContaining('Không thể kiểm tra lại')}]);
+ expect(result.completed).toEqual(['b']);
+ expect(result.cloudDeleted).toEqual(['b']);
+ expect(await read('a')).toBeDefined();
 });

@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DatabaseSync, type SQLInputValue} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import type {D1Database, R2Bucket} from '@cloudflare/workers-types';
 import {handleCloudLibrary, MAX_CLOUD_SNAPSHOT_BYTES, CLOUD_STORAGE_BUDGET_BYTES, type CloudLibraryEnv} from '../server/cloud-library';
@@ -68,6 +68,26 @@ function setup() {
 }
 
 describe('private immutable cloud library', () => {
+  it('accepts only the operator-approved replacement and preserves the book ID and prior object',async()=>{
+    const s=setup();
+    const migrations=new URL('../migrations/',import.meta.url);
+    for(const file of readdirSync(migrations).filter(file=>file.endsWith('.sql')&&Number(file.slice(0,4))>5).sort()){
+      s.sqlite.exec(readFileSync(new URL(file,migrations),'utf8'));
+    }
+    const next=JSON.stringify({version:1,book:{id},chapters:['new source']});
+    expect((await s.run(s.put())).status).toBe(201);
+    expect((await s.run(s.put(id,next))).status).toBe(409);
+    s.sqlite.prepare('INSERT INTO cloud_snapshot_replacements(book_id,prior_sha256,next_sha256,next_bytes,expires_at) VALUES(?,?,?,?,?)')
+      .run(id,digest(snapshot),digest(next),Buffer.byteLength(next),Date.now()+60_000);
+    expect((await s.run(s.put(id,next+' '))).status).toBe(409);
+    const replaced=await s.run(s.put(id,next));
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).toEqual({id,sha256:digest(next)});
+    expect(s.sqlite.prepare('SELECT published_at FROM cloud_snapshot_replacements').get()).toEqual({published_at:expect.any(Number)});
+    expect(await (await s.run(s.request(`/api/cloud/books/${id}`))).text()).toBe(next);
+    expect(s.objects.has(`books/v1/${id}/${digest(snapshot)}.json`)).toBe(true);
+    expect((await s.run(s.put())).status).toBe(409);
+  });
   it('fails closed without auth configuration or bucket even when public UI is allowed', async () => {
     const s = setup();
     s.env.AUTH_PASSWORD_HASH = '';
@@ -170,7 +190,7 @@ describe('private immutable cloud library', () => {
   it('bounds and validates IDs, metadata, media type, methods and pagination', async () => {
     const s = setup();
     expect((await s.run(s.put('invalid'))).status).toBe(400);
-    for (const title of ['%', '', encodeURIComponent('x'.repeat(301)), '%0A']) expect((await s.run(s.put(id, snapshot, {'X-Book-Title': title}))).status).toBe(400);
+    for (const title of ['%', '', encodeURIComponent('x'.repeat(1001)), '%0A']) expect((await s.run(s.put(id, snapshot, {'X-Book-Title': title}))).status).toBe(400);
     expect((await s.run(s.put(id, snapshot, {'X-Content-SHA256': 'bad'}))).status).toBe(400);
     expect((await s.run(s.put(id, snapshot, {'Content-Type': 'text/html'}))).status).toBe(415);
     expect((await s.run(s.request(`/api/cloud/books/${id}`, {method: 'PATCH', headers: {Origin: origin}}))).status).toBe(405);

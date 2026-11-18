@@ -7,7 +7,7 @@ it('keeps nested Album paths in durable URLs without confusing reserved query ch
  expect(parseReaderRoute('/phong-toi','?album=')).toEqual({kind:'library',room:'dark'});
  expect(parseReaderRoute('/','?album=ignored')).toEqual({kind:'library'});
 });
-it.each<ReaderRoute>([{kind:'library'},{kind:'library',room:'dark'},{kind:'book',bookId:'truyện 1'},{kind:'read',bookId:'book',chapterId:'chương 2'},{kind:'read',bookId:'book'},{kind:'settings',group:'about'},{kind:'settings',group:'names'},{kind:'settings',group:'names',bookId:'truyện 1'},{kind:'settings',group:'ai'}])('round-trips a durable route %j',route=>{
+it.each<ReaderRoute>([{kind:'library'},{kind:'translate'},{kind:'library',room:'dark'},{kind:'book',bookId:'truyện 1'},{kind:'read',bookId:'book',chapterId:'chương 2'},{kind:'read',bookId:'book'},{kind:'settings',group:'about'},{kind:'settings',group:'names'},{kind:'settings',group:'names',bookId:'truyện 1'},{kind:'settings',group:'ai'}])('round-trips a durable route %j',route=>{
   expect(parseReaderRoute(readerRoutePath(route))).toEqual(route);
 });
 it.each(['/read/%E0%A4%A/c','/book/%2F','/read/b/%00','/read/b/c/extra','/unknown','/read/','/book/%5C','/settings/names/%2F','/settings/names/%00','/settings/names/book/extra','/settings/prompts/book'])('malformed route %s safely returns the library',path=>{

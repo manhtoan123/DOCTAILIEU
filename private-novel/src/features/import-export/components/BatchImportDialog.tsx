@@ -92,7 +92,7 @@ export default function BatchImportDialog({
   return <Modal title="Nhập nhiều truyện" wide className="batch-import-dialog" onClose={()=>void close()}>
     <p>{files.length} file TXT / EPUB / PDF / DOCX → {files.length} truyện riêng. Mỗi file là một truyện, giữ thứ tự đã chọn và thêm cả lô sau một lần bấm nhập.</p>
     {sourceNote&&<p className="notice">{sourceNote}</p>}
-    <p className="muted">Tối đa 100 file; TXT/PDF/DOCX 40 MiB/file, EPUB 256 MiB/file. Lô không EPUB tối đa 256 MiB; lô có EPUB tối đa 4 GiB, riêng nguồn PDF/DOCX tối đa 256 MiB và bản đọc xem trước tổng 128 MiB. Lỗi hoặc hủy: không lưu một phần lô, giữ truyện cũ.</p>
+    <p className="muted">Tối đa 100 file; TXT/PDF/DOCX 40 MiB/file, EPUB dưới 4 GiB/file. Lô không EPUB tối đa 256 MiB; lô có EPUB tối đa 4 GiB, riêng nguồn PDF/DOCX tối đa 256 MiB và bản đọc xem trước tổng 128 MiB. Lỗi hoặc hủy: không lưu một phần lô, giữ truyện cũ.</p>
     {error&&<p className="notice error" role="alert">{error}</p>}
     {hasTxt&&<div className="form-grid">
       <label>Encoding các truyện

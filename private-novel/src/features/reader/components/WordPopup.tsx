@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'reac
 import '../styles/word-popup.css';
 
 export interface WordPopupProps {
+  saveTitle?:string;
   saveOnly?:boolean;
   source:string;
   hanviet:string;
@@ -106,7 +107,7 @@ export default function WordPopup(props:WordPopupProps){
 
   const applyButtons=(value:string,label:string)=><span className="stv-word-actions">
     {!props.saveOnly&&<button type="button" aria-label={`Áp dụng ${label}`} title="Áp dụng tạm trong lần đọc này" disabled={busy||loading||!value.trim()||!source.trim()} onClick={()=>props.onApply(value,false)}>✓</button>}
-    <button type="button" aria-label={`Lưu ${label}`} title="Lưu Name cố định cho truyện này" disabled={busy||loading||!value.trim()||!source.trim()} onClick={()=>props.onApply(value,true)}>▣</button>
+    <button type="button" aria-label={`Lưu ${label}`} title={props.saveTitle??"Lưu Name cố định cho truyện này"} disabled={busy||loading||!value.trim()||!source.trim()} onClick={()=>props.onApply(value,true)}>▣</button>
   </span>;
 
   return <div ref={box} className="stv-word-popup" role="dialog" aria-modal={props.saveOnly?true:undefined} aria-label="Chỉnh Name" aria-busy={busy||loading} style={position}>

@@ -10,8 +10,8 @@ const fetched:string[]=[];
 let png=Buffer.alloc(0);
 beforeAll(async()=>{
  const bundle=await build({stdin:{contents:"export {buildEpubFrame} from './src/features/import-export/services/epub-render';export {sanitizeEpubChapter} from './src/features/import-export/services/epub-model';",resolveDir:process.cwd(),sourcefile:'name-image-review-entry.ts',loader:'ts'},bundle:true,write:false,format:'iife',globalName:'__imageReview',platform:'browser',target:'es2022'});
- const headers=Object.fromEntries(secure(new Response()).headers),bridge=readFileSync('public/epub-bridge-v1.js','utf8');
- server=createServer((request,response)=>{const path=request.url?.split('?')[0],script=path==='/bootstrap.js'?bundle.outputFiles[0].text:path==='/epub-bridge-v1.js'?bridge:undefined;response.writeHead(200,{...headers,'Content-Type':script?'application/javascript':'text/html'});response.end(script??'<!doctype html><html><head><link rel="icon" href="data:,"><script src="/bootstrap.js"></script></head><body></body></html>');});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+ const headers=Object.fromEntries(secure(new Response()).headers),bridge=readFileSync('public/epub-bridge-v2.js','utf8');
+ server=createServer((request,response)=>{const path=request.url?.split('?')[0],script=path==='/bootstrap.js'?bundle.outputFiles[0].text:path==='/epub-bridge-v2.js'?bridge:undefined;response.writeHead(200,{...headers,'Content-Type':script?'application/javascript':'text/html'});response.end(script??'<!doctype html><html><head><link rel="icon" href="data:,"><script src="/bootstrap.js"></script></head><body></body></html>');});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({channel:'msedge',headless:true});page=await browser.newPage();
  await page.context().route(host+'/**',route=>{fetched.push(route.request().url());return route.fulfill({contentType:'image/png',body:png});});
  await page.goto(`http://127.0.0.1:${(server.address() as {port:number}).port}`);await page.waitForFunction(()=>(window as any).__imageReview);

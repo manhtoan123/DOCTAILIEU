@@ -6,7 +6,7 @@ Theo yêu cầu người dùng, tất cả đường chạy Convert/tra từ c�
 
 Convert chính/tiêu đề vốn đã dùng local worker, không đổi. Nội dung nguồn, Name đã lưu, dictionary, cache, TTS và các cài đặt không bị migration hoặc xóa. AI dịch/trau chuốt vẫn là dịch vụ AI riêng, không phải Convert từ điển; thay đổi này không đổi nhà cung cấp, prompt hoặc chính sách AI.
 
-Ứng dụng không import hoặc gọi name-server-client nữa; module và backend cũ vẫn giữ trong source để tra lịch sử/rollback, không nằm trong đường chạy mới. Không xóa Worker/D1/R2/binding trên tài khoản Cloudflare trong đợt này. Không còn phụ thuộc quota/phiên bản từ điển máy chủ cho thao tác Name.
+Ứng dụng không import hoặc gọi name-server-client nữa; client cũ đã được gỡ khi dọn code ngày 15/11/2026. Backend cũ vẫn giữ trong source để tra lịch sử/rollback. Không xóa Worker/D1/R2/binding trên tài khoản Cloudflare trong đợt này. Không còn phụ thuộc quota/phiên bản từ điển máy chủ cho thao tác Name.
 
 Tham khảo [MDN Using Web Workers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers) và [ví dụ MDN trên GitHub](https://github.com/mdn/dom-examples/tree/main/web-workers): dùng message protocol và tác vụ nền hiện có, không thêm dependency hoặc worker mới.
 

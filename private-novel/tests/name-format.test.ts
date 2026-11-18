@@ -4,7 +4,7 @@ import {db} from '../src/core/db';
 import {canonicalNameKey,displayNameKey,formatNameEntry,formatNameList,formatNameDraft,parseNameEntry,resolveNameKey,removeNameDraftKey} from '../src/features/names-convert/services/name-format';
 import {saveBookNames} from '../src/features/names-convert/services/book-names';
 import {saveScopedBookNames,readNameScope,deleteScopedBookName} from '../src/features/names-convert/services/scoped-names';
-import {editCommonName,readCommonNames} from '../src/features/names-convert/services/common-names';
+import {editCommonName,readCommonNames,saveCommonNames2} from '../src/features/names-convert/services/common-names';
 import {hashBlob} from '../src/features/import-export/services/backup';
 import {CONVERT_NAMES_KEY,readConvertNames,saveConvertNames,formatConvertNames,parseConvertNames,deleteConvertName} from '../src/features/names-convert/services/convert-names';
 
@@ -97,4 +97,51 @@ it('equal-value legacy aliases also reject edits atomically in every Name store'
  const settingsBefore=await db.settings.toArray();
  await expect(editCommonName('甲','B')).rejects.toThrow('khóa cũ trùng');
  expect(await (await db.dictionaries.get('names'))!.blob.text()).toBe('$甲=A\n甲=A');expect(await db.settings.toArray()).toEqual(settingsBefore);
+});
+
+it('edits the existing Names2 dictionary independently of Names and Album scopes',async()=>{
+ const make=(kind:'names'|'names2',text:string)=>({kind,name:kind+'.txt',blob:new Blob([text]),sha256:'a'.repeat(64),updatedAt:1});
+ await db.dictionaries.bulkPut([make('names','甲=Gốc'),make('names2','# Keep\n甲=Names2 cũ\n乙=Khác')]);
+ await saveScopedBookNames('album','丙=Trong Album');
+ await editCommonName('$甲','Names2 mới','names2');
+ expect(await readCommonNames('names2')).toEqual([{key:'甲',value:'Names2 mới'},{key:'乙',value:'Khác'}]);
+ expect(await readCommonNames()).toEqual([{key:'甲',value:'Gốc'}]);
+ expect(await readNameScope('sibling')).toMatchObject({directCount:0,rows:[{key:'丙',value:'Trong Album'}]});
+ expect((await db.settings.get('shared-dictionary:names2'))?.value).toMatchObject({kind:'dictionary',key:'names2'});
+ expect(await (await db.dictionaries.get('names2'))?.blob.text()).toContain('# Keep');
+ await editCommonName('甲',null,'names2');
+ expect(await readCommonNames('names2')).toEqual([{key:'乙',value:'Khác'}]);
+ const legacy={...make('names2','甲=Đại từ'),name:'DaiTu.txt'};
+ await db.dictionaries.put(legacy);
+ expect(await readCommonNames('names2')).toEqual([]);
+ await expect(editCommonName('甲','Mới','names2')).rejects.toThrow('Đại từ');
+ expect(await (await db.dictionaries.get('names2'))?.blob.text()).toBe('甲=Đại từ');
+});
+
+it('saveCommonNames2 initializes empty Names2, merges multi-line entries and preserves omitted lines',async()=>{
+ await db.dictionaries.delete('names2');
+ expect(await readCommonNames('names2')).toEqual([]);
+
+ // Empty input throws clear error
+ await expect(saveCommonNames2('')).rejects.toThrow('Chưa có dòng Name hợp lệ');
+ await expect(saveCommonNames2('khong_co_dau_bang')).rejects.toThrow('Chưa có dòng Name hợp lệ');
+
+ // Initial save into empty Names2
+ const count=await saveCommonNames2('$张三=Trương Tam\n$李四=Lý Tứ');
+ expect(count).toBe(2);
+ expect(await readCommonNames('names2')).toEqual([{key:'张三',value:'Trương Tam'},{key:'李四',value:'Lý Tứ'}]);
+ expect((await db.settings.get('shared-dictionary:names2'))?.value).toMatchObject({kind:'dictionary',key:'names2'});
+
+ // Merge update: updating one key, omitting the other
+ await saveCommonNames2('$张三=Trương Tam Mới\n$王五=Vương Ngũ');
+ expect(await readCommonNames('names2')).toEqual([
+  {key:'张三',value:'Trương Tam Mới'},
+  {key:'李四',value:'Lý Tứ'},
+  {key:'王五',value:'Vương Ngũ'},
+ ]);
+
+ // Invalid key length error preserves state
+ const beforeText=await (await db.dictionaries.get('names2'))!.blob.text();
+ await expect(saveCommonNames2('x'.repeat(300)+'=Dai')).rejects.toThrow('quá dài');
+ expect(await (await db.dictionaries.get('names2'))!.blob.text()).toBe(beforeText);
 });

@@ -3,13 +3,14 @@ import {db} from '../../../core/db';
 import {hashBlob} from '../../import-export/services/backup';
 import {downloadOriginal,listBookOriginals,type CloudOriginal} from '../services/cloud-original-client';
 import {usableLocalOriginal} from '../../import-export/services/source-data';
+import {ORIGINAL_TXT_DRAG_TYPE} from '../../import-export/services/original-txt-preview';
 import {formatBytes,type SourceFile} from '../../../core/domain';
 import {sanitizeSourceFilename} from '../../library/services/title-resolver';
 
 type Entry={id:string;name:string;bytes:number;local?:SourceFile;cloud?:CloudOriginal};
 function identity(source:SourceFile){return JSON.stringify([source.id,source.bookId,source.name,source.relativePath,source.encoding,source.sha256,source.bytes,source.dataStatus]);}
 
-export function OriginalFiles({bookId}:{bookId:string}){
+export function OriginalFiles({bookId,enableTxtDrag=false}:{bookId:string;enableTxtDrag?:boolean}){
   const [open,setOpen]=useState(false),[entries,setEntries]=useState<Entry[]>([]),[loading,setLoading]=useState(false),[busy,setBusy]=useState(''),[message,setMessage]=useState('');
   const alive=useRef(false),epoch=useRef(0),inFlight=useRef(false),url=useRef<string|undefined>(undefined),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const clearUrl=()=>{if(timer.current)clearTimeout(timer.current);timer.current=undefined;if(url.current)URL.revokeObjectURL(url.current);url.current=undefined;};
@@ -56,7 +57,14 @@ export function OriginalFiles({bookId}:{bookId:string}){
       {loading&&<p role="status">Đang tải danh sách…</p>}
       {!loading&&!entries.length&&!message&&<p>Chưa có file gốc.</p>}
       <ul style={{listStyle:'none',padding:0}}>{entries.map(entry=><li key={entry.id} style={{marginBlock:'0.5rem',overflowWrap:'anywhere'}}>
-        <button style={{maxWidth:'100%',overflowWrap:'anywhere',textAlign:'left'}} disabled={loading||!!busy||(!usableLocalOriginal(entry.local)&&entry.cloud?.state!=='ready')} onClick={()=>void save(entry)}>{busy===entry.id?'Đang tải…':`Tải ${entry.local?.displayName||entry.name}`}</button> <small>{formatBytes(entry.bytes)}</small>
+        <button style={{maxWidth:'100%',overflowWrap:'anywhere',textAlign:'left'}} disabled={loading||!!busy||(!usableLocalOriginal(entry.local)&&entry.cloud?.state!=='ready')}
+          draggable={enableTxtDrag&&/\.txt$/iu.test(entry.name)}
+          onDragStart={event=>{
+            if(!enableTxtDrag||!/\.txt$/iu.test(entry.name)){event.preventDefault();return;}
+            event.dataTransfer.effectAllowed='copy';
+            event.dataTransfer.setData(ORIGINAL_TXT_DRAG_TYPE,`${bookId}:${entry.id}`);
+          }}
+          onClick={()=>void save(entry)}>{busy===entry.id?'Đang tải…':`Tải ${entry.local?.displayName||entry.name}`}</button> <small>{formatBytes(entry.bytes)}</small>
       </li>)}</ul>
       {message&&<p role="alert">{message}</p>}
     </div>}

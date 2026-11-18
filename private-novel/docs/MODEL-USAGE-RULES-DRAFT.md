@@ -1,8 +1,6 @@
-# Quy tắc sử dụng model — bản đã chốt
+# Quy tắc sử dụng model — bản lịch sử
 
-Ngày: 27/10/2026. Trạng thái: **người dùng đã chốt; đã tích hợp vào AGENTS.md**.
-
-Phạm vi: model và agent Codex làm công việc phát triển, kiểm tra và vận hành dự án. Bộ quy tắc được xây dựng độc lập với các quyết định phân model trước đây và đã được người dùng chốt áp dụng. [AGENTS.md](../../AGENTS.md) là hướng dẫn thực thi hiện hành; tài liệu này giữ diễn giải và ví dụ. Cập nhật hướng dẫn không tự thay model chat đang chạy hoặc cấu hình Codex.
+> Bản chốt ngày 27/10/2026. Từ 16/11/2026, dùng [mục Model, agent và review trong AGENTS.md](../../AGENTS.md#model-agent-và-review) làm quy tắc hiện hành. Nội dung dưới đây lưu quyết định cũ về phân vai, effort và review.
 
 ## 1. Mục tiêu và cách chọn
 

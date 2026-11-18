@@ -1,6 +1,7 @@
 import {db} from '../../../core/db';
 import {uid} from '../../../core/domain';
 import {convertBackend} from './convert-server-client';
+import {meanings} from './language';
 
 const settingKey='local-vietphrase-overrides';
 const entryLimit=4096;
@@ -37,6 +38,10 @@ export async function readLocalVietphrase():Promise<Overrides> {
 }
 
 export async function saveLocalVietphrases(selected:readonly Entry[]):Promise<void> {
+  return updateLocalVietphrases(selected);
+}
+
+async function updateLocalVietphrases(selected:readonly Entry[],baseMeanings?:readonly string[]):Promise<void> {
   if(!selected.length)return;
   if(convertBackend()!=='local')throw new Error('Hãy chọn Convert trên thiết bị này để lưu Vietphrase.');
   if(selected.length>entryLimit)throw new Error('Vietphrase đã chọn vượt 4.096 mục.');
@@ -53,7 +58,12 @@ export async function saveLocalVietphrases(selected:readonly Entry[]):Promise<vo
     if(convertBackend()!=='local')throw new Error('Đích Convert đã thay đổi.');
     const pairs=new Map(entries.map(entry=>[entry.key,entry.value]));
     let changed=false;
-    for(const [key,value] of updates)if(pairs.get(key)!==value){pairs.set(key,value);changed=true;}
+    for(const [key,value] of updates){
+      const current=pairs.get(key);
+      const next=baseMeanings?[...new Set([value,...meanings(current??''),...baseMeanings])].join('/'):value;
+      if(!validEntry(key,next))throw new Error('Tổng nghĩa Vietphrase vượt 2.048 ký tự.');
+      if(current!==next){pairs.set(key,next);changed=true;}
+    }
     if(!changed)return;
     const merged=[...pairs].map(([key,value])=>({key,value}));
     if(!withinLimit(merged))throw new Error('Vietphrase đã lưu vượt 4.096 mục hoặc 64.000 ký tự UTF-16.');
@@ -63,4 +73,9 @@ export async function saveLocalVietphrases(selected:readonly Entry[]):Promise<vo
 
 export function saveLocalVietphrase(source:string,meaning:string):Promise<void>{
   return saveLocalVietphrases([{key:source,value:meaning}]);
+}
+
+export async function prioritizeLocalVietphrase(source:string,meaning:string,baseMeanings:readonly string[]):Promise<void>{
+  if(/[\/;]/.test(meaning))throw new Error('Chỉ nhập một nghĩa Vietphrase để đưa lên đầu.');
+  await updateLocalVietphrases([{key:source,value:meaning}],baseMeanings);
 }

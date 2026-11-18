@@ -9,10 +9,14 @@ import {aiBookSettingsKey,queueAiSettings,type ReadingAiSettings} from '../servi
 import {readReaderAiPreferences,selectReaderPrompt,setReaderModel,setReaderSplitParts} from '../types/ai-reader-settings';
 import {getPromptStock,readStoredPromptStock} from '../prompt/prompt-stock';
 import {currentPromptChoice} from '../prompt/prompt-list';
-import type {AiJobView} from './AiJobStatus';
+import type {AiPartsProgress} from '../services/ai-parts';
 import {errorText} from '../../../shared/components/common';
 import {AiExecutionView} from './AiExecutionView';
 export type ChapterModelView=AiChapterView;
+interface AiJobView {
+ target:string;status:string;model?:string;progress?:AiPartsProgress;error?:string;retryIn?:number;
+ configuration?:'keys'|'settings';history?:string[];errorCode?:string;requestId?:string;
+}
 interface Props {
  bookId:string;current:ChapterModelView;next:ChapterModelView;job:AiJobView;
  preload:boolean;onPreloadChange:(value:boolean)=>void;onClose:()=>void;onOpenSettings:()=>void;

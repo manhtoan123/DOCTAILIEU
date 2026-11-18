@@ -31,7 +31,7 @@ export async function prepareFolderSelection(files:File[],encoding:string,onProg
   if(!plan.assignments.length)throw new Error('Folder không có file TXT hoặc EPUB.');
   let bytes=0;
   for(const {file} of plan.assignments){
-    if(file.size>(/\.epub$/i.test(file.name)?MAX_EPUB_ORIGINAL_BYTES:MAX_BATCH_FILE_BYTES))throw new Error(`${file.webkitRelativePath}: vượt giới hạn TXT 40 MiB / EPUB 256 MiB.`);
+    if(file.size>(/\.epub$/i.test(file.name)?MAX_EPUB_ORIGINAL_BYTES:MAX_BATCH_FILE_BYTES))throw new Error(`${file.webkitRelativePath}: vượt giới hạn TXT 40 MiB / EPUB dưới 4 GiB.`);
     bytes+=file.size;
   }
   if(bytes>selectionByteLimit(files))throw new Error(`Lô nhập vượt ${selectionByteLimit(files)/1048576} MiB; hãy chọn lô nhỏ hơn.`);

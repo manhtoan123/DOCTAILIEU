@@ -77,8 +77,6 @@ it('keeps Convert at a failed root, applies the roots after it and retries only 
  expect(sent.slice(before)).toHaveLength(1);
  expect(sent.at(-1)).toContain(badPair.original);
 });
-<<<<<<< HEAD
-=======
 it('reassembles accepted polish after a model change without sending again when only saving remains',async()=>{
  const source=fixture(15),settings=convertPolishSettings(model);
  const switched=convertPolishSettings('gemini-3.8-flash');
@@ -95,7 +93,6 @@ it('reassembles accepted polish after a model change without sending again when 
  expect(await run(switched)).toMatchObject({model,result:first.result,polishSkipped:[]});
  expect(send).not.toHaveBeenCalled();
 });
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 it('aligns changed punctuation through source tokens, never sentence indexes',()=>{
  const original='甲。乙！丙？',converted='An...Bình?Cường.';
  const tokens=[token('甲。','An...',0),token('乙！','Bình?',2),token('丙？','Cường.',4)];

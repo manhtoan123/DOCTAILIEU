@@ -53,3 +53,8 @@ Sau guard đoạn dài,2lượt cùng nguồn7180ký tự:75.586ms/10request/0Ha
 Sau guard mixed-Han,1lượt API thật mới cùng nguồn/mẫu/model/Name: **51.788ms, phần đầu17.419ms,7request client,0Han,0escape xuống dòng**, EXIT0 (`pilot-mixed.json`, `pilot-mixed-run.log`). Có1lượt bị từ chối do ai_untranslated_result; bộ chia phục hồi trả6response hợp lệ, không retry bản lỗi để công nhận đủ. Dịch đầu bằng Gemini2.5Flash, phần sau3.5Flash-Lite. Đối chiếu mẫu đầu/cuối giữ Name, phủ định/cảnh báo và kết truyện;14lần cảnh mở/giải thích chuông đều hiện. Không dùng việc hết Han để khẳng định mọi câu đúng nghĩa hoặc mọi chương đều thành công.
 
 Toàn bộ3pha đã dùng60request client (36+17+7), dữ liệu tổng hợp; pha follow-up có trần24request/150giây mỗi job/360giây toàn pha. Không gộp các pha thành cùng phép đo tốc độ: không có bằng chứng cải thiện latency bình thường; hiệu quả đã xác minh là tránh retry sai, giữ phần tốt và phục hồi đúng lỗi chất lượng trước khi cập nhật cache/mốc đọc. Chưa kiểm Android hardware trong tác vụ này.
+# Cập nhật 16/11/2026
+
+Client Dịch AI thôi gửi `X-AI-Han-Repair`. Bản dịch hợp lệ còn chữ Hán được trả nguyên văn để người đọc có thể dùng Convert sau dịch. Client vẫn kiểm tra kết quả rỗng, phản hồi bị cắt và schema. Phản hồi sửa chữ Hán cũ vẫn đọc được.
+
+Kiểm tra: 35 ca `ai-translate-client.test.ts` đạt, gồm bản dịch tổng hợp còn chữ Trung và xác nhận header sửa chữ Hán vắng mặt. Build đạt với thư mục tạm riêng. Chưa xác minh production.

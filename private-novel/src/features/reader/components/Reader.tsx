@@ -25,7 +25,6 @@ import {aiFailureAction} from '../../ai/services/ai-translate';
 import {googleMeaningUrl,googleTranslationUrl} from '../services/word-tools';
 import NameEditDialog from '../../names-convert/components/NameEditDialog';
 import EpubFrame from './EpubFrame';
-import NameImageText from '../../names-convert/components/NameImageText';
 import {findNameImages,nameImagesForSource,nameSourceKey} from '../../names-convert/services/name-images';
 import {convertedEpubNodes,convertedEpubWords} from '../../import-export/services/epub-render';
 import {AI_MODELS} from '../../ai/types/ai-models';
@@ -37,7 +36,8 @@ import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useSt
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db,activeChapter} from '../../../core/db';
 import {defaults,paragraphRanges,parseEntry,uid,type ReaderSettings,type Chapter} from '../../../core/domain';
-import {convert,convertAndLookup,localDictionarySignature} from '../../names-convert/services/language-client';
+import {convert,convertAndLookup,localDictionarySignature,lookup} from '../../names-convert/services/language-client';
+import {prioritizeLocalVietphrase} from '../../names-convert/services/local-vietphrase';
 import {useConvertBackend} from '../../names-convert/services/convert-server-client';
 import type {Token} from '../../names-convert/services/language';
 import {TikTokPlayer,tiktokVoices,ttsSentenceDraft,type SpeechState,type Sentence,type TikTokVoice} from '../../tts/services/tts';
@@ -52,7 +52,8 @@ import {applyCompatibleReaderWordEdits,applyReaderWordEdits,expandReaderSelectio
 import WordPopup from './WordPopup';
 import {readerRangeSource,readerTextRange} from '../services/reader-text-selection';
 import {Modal,errorText} from '../../../shared/components/common';
-import {DisplaySettings,ReaderPanel,ReaderHelp,readerFonts} from './ReaderTools';
+import {DisplaySettings,ReaderPanel,ReaderHelp} from './ReaderTools';
+import {ReaderParagraphs,ReaderProse,readerTokenBlocks,readerClickedWord} from './ReaderProse';
 import {AiPanel} from '../../ai/components/AiPanel';
 import {aiModelLabel,aiResultModelLabel} from '../../ai/services/ai-hybrid-prompt';
 import {AiReadingSession,aiReadingKey,AI_DEFAULTS,aiBookSettingsKey,queueAiSettings,readReadingAiSettings,type ReadingAiSettings,type AiReadingSource} from '../../ai/services/ai-reading';
@@ -74,8 +75,6 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const names=nameScope?.album===nameAlbumRoot(book?.album)?nameScope?.rows:undefined;
   const globalNamesRevision=useLiveQuery(async()=>JSON.stringify((await db.settings.get(CONVERT_NAMES_KEY))?.value??[]),[]);
   const aiGlobalNames=useLiveQuery(()=>readConvertNames(),[]);
-<<<<<<< HEAD
-=======
   const sharedAiNames=useLiveQuery(()=>readAiCommonNames(),[]);
   const liveAiNames=useMemo(()=>{
     if(!names||!sharedAiNames)return undefined;
@@ -83,8 +82,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     const scopedKeys=new Set(names.map(row=>nameSourceKey(row.key)));
     return [...sharedAiNames.filter(row=>!scopedKeys.has(nameSourceKey(row.key))),...names];
   },[names,sharedAiNames]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
-  const[conversionRun,setConversionRun]=useState(0);const[mode,setMode]=useState<'raw'|'convert'|'ai'>('raw');
+  const[conversionRun,setConversionRun]=useState(0);const[mode,setMode]=useState<'raw'|'convert'|'ai'>(defaults.defaultMode||'raw');
   const backend=useConvertBackend();
   const localDictionaryRevision=useLiveQuery(()=>mode==='convert'&&backend==='local'?localDictionarySignature():undefined,[mode,backend]);
   const dictionaryRevision=backend!=='local'?backend:mode==='convert'?localDictionaryRevision:'[]';
@@ -95,6 +93,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const setSettings=useCallback((update:ReaderSettings|((old:ReaderSettings)=>ReaderSettings))=>{
     const previous=settingsValue.current;const next=typeof update==='function'?update(previous):update;
     settingsEdited.current=true;if(!settingsHydratedRef.current)pendingSettings.current.push(update);
+    if(next.defaultMode&&next.defaultMode!==previous.defaultMode&&!modeTouched.current&&resumedReading.current?.mode!=='ai')setMode(next.defaultMode);
     captureAnchor();settingsValue.current=next;setSettingsState(next);
   },[]);
   const persistSettings=useCallback((value:ReaderSettings)=>{
@@ -208,11 +207,12 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
       for(const update of pendingSettings.current)merged=typeof update==='function'?update(merged):update;
       pendingSettings.current=[];settingsHydratedRef.current=true;
       settingsValue.current=merged;setSettingsState(merged);setSettingsHydrated(true);
+      if(!modeTouched.current&&resumedReading.current?.mode!=='ai')setMode(merged.defaultMode||'raw');
     }).catch(error=>{if(alive)settingsNotify.current(`Không tải được cài đặt: ${errorText(error)}`);});
     return()=>{alive=false;settingsAlive.current=false;};
   },[]);
   useEffect(()=>{if(settingsHydrated&&settingsEdited.current)persistSettings(settings);},[settings,settingsHydrated,persistSettings]);
-  useEffect(()=>{if(list&&!list.length){stopReading();setChapterId('');return;}let alive=true;void db.progress.get(bookId).then(p=>{if(alive&&list?.length){if(p?.reading&&list.some(c=>c.id===p.chapterId)&&(!initialChapterId||initialChapterId===p.chapterId))resumedReading.current={chapterId:p.chapterId,mode:p.mode==='ai'?'ai':'raw'};if(!modeTouched.current&&(!initialChapterId||initialChapterId===p?.chapterId)&&p?.mode==='ai'&&list.some(c=>c.id===p.chapterId))setMode('ai');setChapterId(old=>list.some(c=>c.id===old)?old:list.some(c=>c.id===initialChapterId)?initialChapterId!:(p?.reading||p?.mode==='ai')&&list.some(c=>c.id===p.chapterId)?p.chapterId:list.some(c=>c.id===restoredCursor.current?.chapterId)?restoredCursor.current!.chapterId:list.some(c=>c.id===p?.chapterId)?p!.chapterId:list[0].id);}}).catch(e=>{if(alive)notify(errorText(e));});return()=>{alive=false;};},[bookId,list,initialChapterId,notify]);
+  useEffect(()=>{if(list&&!list.length){stopReading();setChapterId('');return;}let alive=true;void db.progress.get(bookId).then(p=>{if(alive&&list?.length){if(p?.reading&&list.some(c=>c.id===p.chapterId)&&(!initialChapterId||initialChapterId===p.chapterId))resumedReading.current={chapterId:p.chapterId,mode:p.mode==='ai'?'ai':'raw'};if(!modeTouched.current&&(!initialChapterId||initialChapterId===p?.chapterId)&&p?.mode==='ai'&&list.some(c=>c.id===p.chapterId))setMode('ai');else if(!modeTouched.current&&resumedReading.current?.mode!=='ai')setMode(settingsValue.current.defaultMode||'raw');setChapterId(old=>list.some(c=>c.id===old)?old:list.some(c=>c.id===initialChapterId)?initialChapterId!:(p?.reading||p?.mode==='ai')&&list.some(c=>c.id===p.chapterId)?p.chapterId:list.some(c=>c.id===restoredCursor.current?.chapterId)?restoredCursor.current!.chapterId:list.some(c=>c.id===p?.chapterId)?p!.chapterId:list[0].id);}}).catch(e=>{if(alive)notify(errorText(e));});return()=>{alive=false;};},[bookId,list,initialChapterId,notify]);
   useEffect(()=>{readerAlive.current=true;return()=>{readerAlive.current=false;cancelScheduledSpeech();lookupReqId.current++;selection.current=undefined;checkpointRef.current();playerRef.current?.stop();};},[]);
   useEffect(()=>{closeSelection();},[chapterId,chapter?.revision,mode]);
   const previousSource=useRef<{id:string;revision:number;text:string}|undefined>(undefined);
@@ -242,19 +242,11 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   useLayoutEffect(()=>{
     // A chapter hydration gap uses live Names before its source snapshot is ready.
     // Only compare stable semantics within the same chapter, never across a handoff.
-<<<<<<< HEAD
-    if(mode!=='ai'||chapter?.id!==chapterId||!aiLoaded||names===undefined)return;
-    const previous=lastAiSemantic.current;
-    if(previous?.owner===aiSemanticOwner&&previous.value!==aiSemantic)stopReading();
-    lastAiSemantic.current={owner:aiSemanticOwner,value:aiSemantic};
-  },[aiSemantic,aiSemanticOwner,mode,chapter?.id,aiLoaded,names===undefined]);
-=======
     if(mode!=='ai'||chapter?.id!==chapterId||!aiLoaded||liveAiNames===undefined)return;
     const previous=lastAiSemantic.current;
     if(previous?.owner===aiSemanticOwner&&previous.value!==aiSemantic)stopReading();
     lastAiSemantic.current={owner:aiSemanticOwner,value:aiSemantic};
   },[aiSemantic,aiSemanticOwner,mode,chapter?.id,aiLoaded,liveAiNames===undefined]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   const currentAiSource=chapter?.id===chapterId?{bookId,id:chapter.id,revision:chapter.revision,text:chapter.text}:undefined;
 
   const aiNamesSnapshot=useRef({bookId,names:aiNames});aiNamesSnapshot.current={bookId,names:liveAiNames??[]};
@@ -270,13 +262,8 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const modelLookupKey=JSON.stringify([aiKey,nextListedId,nextRequestAiSettings]);
   const [modelCache,setModelCache]=useState<{key:string;current?:string;next?:string;currentDivision?:AiTranslateClientResponse['division'];nextDivision?:AiTranslateClientResponse['division'];currentExecution?:AiTranslateClientResponse['execution'];nextExecution?:AiTranslateClientResponse['execution']}>();
   useEffect(()=>{
-<<<<<<< HEAD
-    if(tool!=='ai'||!currentAiSource||!aiLoaded||names===undefined)return;const stop=new AbortController();let alive=true;setModelCache({key:modelLookupKey});const timer=setTimeout(()=>stop.abort(),2000);
-    const read=async(source:AiReadingSource,epub:boolean,settings:ReadingAiSettings,target:'current'|'next')=>{const hit=await readCompletedAiReadingCache(source,epub?epubAiStorageSettings(settings):settings,nameSnapshots.current.peek(source,settings,names??[]),stop.signal);if(alive&&!stop.signal.aborted&&hit)setModelCache(old=>({...old,key:modelLookupKey,[target]:aiResultModelLabel(hit),[target+'Division']:aiResultFacts(hit).division,[target+'Execution']:hit.execution}));};
-=======
     if(tool!=='ai'||!currentAiSource||!aiLoaded||liveAiNames===undefined)return;const stop=new AbortController();let alive=true;setModelCache({key:modelLookupKey});const timer=setTimeout(()=>stop.abort(),2000);
     const read=async(source:AiReadingSource,epub:boolean,settings:ReadingAiSettings,target:'current'|'next')=>{const hit=await readCompletedAiReadingCache(source,epub?epubAiStorageSettings(settings):settings,nameSnapshots.current.peek(source,settings,liveAiNames??[]),stop.signal);if(alive&&!stop.signal.aborted&&hit)setModelCache(old=>({...old,key:modelLookupKey,[target]:aiResultModelLabel(hit),[target+'Division']:aiResultFacts(hit).division,[target+'Execution']:hit.execution}));};
->>>>>>> 6edf930 (Update current Private Novel code and docs)
     const next=nextListedId?activeChapter(bookId,nextListedId).then(c=>c?.bookId===bookId?read({bookId,id:c.id,revision:c.revision,text:c.text},!!c.epub,nextRequestAiSettings,'next'):undefined):Promise.resolve();
     void Promise.allSettled([read(currentAiSource,!!chapter?.epub,requestAiSettings,'current'),next]).finally(()=>clearTimeout(timer));
     return()=>{alive=false;clearTimeout(timer);stop.abort();};
@@ -362,22 +349,14 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     return()=>{alive=false;};
   },[mode,aiKey,aiLoaded,liveAiNames===undefined,preloadAi,aiRetry,aiPrewarmRetry,list,backgroundAi,backgroundContext,nextRequestAiSettings,foregroundPrewarmContext]);
   const displayTokens=useMemo(()=>{if(!chapter)return tokens;const edits=tempWordEdits.filter(e=>e.chapterId===chapter.id&&e.revision===chapter.revision);return applyCompatibleReaderWordEdits(chapter.text,tokens,edits).tokens;},[chapter?.id,chapter?.revision,tokens,tempWordEdits]);
-<<<<<<< HEAD
-  const baseEpubNodes=chapter?.epub?(mode==='raw'?chapter.epub.nodes:mode==='ai'?(aiReady?aiText!.nodes:aiPreview?.text?aiPreview.nodes:undefined):sameSource?convertedEpubNodes(chapter.epub,displayTokens,dictionaryRevision==='[]'):undefined):undefined;
-=======
   const baseEpubNodes=useMemo(()=>chapter?.epub?(mode==='raw'?chapter.epub.nodes:mode==='ai'?(aiReady?aiText!.nodes:aiPreview?.text?aiPreview.nodes:undefined):sameSource?convertedEpubNodes(chapter.epub,displayTokens,dictionaryRevision==='[]'):undefined):undefined,[chapter?.epub,mode,aiReady,aiText?.nodes,aiPreview?.text,aiPreview?.nodes,sameSource,displayTokens,dictionaryRevision]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   const polishCancel=useRef<(()=>void)|undefined>(undefined);
   const [clearingPolish,setClearingPolish]=useState(false),[suppressedPolish,setSuppressedPolish]=useState('');
   const [polishInput,setPolishInput]=useState<ConvertPolishInput>();
   const [nameDiscovery,setNameDiscovery]=useState<NameDiscoveryInput>();
   useEffect(()=>setNameDiscovery(undefined),[chapterId,chapter?.revision,chapter?.text]);
   useEffect(()=>setPolishInput(undefined),[chapterId,chapter?.revision,chapter?.text]);
-<<<<<<< HEAD
-  const baseConvert=sameSource?(baseEpubNodes?baseEpubNodes.join('\n'):displayTokens.map(t=>t.targetText).join('')):'';
-=======
   const baseConvert=useMemo(()=>sameSource?(baseEpubNodes?baseEpubNodes.join('\n'):displayTokens.map(t=>t.targetText).join('')):'',[sameSource,baseEpubNodes,displayTokens]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   const polishIdentity=JSON.stringify([chapterId,chapter?.revision,chapter?.text]);
   const [polishKey,setPolishKey]=useState<{identity:string;key:string}>();
   useEffect(()=>{let alive=true;if(chapter&&baseConvert)void convertPolishKey(chapterId,chapter.revision,baseConvert,chapter.text).then(key=>{if(alive)setPolishKey({identity:polishIdentity,key});});return()=>{alive=false;};},[polishIdentity,!!baseConvert]);
@@ -386,14 +365,8 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const livePolishPairs=useMemo(()=>chapter&&baseConvert?pairPolishSource(chapter.text,baseConvert,displayTokens,chapter.epub?.nodes,baseEpubNodes):[],[chapter?.text,baseConvert,displayTokens,baseEpubNodes]);
   useEffect(()=>{if(!chapter||!baseConvert||polishKey?.identity!==polishIdentity)return;const controller=new AbortController();void convertPolishKey(chapterId,chapter.revision,baseConvert).then(legacy=>adoptLegacyPolish(polishKey.key,legacy,baseConvert,livePolishPairs,controller.signal)).catch(error=>{if(!controller.signal.aborted)notify(errorText(error));});return()=>controller.abort();},[polishKey?.key,polishIdentity,baseConvert]);
   const replacement=useMemo(()=>rebasePolishResult(baseConvert,livePolishPairs,storedReplacement),[baseConvert,livePolishPairs,storedReplacement]);
-<<<<<<< HEAD
-  let polishedText=mode==='convert'&&replacement?.applied===true&&typeof replacement.text==='string'?replacement.text:undefined;
-  let epubNodes=baseEpubNodes;
-  if(polishedText!==undefined&&baseEpubNodes){try{epubNodes=polishedEpubNodes(baseEpubNodes,polishedText);}catch{polishedText=undefined;}}
-=======
   const epubNodeResult=useMemo(()=>{let polishedText=mode==='convert'&&replacement?.applied===true&&typeof replacement.text==='string'?replacement.text:undefined;let epubNodes=baseEpubNodes;if(polishedText!==undefined&&baseEpubNodes){try{epubNodes=polishedEpubNodes(baseEpubNodes,polishedText);}catch{polishedText=undefined;}}return {polishedText,epubNodes};},[mode,replacement?.applied,replacement?.text,baseEpubNodes]);
   const {polishedText,epubNodes}=epubNodeResult;
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   polishedConvertActive.current=polishedText!==undefined;
   const renderedText=mode==='ai'?(aiReady?aiText!.text:aiPreview?.text||aiPreview?.previewText||''):mode==='convert'?(polishedText??baseConvert):chapter?.id===chapterId?chapter.text:'';
   const untouchedRanges=useMemo(()=>polishedText===undefined?[]:untouchedPolishRanges(baseConvert,polishedText,replacement),[baseConvert,polishedText,replacement]);
@@ -406,13 +379,11 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const chapterImages=useMemo(()=>mode==='ai'?nameImagesForSource(chapter?.text||'',aiNames):mode==='convert'?displayTokens.flatMap(t=>t.nameImage?[t.nameImage]:[]):[],[mode,chapter?.text,aiNames,displayTokens]);
   const imageMatches=useMemo(()=>findNameImages(renderedText,chapterImages),[renderedText,chapterImages]);
   const [epubVisibleKey,setEpubVisibleKey]=useState('');
-<<<<<<< HEAD
-  const epubRenderKey=JSON.stringify([bookId,JSON.stringify(book?.epub?.source)??'',chapter?.epub,epubNodes]);
-=======
+  const [epubFallbackChapter,setEpubFallbackChapter]=useState('');
+  const epubTextFallback=!!chapter?.epub&&epubFallbackChapter===chapterId;
   const epubRenderKey=useMemo(()=>JSON.stringify([bookId,JSON.stringify(book?.epub?.source)??'',chapter?.epub,epubNodes]),[bookId,book?.epub?.source,chapter?.epub,epubNodes]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   // Observe committed reader content only; background progress and hidden tabs are not visible.
-  useEffect(()=>{if(mode!=='ai'||!aiKey)return;const visible=()=>{if(document.visibilityState==='hidden')return;const frameReady=!chapter?.epub||epubVisibleKey===epubRenderKey;(chapter?.epub?epubSession.current:aiSession.current)?.visible(aiKey,frameReady&&!!aiPreview?.previewText,frameReady&&(aiReady||!!aiPreview?.text));};visible();document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[mode,aiKey,chapter?.epub,aiReady,aiPreview?.previewText,aiPreview?.text,epubVisibleKey,epubRenderKey]);
+  useEffect(()=>{if(mode!=='ai'||!aiKey)return;const visible=()=>{if(document.visibilityState==='hidden')return;const frameReady=!chapter?.epub||epubTextFallback||epubVisibleKey===epubRenderKey;(chapter?.epub?epubSession.current:aiSession.current)?.visible(aiKey,frameReady&&!!aiPreview?.previewText,frameReady&&(aiReady||!!aiPreview?.text));};visible();document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[mode,aiKey,chapter?.epub,aiReady,aiPreview?.previewText,aiPreview?.text,epubVisibleKey,epubRenderKey,epubTextFallback]);
   // TXT stream previews contain only closed paragraphs, not the unfinished tail.
   // EPUB previews remain structured: listen only after node validation.
   const speechText=ttsTextOverride||(mode==='ai'&&!aiReady?(aiPreview?.text||(!chapter?.epub?aiPreview?.previewText:'')||''):renderedText);
@@ -466,7 +437,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const blocks=useMemo(()=>{
     if(mode!=='convert')return [];
     if(polishedText!==undefined)return polishWordBlocks(renderedText,displayTokens,untouchedRanges);
-    const rows:{token:Token;text:string;sourceStart:number;sourceEnd:number;literal:boolean}[][]=[[]];for(const token of displayTokens){let offset=0;const literal=token.source===token.targetText;const pieces=token.targetText.split('\n');pieces.forEach((text,i)=>{if(text)rows[rows.length-1].push({token,text,sourceStart:literal?token.sourceStart+offset:token.sourceStart,sourceEnd:literal?token.sourceStart+offset+text.length:token.sourceEnd,literal});offset+=text.length+1;if(i<pieces.length-1)rows.push([]);});}return rows;
+    return readerTokenBlocks(displayTokens);
   },[displayTokens,mode,polishedText,renderedText,untouchedRanges]);
   useEffect(()=>{if(mode==='ai'&&!aiReady&&(!!chapter?.epub||!aiPreview?.text?.trim())||!chapter||chapter.id!==chapterId||!paragraphs.length)return;let alive=true;let ready=false;let timeout:ReturnType<typeof setTimeout>;let observer:IntersectionObserver|undefined;const manualEpoch=restoreEpoch.current.epoch;
     const alreadyRestored=positionChapter.current===chapter.id&&positionRevision.current===chapter.revision;
@@ -474,7 +445,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
       observer=new IntersectionObserver(entries=>{if(!alive||!ready||document.visibilityState!=='visible')return;const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>a.boundingClientRect.top-b.boundingClientRect.top);if(visible[0]){positionObservedAt.current=readingObservationTime(positionObservedAt.current);position.current.paragraph=Number((visible[0].target as HTMLElement).dataset.paragraph);clearTimeout(progressTimer.current);progressTimer.current=setTimeout(save,600);}}, {rootMargin:'-15% 0px -60% 0px'});
       article.current?.querySelectorAll('[data-paragraph]').forEach(p=>observer!.observe(p));
     }).catch(e=>{if(alive)notify(errorText(e));});const visibility=()=>{if(ready)save();};document.addEventListener('visibilitychange',visibility);return()=>{alive=false;clearTimeout(timeout);clearTimeout(progressTimer.current);observer?.disconnect();document.removeEventListener('visibilitychange',visibility);if(ready)save();};
-  },[chapterId,chapter?.id,chapter?.revision,paragraphs.length,mode,aiReady,!!aiPreview?.text]);
+  },[chapterId,chapter?.id,chapter?.revision,paragraphs.length,mode,aiReady,!!aiPreview?.text,epubTextFallback]);
   const currentIndex=list?.findIndex(c=>c.id===chapterId)??0;
   const nextAiStatus=(mode==='ai'&&preloadAi||backgroundAi)&&list?.[currentIndex+1]&&nextAiState.key===aiKey?nextAiState.status:'idle';
   const retryAi=(next=false,value?:ReadingAiSettings)=>{
@@ -604,10 +575,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const aiNameOrigin=useRef<HTMLElement|null>(null);
   const lastNameTap=useRef<{element:HTMLElement;at:number;x:number;y:number;count:number}|undefined>(undefined);
   const expandOrigin=useRef<{word:HTMLElement;fragment:number;lineRatio:number;start:number}|undefined>(undefined);
-<<<<<<< HEAD
-=======
   const pointerStart=useRef<{x:number;y:number}|undefined>(undefined);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   const [pickedText,setPickedText]=useState<{text:string;start:number;element:HTMLElement;range:Range}>();
   function clearPickedText(){
     if(!pickedText)return;
@@ -638,15 +606,11 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     }
     if(mode==='ai'){if(count===2)openAiName(start,paragraph);return;}
     if(mode!=='convert'||waitingForConvert)return;
-    const word=(event.target as HTMLElement).closest<HTMLButtonElement>('.word-token');
-    const token=word?pieces[Number(word.dataset.wordIndex)]?.token:undefined;
+    const {word,token}=readerClickedWord(event,pieces);
     if(token&&word){
-<<<<<<< HEAD
-=======
       const textSelection=paragraph.ownerDocument.getSelection();
       const gestureStart=pointerStart.current;
       if(detail>0&&gestureStart&&Math.hypot(x-gestureStart.x,y-gestureStart.y)>4&&textSelection&&!textSelection.isCollapsed&&textSelection.containsNode(paragraph,true))return;
->>>>>>> 6edf930 (Update current Private Novel code and docs)
       const rects=[...word.getClientRects()],fragment=rects.findIndex(rect=>y>=rect.top&&y<rect.bottom);
       const lineRatio=fragment>=0?(y-rects[fragment].top)/rects[fragment].height:.5;
       expandOrigin.current={word,fragment:Math.max(0,fragment),lineRatio,start};
@@ -732,6 +696,18 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     }catch(e){if(readerAlive.current&&selection.current===context)setWordError(errorText(e));}
     finally{if(readerAlive.current&&selection.current===context)setWordBusy(false);}
   }
+  async function savePreferredMeaning(value:string){
+    const context=selection.current,active=currentChapter.current,key=nameKey.trim();
+    if(wordBusy||waitingForConvert||mode!=='convert'||backend!=='local'||!context||active?.id!==context.chapterId||active.revision!==context.revision)return;
+    setWordBusy(true);setWordError('');
+    try{
+      const found=await lookup(key);
+      if(!readerAlive.current||selection.current!==context)return;
+      await prioritizeLocalVietphrase(key,value,found.baseMeanings??found.meanings);
+      if(readerAlive.current&&selection.current===context){closeSelection();notify('Đã lưu nghĩa Vietphrase lên đầu.');}
+    }catch(e){if(readerAlive.current&&selection.current===context)setWordError(errorText(e));}
+    finally{if(readerAlive.current&&selection.current===context)setWordBusy(false);}
+  }
   function externalWordTool(kind:'translate'|'search'){
     if(!nameKey.trim())return;
     const url=kind==='translate'?googleTranslationUrl(nameKey):googleMeaningUrl(nameKey);
@@ -771,15 +747,12 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     {waitingForConvert&&<div className="reader-convert-status" role="status">{mode==='ai'?currentAiView.label:conversionError?'Chưa cập nhật: '+conversionError:renderedText?'Đang cập nhật bản Convert…':'Đang chuẩn bị bản Convert…'}{mode==='ai'&&!aiReady&&<button onClick={stopAi}>Dừng chương này</button>}{mode==='ai'&&(aiLoadError||aiError)?<button onClick={()=>{if(aiFailureAction(aiFailureCode)==='settings'){setTool('ai');return;}retryAi();}}>{aiFailureAction(aiFailureCode)==='settings'?'Sửa cấu hình AI':aiPreview?.done||aiPreview?.half===2?'Tiếp tục phần còn thiếu':'Thử lại AI'}</button>:conversionError&&<button onClick={()=>setConversionRun(n=>n+1)}>Thử lại Convert</button>}</div>}
     {aiModelNotice?.key===aiKey&&(mode==='ai'||backgroundAi)&&<div className="reader-convert-status ai-model-notice" role="status">{aiModelNotice.text}</div>}
     {backgroundAi&&!waitingForConvert&&nextAiStatus!=='ready'&&<div className="reader-convert-status" role="status">Chương sau: {nextAiView.label}{aiLoadError||preloadError?<button onClick={()=>retryAi(true)}>Thử lại chương sau</button>:nextAiStatus==='loading'&&<button onClick={()=>{pauseAiRecovery();setConvertAiNext(undefined);}}>Dừng chương sau</button>}</div>}
-    <article ref={article} className="prose" onPointerDown={event=>{pointerStart.current={x:event.clientX,y:event.clientY};}} style={{maxWidth:settings.width,fontSize:settings.fontSize,lineHeight:settings.lineHeight,fontFamily:readerFonts[settings.font]||readerFonts.arial,textAlign:settings.align||'left',textShadow:settings.textShadow?'0 0 1px currentColor':'none'}}>
+    <ReaderProse ref={article} settings={settings} onPointerDown={event=>{pointerStart.current={x:event.clientX,y:event.clientY};}}>
       <div className="chapter-kicker">CHƯƠNG / PHẦN {Math.max(0,currentIndex)+1} TRÊN {list?.length||0}</div>
-<<<<<<< HEAD
-      {chapter?.epub&&epubNodes?<EpubFrame onReady={setEpubVisibleKey} bookId={bookId} sourceKey={JSON.stringify(book?.epub?.source)??''} layout={chapter.epub} nodes={epubNodes} nameImages={chapterImages} sentence={!ttsTextOverride?sentence:undefined} highlightColor={settings.highlightColor} selectedRange={mode==='convert'&&selected?{start:selected.sourceStart,end:selected.sourceEnd}:undefined} words={convertEpubWords} onNavigate={(key,shift)=>{if(tool||namePanel||toc||selected||edit!==null||ttsEditor)return;readingScrollEpoch.current++;manualScrollUntil.current=Date.now()+3000;const amount=Math.max(80,window.innerHeight*.85);if(key==='Home'||key==='End')window.scrollTo({top:key==='Home'?0:document.documentElement.scrollHeight,behavior:'smooth'});else window.scrollBy({top:(key==='PageUp'||key===' '&&shift?-1:1)*amount,behavior:'smooth'});}} appearance={{paper:settings.background||({light:'#ffffff',sepia:'#eae4d3',dark:'#161b19',gray:'#2b3030'}[settings.theme]),ink:settings.textColor||({light:'#26332c',sepia:'#26332c',dark:'#cbd1c8',gray:'#dde0d8'}[settings.theme]),font:settings.font,fontSize:settings.fontSize,lineHeight:settings.lineHeight,align:settings.align||'left',textShadow:!!settings.textShadow}} onWordSelect={(start,end,anchor)=>{if(mode!=='convert'||waitingForConvert)return;const token=displayTokens.find(token=>token.sourceStart===start);if(token&&chapter){setTool('');setNamePanel(false);selectToken({...token,sourceStart:start,sourceEnd:end,source:chapter.text.slice(start,end)});setPopupAnchor(anchor);}}}/>:!renderedText&&waitingForConvert?<p className="notice">{mode==='ai'?currentAiView.label:conversionError?'Không cập nhật được bản Convert.':'Đang Convert trong Worker…'}</p>:paragraphs.map((p,i)=><p key={`${chapterId}-${mode}-${i}`} style={{background:'transparent'}} data-paragraph={i} tabIndex={(mode==='ai'||polishedText!==undefined)&&!chapter?.epub?0:undefined} onClick={event=>readerClick(event,p.start,blocks[i]??[])} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&(mode==='ai'||polishedText!==undefined)){e.preventDefault();openAiName(p.start,e.currentTarget);}}} data-empty={!p.text.trim()} className={!ttsTextOverride&&sentence&&sentence.start<p.start+p.text.length&&sentence.end>p.start?'speaking':''}>{mode==='convert'?(blocks[i]||[]).map((x,j)=>x.token?<button type="button" key={`${x.token.sourceStart}-${x.token.sourceEnd}-${j}`} className={'word-token'+(selected&&!pickedText&&mode==='convert'&&x.sourceStart<selected.sourceEnd&&x.sourceEnd>selected.sourceStart?' word-selected':'')} aria-disabled={waitingForConvert} data-source-start={x.sourceStart} data-source-end={x.sourceEnd} data-source-literal={x.literal} data-source-complete={x.literal||x.text===x.token.targetText} data-word-index={j}><NameImageText text={x.text} matches={x.token.nameImage?findNameImages(x.text,[x.token.nameImage],1):[]}/></button>:<NameImageText key={j} text={x.text} matches={imageMatches} offset={p.start+(blocks[i]||[]).slice(0,j).reduce((n,item)=>n+item.text.length,0)} highlight={!ttsTextOverride?sentence:undefined} color={settings.highlightColor}/>):<NameImageText text={p.text} matches={mode==='ai'?imageMatches:[]} offset={p.start} highlight={!ttsTextOverride?sentence:undefined} color={settings.highlightColor}/>}{!p.text.trim()&&'\u00a0'}</p>)}
-=======
-      {chapter?.epub&&epubNodes?<EpubFrame onReady={setEpubVisibleKey} bookId={bookId} sourceKey={JSON.stringify(book?.epub?.source)??''} layout={chapter.epub} nodes={epubNodes} nameImages={chapterImages} sentence={!ttsTextOverride?sentence:undefined} highlightColor={settings.highlightColor} selectedRange={mode==='convert'&&selected?{start:selected.sourceStart,end:selected.sourceEnd}:undefined} words={convertEpubWords} onNavigate={(key,shift)=>{if(tool||namePanel||toc||selected||edit!==null||ttsEditor)return;readingScrollEpoch.current++;manualScrollUntil.current=Date.now()+3000;const amount=Math.max(80,window.innerHeight*.85);if(key==='Home'||key==='End')window.scrollTo({top:key==='Home'?0:document.documentElement.scrollHeight,behavior:'smooth'});else window.scrollBy({top:(key==='PageUp'||key===' '&&shift?-1:1)*amount,behavior:'smooth'});}} appearance={{paper:settings.background||({light:'#ffffff',sepia:'#eae4d3',dark:'#161b19',gray:'#2b3030'}[settings.theme]),ink:settings.textColor||({light:'#26332c',sepia:'#26332c',dark:'#cbd1c8',gray:'#dde0d8'}[settings.theme]),font:settings.font,fontSize:settings.fontSize,lineHeight:settings.lineHeight,align:settings.align||'left',textShadow:!!settings.textShadow}} onWordSelect={(start,end,anchor)=>{if(mode!=='convert'||waitingForConvert)return;const token=displayTokens.find(token=>token.sourceStart===start);if(token&&chapter){setTool('');setNamePanel(false);selectToken({...token,sourceStart:start,sourceEnd:end,source:chapter.text.slice(start,end)});setPopupAnchor(anchor);}}}/>:!renderedText&&waitingForConvert?<p className="notice">{mode==='ai'?currentAiView.label:conversionError?'Không cập nhật được bản Convert.':'Đang Convert trong Worker…'}</p>:paragraphs.map((p,i)=><p key={`${chapterId}-${mode}-${i}`} style={{background:'transparent'}} data-paragraph={i} tabIndex={(mode==='ai'||polishedText!==undefined)&&!chapter?.epub?0:undefined} onClick={event=>readerClick(event,p.start,blocks[i]??[])} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'&&(mode==='ai'||polishedText!==undefined)){e.preventDefault();openAiName(p.start,e.currentTarget);}}} data-empty={!p.text.trim()} className={!ttsTextOverride&&sentence&&sentence.start<p.start+p.text.length&&sentence.end>p.start?'speaking':''}>{mode==='convert'?(blocks[i]||[]).map((x,j)=>x.token?<button type="button" key={`${x.token.sourceStart}-${x.token.sourceEnd}-${j}`} className={'word-token'+(selected&&!pickedText&&mode==='convert'&&x.sourceStart<selected.sourceEnd&&x.sourceEnd>selected.sourceStart?' word-selected':'')} aria-disabled={waitingForConvert} data-source-start={x.sourceStart} data-source-end={x.sourceEnd} data-source-literal={x.literal} data-source-complete={x.literal||x.text===x.token.targetText} data-word-index={j}>{x.token.nameImage?<NameImageText text={x.text} matches={findNameImages(x.text,[x.token.nameImage],1)}/>:x.text}</button>:<NameImageText key={j} text={x.text} matches={imageMatches} offset={p.start+(blocks[i]||[]).slice(0,j).reduce((n,item)=>n+item.text.length,0)} highlight={!ttsTextOverride?sentence:undefined} color={settings.highlightColor}/>):<NameImageText text={p.text} matches={mode==='ai'?imageMatches:[]} offset={p.start} highlight={!ttsTextOverride?sentence:undefined} color={settings.highlightColor}/>}{!p.text.trim()&&'\u00a0'}</p>)}
->>>>>>> 6edf930 (Update current Private Novel code and docs)
+      {epubTextFallback&&<p className="notice" role="status">Không mở được bố cục EPUB. Đang đọc dạng văn bản. <button type="button" onClick={()=>setEpubFallbackChapter('')}>Thử lại bố cục</button></p>}
+      {chapter?.epub&&epubNodes&&!epubTextFallback?<EpubFrame onReady={setEpubVisibleKey} onBridgeUnavailable={()=>setEpubFallbackChapter(chapterId)} bookId={bookId} sourceKey={JSON.stringify(book?.epub?.source)??''} layout={chapter.epub} nodes={epubNodes} nameImages={chapterImages} sentence={!ttsTextOverride?sentence:undefined} highlightColor={settings.highlightColor} selectedRange={mode==='convert'&&selected?{start:selected.sourceStart,end:selected.sourceEnd}:undefined} words={convertEpubWords} onNavigate={(key,shift)=>{if(tool||namePanel||toc||selected||edit!==null||ttsEditor)return;readingScrollEpoch.current++;manualScrollUntil.current=Date.now()+3000;const amount=Math.max(80,window.innerHeight*.85);if(key==='Home'||key==='End')window.scrollTo({top:key==='Home'?0:document.documentElement.scrollHeight,behavior:'smooth'});else window.scrollBy({top:(key==='PageUp'||key===' '&&shift?-1:1)*amount,behavior:'smooth'});}} appearance={{paper:settings.background||({light:'#ffffff',sepia:'#eae4d3',dark:'#161b19',gray:'#2b3030'}[settings.theme]),ink:settings.textColor||({light:'#26332c',sepia:'#26332c',dark:'#cbd1c8',gray:'#dde0d8'}[settings.theme]),font:settings.font,fontSize:settings.fontSize,lineHeight:settings.lineHeight,align:settings.align||'left',textShadow:!!settings.textShadow}} onWordSelect={(start,end,anchor)=>{if(mode!=='convert'||waitingForConvert)return;const token=displayTokens.find(token=>token.sourceStart===start);if(token&&chapter){setTool('');setNamePanel(false);selectToken({...token,sourceStart:start,sourceEnd:end,source:chapter.text.slice(start,end)});setPopupAnchor(anchor);}}}/>:!renderedText&&waitingForConvert?<p className="notice">{mode==='ai'?currentAiView.label:conversionError?'Không cập nhật được bản Convert.':'Đang Convert trong Worker…'}</p>:<ReaderParagraphs paragraphs={paragraphs} blocks={blocks} chapterKey={chapterId} mode={mode} selected={selected} pickedText={pickedText} waitingForConvert={waitingForConvert} sentence={!ttsTextOverride?sentence:undefined} imageMatches={imageMatches} highlightColor={settings.highlightColor} readerClick={readerClick} paragraphTabStop={!chapter?.epub} openParagraph={(mode==='ai'||polishedText!==undefined)?openAiName:undefined}/>}
     <ChapterNavigation bookId={bookId} previousId={currentIndex>0?list?.[currentIndex-1]?.id:undefined} nextId={list?.[currentIndex+1]?.id} onChapterChange={changeChapter} onOpenToc={openToc}/>
-    </article>
+    </ReaderProse>
     {tool==='speech'&&<ReaderPanel title="Nghe sách" kind="speech" onClose={()=>setTool('')}><p className="muted">Câu đang đọc được gửi đến {usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut qua máy chủ của thư phòng':'gateway TikTok cộng đồng'}. Có {tiktokVoices.filter(v=>v.available).length} giọng tiếng Việt.</p><div className="tts-bar"><button className="primary" disabled={!chapter||speech==='loading'||(mode==='ai'&&!speechText.trim())} onClick={()=>speech==='playing'?playerRef.current?.pause():speech==='paused'?playerRef.current?.resume():handleListen()}>{speech==='playing'?'Ⅱ Tạm dừng':speech==='paused'?'▶ Tiếp tục':speech==='loading'?`Đang tải ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}…`:`▶ Nghe ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}`}</button><button aria-label="Dừng đọc" onClick={()=>stopReading()}>■</button><button onClick={openTtsEditor}>Câu ({ttsSentenceDraft(speechText).length})</button><label>Giọng<select aria-label="Giọng đọc" value={tiktokVoices.some(v=>v.available&&v.id===settings.voiceId)?settings.voiceId:tiktokVoices[0].id} onChange={e=>{stopReading();setSettings(s=>({...s,voiceId:e.target.value}));}}>{tiktokVoices.filter(v=>v.available).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Tốc độ<input aria-label="Tốc độ đọc" type="range" min="0.5" max="5" step="0.1" value={settings.ttsRate} onChange={e=>{stopReading();setSettings(s=>({...s,ttsRate:+e.target.value}));}}/></label><output>{settings.ttsRate}</output><label>Màu highlight<input aria-label="Màu làm nổi bật văn bản" type="color" value={settings.highlightColor} onChange={e=>setSettings(s=>({...s,highlightColor:e.target.value}))}/></label><button disabled={!settingsHydrated} onClick={()=>persistSettings(settings)}>Lưu cài đặt</button><label className="check"><input type="checkbox" checked={autoNext} onChange={e=>{changeReaderOptions({autoNext:e.target.checked});}}/>Qua chương</label><small>{usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok TTS'} · tiếng Việt. Audio giữ phiên được tạo trên máy, không tải qua mạng.</small></div><p className="muted">Tốc độ được điều chỉnh trên thiết bị. Khi sửa câu đọc, highlight trên bản gốc tạm tắt để tránh tô sai đoạn.</p></ReaderPanel>}
     {toc&&<ReaderToc bookId={bookId} chapterId={chapterId} currentChapter={chapter} skipConvert={mode==='raw'} filtered={filtered} filter={tocFilter} page={tocPage} listRef={tocListRef} onClose={()=>setToc(false)} onFilterChange={value=>{setTocFilter(value);setTocPage(0);}} onPageChange={setTocPage} onChapterChange={changeChapter}/>}
     {edit!==null&&<Modal title="Sửa nội dung chương" onClose={()=>setEdit(null)} wide><p className="muted">Sửa bản lưu trong ứng dụng. File nguồn giữ nguyên. EPUB giữ các đoạn và mục lục gốc; TXT có thể đặt con trỏ để tách chương.</p><textarea ref={editRef} aria-label="Nội dung chương" rows={18} value={edit} onChange={e=>setEdit(e.target.value)}/><footer><button disabled={!!chapter?.epub} onClick={()=>void saveEdit(editRef.current?.selectionStart)}>Tách tại con trỏ</button><button className="primary" onClick={()=>void saveEdit()}>Lưu thay đổi</button></footer></Modal>}
@@ -789,7 +762,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     </div>}
     {aiNameExcerpt!==undefined&&chapter&&<AiNameSource key={`${chapter.id}-${chapter.revision}-${aiNameExcerpt.start}`} source={aiNameExcerpt.text} sourceStart={aiNameExcerpt.start} names={aiNames} editing={!!selected} selectedRange={selected?{start:selected.sourceStart,end:selected.sourceEnd}:undefined} onClose={closeAiName} onSelect={(token,wordTokens,element)=>{aiWordTokens.current=wordTokens;selectToken(token,element);}}/>}
     {selected&&!wordModal&&<WordPopup saveOnly={mode==='ai'} source={nameKey} hanviet={meaning.hanviet} meanings={meaning.meanings} translated={selectionTranslation} custom={nameValue} loading={lookupLoading} busy={wordBusy} error={wordError} anchor={popupAnchor} canExpandLeft={wordExpansion.left} canExpandRight={wordExpansion.right} canSelectRange={mode==='convert'&&!!expandOrigin.current?.word.isConnected} onSourceChange={value=>{setNameKey(value);void lookupSelection(value);}} onCustomChange={setNameValue} onExpand={expandSelection} onApply={(value,persistent)=>void applyWord(value,persistent)} onClose={closeSelection} onManage={()=>{closeSelection();if(mode==='ai')closeAiName();openNames();}} onRun={()=>{closeSelection();setTempWordEdits([]);modeTouched.current=true;setMode('convert');setConversionRun(n=>n+1);}} onAddName={()=>openWordModal('add')} onEditMeaning={()=>mode==='ai'?setNameValue(meaning.meanings[0]||selectionTranslation):openWordModal('meaning')} onCopy={()=>{void navigator.clipboard.writeText(nameKey).then(()=>notify('Đã sao chép chữ Trung.')).catch(e=>notify(errorText(e)));}} onTranslate={()=>externalWordTool('translate')} onSearch={()=>externalWordTool('search')}/>}
-    {selected&&wordModal==='add'&&<NameEditDialog bookScopeLabel={nameAlbumRoot(book?.album)?`Album ${nameAlbumRoot(book?.album)}`:undefined} bookOnly={mode==='ai'} source={nameKey} hanviet={meaning.hanviet} english={meaning.english||[]} meanings={meaning.meanings} stored={[...new Set([...(names||[]).filter(row=>row.key===nameKey.trim()).map(row=>row.value),...(aiGlobalNames||[]).filter(row=>row.key===nameKey.trim()).map(row=>row.value),...(meaning.names||[])])]} loading={lookupLoading} busy={wordBusy} error={wordError} canDelete={(names||[]).some(row=>row.key===nameKey.trim())} onSourceChange={value=>{setNameKey(value);void lookupSelection(value);}} onApply={(value,scope)=>void applyWord(value,true,scope)} onDelete={()=>void removeSelectedName()} onClose={closeSelection}/> }
+    {selected&&wordModal==='add'&&<NameEditDialog bookScopeLabel={nameAlbumRoot(book?.album)?`Album ${nameAlbumRoot(book?.album)}`:undefined} bookOnly={mode==='ai'} source={nameKey} hanviet={meaning.hanviet} meanings={meaning.meanings} stored={[...new Set([...(names||[]).filter(row=>row.key===nameKey.trim()).map(row=>row.value),...(aiGlobalNames||[]).filter(row=>row.key===nameKey.trim()).map(row=>row.value),...(meaning.names||[])])]} loading={lookupLoading} busy={wordBusy} error={wordError} canDelete={(names||[]).some(row=>row.key===nameKey.trim())} onSourceChange={value=>{setNameKey(value);void lookupSelection(value);}} onApply={(value,scope)=>void applyWord(value,true,scope)} onPrioritizeVietphrase={mode==='convert'&&backend==='local'?value=>void savePreferredMeaning(value):undefined} onDelete={()=>void removeSelectedName()} onClose={closeSelection}/> }
     {selected&&wordModal==='meaning'&&<Modal title="Sửa nghĩa Vietphrase" onClose={()=>{if(!wordBusy)closeSelection();}}><label>Chữ Trung<input aria-label="Chữ Trung để lưu" disabled={wordBusy} value={nameKey} onChange={e=>setNameKey(e.target.value)}/></label><label>Nghĩa / tên Việt<input aria-label="Tên Việt để lưu" disabled={wordBusy} value={nameValue} onChange={e=>setNameValue(e.target.value)}/></label><div className="choices">{meaning.meanings.map((value,i)=><button key={i} disabled={wordBusy} onClick={()=>setNameValue(value)}>{value}</button>)}</div><div className="choices">{nameCaseOptions.map(option=><button key={option.id} disabled={wordBusy} onClick={()=>setNameValue(value=>formatNameCase(value,option.id))}>{option.label}</button>)}</div><p className="muted">Lưu nghĩa tùy chỉnh trên thiết bị. File Vietphrase gốc giữ nguyên.</p>{wordError&&<p role="alert">{wordError}</p>}<footer><button disabled={wordBusy} onClick={()=>void applyWord(nameValue,false)}>Áp dụng tạm</button><button className="primary" disabled={wordBusy} onClick={()=>void applyWord(nameValue,true,'book')}>Lưu cho truyện</button><button disabled={wordBusy} onClick={()=>void applyWord(nameValue,true,'global')}>Lưu Name chung</button></footer></Modal>}
     {namePanel&&<ReaderPanel title={nameAlbumRoot(book?.album)?`Name Album: ${nameAlbumRoot(book?.album)}`:"Name riêng của truyện"} kind="names" onClose={()=>setNamePanel(false)}>
       <div className="ai-actions"><button aria-pressed={!showCommonNames} onClick={()=>setShowCommonNames(false)}>Name truyện → AI</button><button aria-pressed={showCommonNames} onClick={()=>setShowCommonNames(true)}>Names chung</button></div>

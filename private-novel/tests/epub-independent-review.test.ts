@@ -1,6 +1,6 @@
 import {deflateRawSync} from 'node:zlib';
 import {expect,it,describe} from 'vitest';
-import {epubCrc,epubPath,resolveEpubPath,openEpubZip,readEpubEntry} from '../src/features/import-export/services/epub-zip';
+import {EPUB_ENTRY_BYTES,EPUB_FONT_BYTES,epubCrc,epubPath,resolveEpubPath,openEpubZip,readEpubEntry} from '../src/features/import-export/services/epub-zip';
 
 interface ZipRow {path:string;text?:string;data?:Uint8Array;method?:number;flags?:number;centralCrc?:number;localCrc?:number;centralBytes?:number;localBytes?:number;localCompressed?:number;extra?:Uint8Array;localExtra?:Uint8Array;disk?:number;attributes?:number}
 const utf8=(text:string)=>new TextEncoder().encode(text);
@@ -15,6 +15,15 @@ function zip(rows:ZipRow[]){
 }
 async function readFirst(blob:Blob){const entries=await openEpubZip(blob),entry=entries.values().next().value!;return readEpubEntry(blob,entry);}
 describe('independent bounded EPUB ZIP review',()=>{
+ it('indexes a large embedded font while keeping the regular entry and font read limits',async()=>{
+  const data=new Uint8Array(EPUB_ENTRY_BYTES+1);
+  const blob=zip([{path:'fonts/book.ttf',data}]);
+  const font=(await openEpubZip(blob)).get('fonts/book.ttf')!;
+  await expect(readEpubEntry(blob,font)).rejects.toThrow();
+  expect((await readEpubEntry(blob,font,EPUB_FONT_BYTES)).byteLength).toBe(data.length);
+  await expect(openEpubZip(zip([{path:'chapter.xhtml',centralBytes:data.length}]))).rejects.toThrow();
+  await expect(openEpubZip(zip([{path:'fonts/book.ttf',centralBytes:EPUB_FONT_BYTES+1}]))).rejects.toThrow();
+ });
  it('verifies known CRC and preserves exact UTF-8 bytes for stored/deflate entries',async()=>{
   expect(epubCrc(utf8('123456789'))).toBe(0xcbf43926);for(const method of [0,8]){const data=utf8('甲=Giáp😀\r\n'),blob=zip([{path:'OEBPS/chapter.xhtml',data,method}]);expect(await readFirst(blob)).toEqual(data);}
  });

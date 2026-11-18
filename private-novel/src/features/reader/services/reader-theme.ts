@@ -11,3 +11,12 @@ export function setReaderTheme(theme:UiTheme):Promise<unknown>{
     return db.settings.put({key:'reader',value:{...defaults,...current,theme,background:'',textColor:''}});
   }));
 }
+
+/** Set default chapter reading mode: 'convert' or 'raw'. */
+export function setDefaultReaderMode(mode:'raw'|'convert'):Promise<unknown>{
+  if(mode!=='raw'&&mode!=='convert')return Promise.reject(new Error('Chế độ đọc không hợp lệ.'));
+  return queueAiSettings('reader',()=>db.transaction('rw',db.settings,async()=>{
+    const current=(await db.settings.get('reader'))?.value as Partial<ReaderSettings>|undefined;
+    return db.settings.put({key:'reader',value:{...defaults,...current,defaultMode:mode}});
+  }));
+}

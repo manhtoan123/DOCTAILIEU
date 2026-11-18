@@ -2,13 +2,10 @@ import {db} from '../../../core/db';
 import {AI_DEFAULTS,aiBookSettingsKey,queueAiSettings,readReadingAiSettings} from '../services/ai-settings';
 import type {ReadingAiSettings} from './ai-settings-type';
 import {normalizeAiModel} from './ai-models';
-<<<<<<< HEAD
-import {AI_QUALITY_ORDER} from '../services/ai-fallback';
-=======
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 import {DEFAULT_SECOND_HALF_PROMPT} from '../services/ai-hybrid-prompt';
 import {getEligibleProfiles,readStoredPromptStock} from '../prompt/prompt-stock';
 import {validatePromptSettings} from '../prompt/prompt-schema';
+import {AI_FALLBACK_SETTINGS_KEY,readAiFallbackSettings} from '../services/ai-fallback';
 export const AI_COMMON_SETTINGS_KEY='ai-translate-settings';
 export const READER_FIRST_MODEL='gemma-4-26b-a4b-it',READER_SECOND_MODEL='gemini-3.5-flash-lite' as const;
 const rowObject=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
@@ -17,13 +14,14 @@ export function automaticAiSettings(value:unknown):ReadingAiSettings{
  const {hybrid,...settings}=readReadingAiSettings(value);return {...settings,model:value===undefined?READER_FIRST_MODEL:settings.model,modelMode:settings.modelMode??'fixed',fallbackModels:[],splitParts:settings.splitParts??true,addressingRules:settings.addressingRules??hybrid?.rules??''};
 }
 /** Global templates/options; each book retains its chosen prompt and hybrid switch. */
-export function resolveReaderAiSettings(bookValue:unknown,commonValue:unknown):ReadingAiSettings{
+export function resolveReaderAiSettings(bookValue:unknown,commonValue:unknown,fallbackValue?:unknown):ReadingAiSettings{
  const common=automaticAiSettings(commonValue),base=automaticAiSettings(bookValue??commonValue);
- return {...base,fallbackOrder:common.fallbackOrder,temperature:commonValue===undefined?base.temperature:common.temperature,splitParts:readReadingAiSettings(bookValue).splitParts??common.splitParts};
+ const fallback=readAiFallbackSettings(fallbackValue);
+ return {...base,fallbackOrder:common.fallbackOrder,...(fallback?{autoModels:fallback.enabled}:{}),temperature:commonValue===undefined?base.temperature:common.temperature,splitParts:readReadingAiSettings(bookValue).splitParts??common.splitParts};
 }
 export async function readReaderAiPreferences(bookId:string){
- const [book,common]=await Promise.all([db.settings.get(aiBookSettingsKey(bookId)),db.settings.get(AI_COMMON_SETTINGS_KEY)]);
- return {book:book?.value,common:common?.value,settings:resolveReaderAiSettings(book?.value,common?.value),chosenId:rowObject(book?.value??common?.value).chosenProfileId as string|undefined};
+ const [book,common,fallback]=await Promise.all([db.settings.get(aiBookSettingsKey(bookId)),db.settings.get(AI_COMMON_SETTINGS_KEY),db.settings.get(AI_FALLBACK_SETTINGS_KEY)]);
+ return {book:book?.value,common:common?.value,fallback:fallback?.value,settings:resolveReaderAiSettings(book?.value,common?.value,fallback?.value),chosenId:rowObject(book?.value??common?.value).chosenProfileId as string|undefined};
 }
 /** Display source for a book's custom prompt: its own row when present, otherwise the inherited common row. */
 export function customAiDisplaySettings(bookValue:unknown,commonValue:unknown):ReadingAiSettings{
@@ -37,7 +35,7 @@ export function setReaderHybrid(bookId:string,enabled:boolean):Promise<ReadingAi
   const selected=readReadingAiSettings(previous.chosenProfileSettings).hybrid;
   const value:Record<string,unknown>={...previous,...base,hybrid:enabled?{version:1 as const,liteModel:READER_SECOND_MODEL,rules:selected?.rules??common.hybrid?.rules??base.hybrid?.rules??'',secondHalfPrompt:selected?.secondHalfPrompt??common.hybrid?.secondHalfPrompt??base.hybrid?.secondHalfPrompt??DEFAULT_SECOND_HALF_PROMPT}:undefined};
   if(!enabled)delete value.hybrid;
-  await db.settings.put({key:aiBookSettingsKey(bookId),value});return resolveReaderAiSettings(value,preferences.common);
+  await db.settings.put({key:aiBookSettingsKey(bookId),value});return resolveReaderAiSettings(value,preferences.common,preferences.fallback);
  }));
 }
 export function setReaderSplitParts(bookId:string,enabled:boolean):Promise<ReadingAiSettings>{
@@ -45,7 +43,7 @@ export function setReaderSplitParts(bookId:string,enabled:boolean):Promise<Readi
   const preferences=await readReaderAiPreferences(bookId);
   const value={...rowObject(preferences.book??preferences.common),...readReadingAiSettings(preferences.book??preferences.common),splitParts:enabled};
   await db.settings.put({key:aiBookSettingsKey(bookId),value});
-  return resolveReaderAiSettings(value,preferences.common);
+  return resolveReaderAiSettings(value,preferences.common,preferences.fallback);
  }));
 }
 /** Model choice belongs to this reader scope, independently of the selected prompt. */
@@ -54,7 +52,7 @@ export function setReaderModel(bookId:string,model:string,modelMode?:'auto'|'fix
  return queueAiSettings(aiBookSettingsKey(bookId),()=>db.transaction('rw',db.settings,async()=>{
   const preferences=await readReaderAiPreferences(bookId);
   const value={...rowObject(preferences.book??preferences.common),...readReadingAiSettings(preferences.book??preferences.common),model:selected,modelMode:modelMode??preferences.settings.modelMode??'fixed'};
-  await db.settings.put({key:aiBookSettingsKey(bookId),value});return resolveReaderAiSettings(value,preferences.common);
+  await db.settings.put({key:aiBookSettingsKey(bookId),value});return resolveReaderAiSettings(value,preferences.common,preferences.fallback);
  }));
 }
 /** Select a snapshot atomically; choosing a prompt does not change the hybrid switch. */
@@ -65,12 +63,8 @@ export function selectReaderPrompt(id:string,bookId?:string):Promise<ReadingAiSe
   const [row,common]=await Promise.all([db.settings.get(key),db.settings.get(AI_COMMON_SETTINGS_KEY)]),previous=readReadingAiSettings(row?.value);
   const template=profile.settings.hybrid??previous.hybrid;
   const model=automaticAiSettings(row?.value??common?.value).model;
-<<<<<<< HEAD
-  const value={...profile.settings,model,modelMode:automaticAiSettings(row?.value??common?.value).modelMode,...(bookId?{splitParts:previous.splitParts??automaticAiSettings(common?.value).splitParts}:{}),hybrid:bookId?(previous.hybrid?{...previous.hybrid,...template}:undefined):template,chosenProfileId:profile.id,chosenProfileSettings:{...profile.settings}};
-=======
   const value={...profile.settings,model,modelMode:automaticAiSettings(row?.value??common?.value).modelMode,fallbackOrder:automaticAiSettings(common?.value).fallbackOrder,...(bookId?{splitParts:previous.splitParts??automaticAiSettings(common?.value).splitParts}:{}),hybrid:bookId?(previous.hybrid?{...previous.hybrid,...template}:undefined):template,chosenProfileId:profile.id,chosenProfileSettings:{...profile.settings}};
->>>>>>> 6edf930 (Update current Private Novel code and docs)
-  await db.settings.put({key,value});return bookId?resolveReaderAiSettings(value,common?.value):automaticAiSettings(value);
+  await db.settings.put({key,value});return resolveReaderAiSettings(bookId?value:undefined,bookId?common?.value:value,(await db.settings.get(AI_FALLBACK_SETTINGS_KEY))?.value);
  }));
 }
 export const commonAiEditorDefaults=()=>({...AI_DEFAULTS,model:READER_FIRST_MODEL,splitParts:true,addressingRules:''});

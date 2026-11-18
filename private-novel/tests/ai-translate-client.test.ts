@@ -8,6 +8,15 @@ function respond(response: Response) { vi.stubGlobal('fetch', vi.fn().mockResolv
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('AI client response classification', () => {
+  it('accepts a finished translation with remaining Chinese without requesting Han repair', async () => {
+    const result = 'Lâm Nhi mở 窗。';
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({...valid, result}));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(aiTranslate(req)).resolves.toMatchObject({result});
+    expect(new Headers(fetch.mock.calls[0][1].headers).has('X-AI-Han-Repair')).toBe(false);
+  });
+
   it('bounds a fetch that ignores abort and cancels its late body', async () => {
     vi.useFakeTimers(); let finish!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => {finish = resolve;})));

@@ -33,6 +33,7 @@ export async function getCloudDeviceToken():Promise<string|undefined>{
 export async function forgetCloudDevice():Promise<void>{
   try{await db.transaction('rw',db.settings,async()=>{await clearAcknowledgements();await db.settings.delete(CLOUD_DEVICE_TOKEN_KEY);});}
   catch{throw new Error('Không thể xóa kết nối thiết bị. Hãy kiểm tra bộ nhớ trình duyệt và thử lại.');}
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('cloud-device-disconnected'));
 }
 export function buildCloudDeviceLink(token:string):string{
   if(!validToken(token))throw new Error(INVALID_LINK);

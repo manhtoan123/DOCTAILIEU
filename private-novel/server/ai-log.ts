@@ -40,6 +40,14 @@ export function readAiLogEvent(value:unknown,now=Date.now(),client=false):AiLogE
  return {id:v.id,kind:v.kind,startedAt:v.startedAt,updatedAt:v.updatedAt,durationMs:v.durationMs,status:v.status as AiLogEvent['status'],model:v.model,sourceChars:v.sourceChars,attempts:v.attempts,...(typeof v.errorCode==='string'?{errorCode:v.errorCode}:{}),...(typeof v.reason==='string'?{reason:v.reason}:{}),...(upstream?{upstream}:{}),...(telemetry?{schemaVersion:2,telemetry}:{})};
 }
 
+export const PRUNE_AI_LOG_SQL = `
+  DELETE FROM ai_log WHERE id IN (
+    SELECT id FROM ai_log
+    ORDER BY started_at ASC, id ASC
+    LIMIT (SELECT MAX(row_count - ?, 0) FROM ai_log_count WHERE id = 1)
+  )
+`;
+
 /** Atomic bounds; v2 sequence uses a single clock epoch, independent of wall-clock changes.
  * Terminal outcomes may gain visibility timing later, but cannot be downgraded. */
 export async function writeAiLogEvent(db:D1Database|undefined,input:AiLogEvent,now=Date.now()):Promise<void>{
@@ -57,7 +65,7 @@ export async function writeAiLogEvent(db:D1Database|undefined,input:AiLogEvent,n
      AND (ai_log.status NOT IN ('success','cache') OR ai_log.status=excluded.status)
     )
    )`).bind(event.id,event.kind,event.startedAt,event.updatedAt,now,event.status,event.attempts,json),
-  db.prepare('DELETE FROM ai_log WHERE id IN (SELECT id FROM ai_log ORDER BY started_at DESC,id DESC LIMIT -1 OFFSET ?)').bind(AI_LOG_LIMIT),
+  db.prepare(PRUNE_AI_LOG_SQL).bind(AI_LOG_LIMIT),
  ]);
 }
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});

@@ -1,7 +1,9 @@
 import {cleanImportedTitle} from '../services/import-advertising';
 import {prepareDocument,importDocument} from '../services/document-convert';
 import DocumentPreview from './DocumentPreview';
-import {importEpub} from '../services/epub-import';
+import {importEpub,importEpubAnthology} from '../services/epub-import';
+import {openEpubPackage} from '../services/epub-package';
+import {planEpubBooks,type EpubAnthologyBook} from '../services/epub-anthology';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import Dexie from 'dexie';
 import {db,deleteBook} from '../../../core/db';
@@ -23,6 +25,9 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
   const [anthologyMode,setAnthologyMode]=useState(false),[anthologyParts,setAnthologyParts]=useState<{files:File[];titles:string[];encoding:string}>();
   const [files,setFiles]=useState<File[]>([]);const isEpub=files.length===1&&/\.epub$/i.test(files[0].name);
   const isDocument=files.length===1&&/\.(pdf|docx)$/i.test(files[0].name);const isLayout=isEpub||isDocument;
+  const [epubPlan,setEpubPlan]=useState<EpubAnthologyBook[]>([]),[epubPlanError,setEpubPlanError]=useState('');
+  const [splitEpub,setSplitEpub]=useState(false),[epubBookIndex,setEpubBookIndex]=useState(0);
+  const epubFile=isEpub?files[0]:undefined;
   const [prepared,setPrepared]=useState<File>();
   const [title,setTitle]=useState('');
   const [paste,setPaste]=useState('');
@@ -51,6 +56,16 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
     }).catch(()=>{});
   },[]);
 
+  useEffect(()=>{
+    setEpubPlan([]);setEpubPlanError('');setSplitEpub(false);setEpubBookIndex(0);
+    if(!epubFile)return;
+    const controller=new AbortController();
+    void openEpubPackage(epubFile,controller.signal).then(pkg=>planEpubBooks(pkg,controller.signal)).then(plan=>{
+      if(!controller.signal.aborted)setEpubPlan(plan);
+    }).catch(cause=>{if(!controller.signal.aborted)setEpubPlanError(errorText(cause));});
+    return()=>controller.abort();
+  },[epubFile]);
+
   function choose(input:File[]){
     setPrepared(undefined);
     if(input.some(file=>!/\.(txt|epub|pdf|docx)$/i.test(file.name))){
@@ -66,14 +81,15 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
   async function run(){
     if(abort.current)return;
     setError('');setStatus(undefined);setBusy(true);const controller=new AbortController();abort.current=controller;
-    let staged='';let committed=false;
+    let staged:string[]=[];let committed=false;
     try{
-      normalizeAlbum(album);
+      const destination=normalizeAlbum(album);
+      if(splitEpub&&!destination)throw Error('Chọn hoặc nhập Album cho tuyển tập EPUB.');
       if(!isLayout&&!validChapterLimit(effectiveMaxChars))throw new Error('Giới hạn chương không hợp lệ.');
       const selected=files.length?files:[new File([paste],`${title||'Truyện mới'}.txt`,{type:'text/plain'})];
       if(isDocument&&!prepared){setStatus({message:'Đang trích chữ và ảnh…',percent:0});const next=await prepareDocument(selected[0],controller.signal);throwIfImportAborted(controller.signal);if(mounted.current)setPrepared(next);return;}
-      const result=isDocument?await importDocument(selected[0],prepared!,title,setStatus,controller.signal):isEpub?await importEpub(selected[0],title,setStatus,controller.signal):await importFiles(selected,title,files.length?encoding:'utf-8',pattern,true,setStatus,controller.signal,{maxChars:effectiveMaxChars});
-      staged=result.id;throwIfImportAborted(controller.signal);
+      staged=splitEpub&&epubFile?await importEpubAnthology(epubFile,setStatus,controller.signal):[(isDocument?await importDocument(selected[0],prepared!,title,setStatus,controller.signal):isEpub?await importEpub(selected[0],title,setStatus,controller.signal):await importFiles(selected,title,files.length?encoding:'utf-8',pattern,true,setStatus,controller.signal,{maxChars:effectiveMaxChars})).id];
+      throwIfImportAborted(controller.signal);
       if(mounted.current)setStatus({message:'Đang lưu truyện…',percent:99});
       // Keep cancellation live through the atomic publication boundary.
       let rejectCancellation!:(reason:Error)=>void;
@@ -84,18 +100,22 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
         const detach=()=>controller.signal.removeEventListener('abort',cancel);
         transaction.on('complete',detach);transaction.on('abort',()=>{detach();if(controller.signal.aborted)rejectCancellation(new Error('Đã hủy nhập.'));});
         throwIfImportAborted(controller.signal);
-        await commitAlbumImports([staged],album);throwIfImportAborted(controller.signal);
+        await commitAlbumImports(staged,destination??'');throwIfImportAborted(controller.signal);
       });
       await Promise.race([publication,cancellation]);
-      committed=true;if(mounted.current)onDone(staged);
+      committed=true;if(mounted.current)onDone(staged[0]);
     }catch(e){
       let message=errorText(e);
-      if(staged&&!committed){try{await deleteBook(staged);}catch{message+=' Không xóa được bản tạm; mở Cài đặt → Thông tin để xử lý bản nhập chưa hoàn tất.';}}
+      if(staged.length&&!committed){
+        const cleanup=await Promise.allSettled(staged.map(id=>deleteBook(id)));
+        if(cleanup.some(result=>result.status==='rejected'))message+=' Không xóa được bản tạm; mở Cài đặt → Thông tin để xử lý bản nhập chưa hoàn tất.';
+      }
       if(mounted.current)setError(message);
     }finally{abort.current=undefined;if(mounted.current)setBusy(false);}
   }
 
   function close(){if(abort.current){abort.current.abort();return;}onClose();}
+  const epubPreviewChapters=splitEpub?epubPlan[epubBookIndex]?.chapters??[]:epubPlan.flatMap(book=>book.chapters);
   if(folderMode)return <FolderImportDialog initialAlbum={album} onClose={onClose} onDone={onDone}/>;
   if(anthologyParts)return <BatchImportDialog files={anthologyParts.files} bookTitles={anthologyParts.titles} fixedEncoding={anthologyParts.encoding} sourceNote="Các file dưới đây là những phần tách từ tuyển tập, giữ nguyên byte nguồn; từng phần được lưu riêng theo truyện." encoding={anthologyParts.encoding} pattern={pattern} initialAlbum={album} initialMaxChars={effectiveMaxChars} onClose={onClose} onDone={onDone}/>;
   if(anthologyMode&&files.length===1)return <AnthologyImportDialog file={files[0]} encoding={encoding} onBack={()=>setAnthologyMode(false)} onPrepared={(files,titles,encoding)=>setAnthologyParts({files,titles,encoding})}/>;
@@ -114,8 +134,8 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
       {!files.length&&<p id="import-formats">TXT, EPUB, PDF, DOCX</p>}
     </div>
     <div className="import-book-fields">
-     <label>Tên truyện<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={300} placeholder="Tự điền theo tên file" disabled={busy}/></label>
-     <label>Album (không bắt buộc)
+     {!splitEpub&&<label>Tên truyện<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={300} placeholder="Tự điền theo tên file" disabled={busy}/></label>}
+     <label>{splitEpub?'Album đích':'Album (không bắt buộc)'}
       <input
         list="album-list-options"
         value={album}
@@ -153,19 +173,28 @@ export default function ImportDialog({initialAlbum='',onClose,onDone}:{initialAl
     {!isLayout&&files.length===1&&<button className="import-anthology" disabled={busy} onClick={()=>setAnthologyMode(true)}>Tách tuyển tập thành nhiều truyện</button>}
 
     {isDocument&&<p className="notice">PDF cần có lớp chữ. Kiểm tra thứ tự đoạn văn trong bản xem trước nếu trang có nhiều cột.</p>}
-<<<<<<< HEAD
-    {prepared&&<DocumentPreview file={prepared}/>}
-=======
-    {(isEpub||prepared)&&<DocumentPreview file={isEpub?files[0]:prepared!}/>}
->>>>>>> 6edf930 (Update current Private Novel code and docs)
+    {epubPlanError&&<p className="notice" role="status">Không mở được EPUB để kiểm tra mục lục: {epubPlanError}</p>}
+    {epubPlan[0]?.warning&&<p className="notice" role="status">{epubPlan[0].warning}</p>}
+    {epubPlan.some(book=>book.sections.some(section=>section.mergeWithNext))&&<p className="notice" role="status">Trang tiêu đề sẽ được ghép vào đầu chương 1 của truyện tương ứng.</p>}
+    {isEpub&&epubPlan.length>1&&<label className="check">
+      <input type="checkbox" checked={splitEpub} disabled={busy} onChange={event=>setSplitEpub(event.target.checked)}/>
+      Tách EPUB thành {epubPlan.length} truyện trong một Album
+    </label>}
+    {splitEpub&&epubPlan.length>1&&<>
+      <label>Truyện xem trước<select value={epubBookIndex} disabled={busy} onChange={event=>setEpubBookIndex(Number(event.target.value))}>
+        {epubPlan.map((book,index)=><option key={index} value={index}>{index+1}. {book.title} · {book.chapterCount} chương</option>)}
+      </select></label>
+      <p className="import-storage-note">Mỗi truyện giữ một bản nguồn EPUB. Tổng nguồn của lô: {((epubFile?.size??0)*epubPlan.length/1048576).toFixed(1)} MiB.</p>
+    </>}
+    {(isEpub||prepared)&&<DocumentPreview key={splitEpub?epubBookIndex:-1} file={isEpub?files[0]:prepared!} sections={isEpub&&epubPlan.length?epubPreviewChapters.flatMap(chapter=>chapter.sections.filter(section=>!section.hiddenInPreview).map((section,index)=>({...section,title:index?section.title:chapter.title}))):undefined}/>}
    </div>
     <footer>
      {busy&&<ImportProgress status={status}/>}
      {(files.length>0||!!paste.trim())&&<p className="import-storage-note">Truyện tự đồng bộ nếu đã cấu hình kho chung.</p>}
      <div className="import-submit-actions">
       <button onClick={()=>void close()}>{busy?'Hủy xử lý':'Đóng'}</button>
-      <button className="primary" disabled={busy||(!isLayout&&(!previewValid||!validChapterLimit(effectiveMaxChars)))||(!files.length&&!paste.trim())} onClick={()=>void run()}>
-        {busy?'Đang xử lý…':isDocument&&!prepared?'Xem trước tài liệu':'Nhập truyện'}
+      <button className="primary" disabled={busy||(splitEpub&&!album.trim())||(!isLayout&&(!previewValid||!validChapterLimit(effectiveMaxChars)))||(!files.length&&!paste.trim())} onClick={()=>void run()}>
+        {busy?'Đang xử lý…':isDocument&&!prepared?'Xem trước tài liệu':splitEpub?`Nhập ${epubPlan.length} truyện`:'Nhập truyện'}
       </button>
      </div>
     </footer>

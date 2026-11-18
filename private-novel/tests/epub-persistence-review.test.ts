@@ -48,11 +48,12 @@ class NativeStateD1 {
 }
 
 describe('independent EPUB original descriptor limits',()=>{
- it('permits EPUB originals up to256MiB while legacy text retains40MiB',()=>{
+ it('preserves the EPUB cap and accepts TXT originals within shared staging capacity',()=>{
   expect(parseOriginalDescriptor({...descriptor(MAX_EPUB_ORIGINAL_BYTES)}).bytes).toBe(MAX_EPUB_ORIGINAL_BYTES);
   expect(()=>parseOriginalDescriptor({...descriptor(MAX_EPUB_ORIGINAL_BYTES+1)})).toThrow();
-  expect(parseOriginalDescriptor({...descriptor(MAX_ORIGINAL_BYTES),name:'selected.txt',relativePath:'Books/selected.txt',encoding:'utf-8'}).bytes).toBe(MAX_ORIGINAL_BYTES);
-  expect(()=>parseOriginalDescriptor({...descriptor(MAX_ORIGINAL_BYTES+1),name:'selected.txt',relativePath:'Books/selected.txt',encoding:'utf-8'})).toThrow();
+  const txt={...descriptor(65*1048576),name:'selected.txt',relativePath:'Books/selected.txt',encoding:'utf-8'} as const;
+  expect(parseOriginalDescriptor(txt).bytes).toBe(65*1048576);
+  expect(()=>parseOriginalDescriptor({...txt,bytes:0x100000000})).toThrow();
  });
  it('EPUB descriptor keeps exact provenance/whole SHA and rejects disguised extension',()=>{
   const source=descriptor();expect(parseOriginalDescriptor(source)).toEqual(source);expect(originalObjectKey(bookId,source)).toBe(`originals/v1/${bookId}/${sourceId}/${source.sha256}.bin`);

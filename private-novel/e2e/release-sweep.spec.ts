@@ -54,12 +54,13 @@ test('Name settings groups author series and saving one row reaches only that au
   await db.books.bulkPut(['one','two','other'].map((id,i)=>({id,title:id,album:i<2?'Author/Series '+i:'Other',author:'',status:'ready',chapterCount:1,charCount:1,createdAt:1,updatedAt:1})));
  });
  await page.goto('/settings/names/one',{waitUntil:'domcontentloaded'});
- await expect(page.getByLabel('Kho Name',{exact:true}).locator('option')).toHaveCount(2);
- await expect(page.getByText('Dùng chung cho 2 truyện trong Album Author, gồm các series.',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Thêm tên',exact:true}).click();await page.getByLabel('Chữ nguồn của Name',{exact:true}).fill('甲');await page.getByLabel('Tên Việt của Name',{exact:true}).fill('Giáp');await page.getByRole('button',{name:'Lưu tên',exact:true}).click();
- await expect(page.getByRole('status')).toContainText('Đã lưu Name cho Album Author');
+ await expect(page.getByLabel('Chọn truyện',{exact:true}).locator('option')).toHaveCount(3);
+ await expect(page.getByText('Truyện thuộc Album Author.',{exact:false})).toBeVisible();
+ await page.getByLabel('Nội dung Name riêng',{exact:true}).fill('$甲=Giáp');
+ await page.getByRole('button',{name:'Lưu nhiều dòng',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Đã lưu');
  expect(await page.evaluate(async()=>{const path='/src/release-sweep-fixture.ts';const {readNameScope}=await import(/* @vite-ignore */path);return Promise.all(['one','two','other'].map(async id=>(await readNameScope(id)).rows.map((r:any)=>[r.key,r.value])));})).toEqual([[['甲','Giáp']],[['甲','Giáp']],[]]);
- await page.reload();await expect(page.locator('.name-manager')).toContainText('Giáp');
+ await page.reload();await expect(page.getByLabel('Nội dung Name riêng',{exact:true})).toHaveValue('$甲=Giáp');
 });
 
 test('numeric TOC position, explicit links, next, reload and current chapter agree',async({page})=>{

@@ -29,16 +29,16 @@
 :root[data-ui-theme] .brand svg{stroke:var(--ui-accent)}
 :root[data-ui-theme] .sidebar nav button.active{background:var(--ui-selected);color:var(--ui-text);border-bottom-color:var(--ui-accent)}
 :root[data-ui-theme] .sidebar nav button:hover{background:var(--ui-hover)}
-:root[data-ui-theme] .shell :is(h1,h2,h3,h4,label,summary){color:var(--ui-text)}
-:root[data-ui-theme] .shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+:root[data-ui-theme] .shell :is(h1,h2,h3,h4,label,summary):where(:not(.reader *)){color:var(--ui-text)}
+:root[data-ui-theme] .shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea):where(:not(.reader *)),
 :root[data-ui-theme] .dialog :is(input:not([type=file]):not([type=checkbox]):not([type=radio]),select,textarea),
 :root[data-ui-theme] .stv-word-popup :is(input:not([type=checkbox]):not([type=radio]),select,textarea){background-color:var(--ui-inset);color:var(--ui-text);border-color:var(--ui-border)}
 :root[data-ui-theme] :is(input[type=checkbox],input[type=radio]){accent-color:var(--ui-accent)}
 :root[data-ui-theme] :is(.shell,.dialog) :is(input,textarea)::placeholder{color:var(--ui-muted);opacity:.8}
-:root[data-ui-theme] .shell button:not(.cover),
+:root[data-ui-theme] .shell button:not(.cover):where(:not(.reader *)),
 :root[data-ui-theme] .dialog button,
 :root[data-ui-theme] .book-action-sheet button{background-color:var(--ui-surface);color:var(--ui-text);border-color:var(--ui-border)}
-:root[data-ui-theme] :is(.shell,.dialog,.book-action-sheet) button:not(.cover):hover:not(:disabled){background-color:var(--ui-hover);border-color:var(--ui-border)}
+:root[data-ui-theme] :is(.shell,.dialog,.book-action-sheet) button:not(.cover):hover:not(:disabled):where(:not(.shell .reader *)){background-color:var(--ui-hover);border-color:var(--ui-border)}
 :root[data-ui-theme] .shell :is(button,a):is(.primary,.story-read-resume,.txt-update-primary),
 :root[data-ui-theme] .dialog button.primary,
 :root[data-ui-theme] .import-dialog label.import-file-picker{background:var(--ui-accent);color:var(--ui-accent-ink);border-color:var(--ui-accent)}

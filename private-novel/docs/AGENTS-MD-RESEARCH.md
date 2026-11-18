@@ -1,5 +1,7 @@
 # AGENTS.md — nghiên cứu và cải tiến
 
+Bản nghiên cứu ngày 24/10/2026 phản ánh chính sách lúc đó. Xem [cập nhật ngày 17/11/2026](#cập-nhật-ngày-17112026) và [quy tắc hiện hành](../../AGENTS.md).
+
 Ngày: 24/10/2026. Phạm vi: quy trình làm việc của Private Novel; không đổi code ứng dụng, model, cấu hình Codex hoặc quyền công cụ.
 
 ## Bài gốc nói gì?
@@ -35,3 +37,12 @@ Giữ nguyên reviewer GPT-6.1 Sol/high, agent chính medium, bảo toàn dữ l
 ## Nghiệm thu và giới hạn
 
 Chỉ tài liệu: kiểm diff, nguồn dẫn và nội dung; so sánh nguyên khối bảo toàn dữ liệu cùng các quy tắc bắt buộc với trước chỉnh sửa. Không npm test/build/E2E/deploy. Chưa benchmark token hoặc mức giảm usage; không hứa phần trăm tiết kiệm. Nếu đánh giá sau này, so các tác vụ cùng phạm vi bằng số agent, lượng output, vòng kiểm tra và token/usage có nguồn đo thật; không lấy thời gian chờ test để thay cho token.
+
+## Cập nhật ngày 17/11/2026
+
+[Kaize tóm lược bài nói của Lauren Tan](https://x.com/0x_kaize/status/2121540306822701393) và đề xuất dùng code làm mẫu, kiểm chứng bằng công cụ và tránh nối thêm luật sau mỗi lỗi. Bài đầy đủ được đọc qua dữ liệu FxTwitter khi X trả 403 và Firecrawl hết thời gian chờ. [Bài đầy đủ trên X](https://x.com/i/article/2121300273461338114).
+
+- Rút gọn [AGENTS.md](../../AGENTS.md), đưa phạm vi và điều kiện bảo toàn lên trước. Dùng chung bản đồ nhập/chia/xuất và bản đồ thư viện để tìm mẫu code và điểm vào cần kiểm.
+- Ưu tiên sửa nguyên nhân của lỗi lặp và kiểm chứng bằng test, kiểu dữ liệu hoặc validation sẵn có trong phạm vi. Chọn bằng chứng theo luồng và rủi ro, gồm kiểm runtime thật ở ranh giới HTTP/Worker/gateway và kiểm production bằng dữ liệu tổng hợp cô lập.
+- Giữ chính sách model, agent và review chốt ngày 16/11. [Bộ quy tắc model ngày 27/10](MODEL-USAGE-RULES-DRAFT.md) là tài liệu lịch sử. Lần này áp dụng nguyên tắc kiểm chứng vào hướng dẫn, không đưa công cụ của bài viết, luật cấm comment hoặc cơ chế tự gửi PR vào repo.
+- Phạm vi kiểm tra gồm diff, nội dung và liên kết nội bộ. Đây là thay đổi tài liệu, chưa đo ảnh hưởng đến số token hoặc số lỗi.

@@ -16,6 +16,7 @@ export const AI_MODELS = [
   { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (Preview)' },
   { id: 'gemma-4-31b-it', label: 'Gemma 4 31B' },
   { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Groq)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
 ] as const;
 
 export type AiModelId = typeof AI_MODELS[number]['id'];

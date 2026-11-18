@@ -236,7 +236,7 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     const booksCall1 = requestsMade.find(r => r.startsWith('/api/cloud/books'));
     expect(booksCall1).toBe('/api/cloud/books');
 
-    // 2. Second refresh: has cached revision=5, sends /api/cloud/books?rev=5
+    // 2. Second refresh: has cached revision=5, sends /api/cloud/books?rev=5 and DOES NOT fetch deletions
     requestsMade.length = 0;
     const result2 = await refreshCloudCatalog();
     expect(result2.books).toEqual([book1, book2]);
@@ -244,8 +244,11 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
 
     const booksCall2 = requestsMade.find(r => r.startsWith('/api/cloud/books'));
     expect(booksCall2).toBe('/api/cloud/books?rev=5');
+    // Crucial: unchanged branch must NEVER request deletions (goal: 1 single row read)
+    expect(requestsMade).not.toContain('/api/cloud/deletions');
 
-    // 3. If deletions occur on server, client filters out deleted books even on unchanged response
+    // 3. When deletions or changes happen on server, server revision bumps (e.g. 6), so server returns new catalog + deletions are fetched
+    serverRevision = 6;
     requestsMade.length = 0;
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       requestsMade.push(path);
@@ -254,7 +257,7 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
         return Response.json({ids: [book1.id], cursor: null});
       }
       if (path.startsWith('/api/cloud/books')) {
-        return new Response(JSON.stringify({unchanged: true, revision: serverRevision}), {
+        return new Response(JSON.stringify({books: [book2], cursor: null, revision: serverRevision}), {
           status: 200,
           headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
         });
@@ -263,7 +266,8 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     }));
 
     const result3 = await refreshCloudCatalog();
-    expect(result3.books).toEqual([book2]); // book1 filtered out!
+    expect(result3.books).toEqual([book2]);
+    expect(requestsMade).toContain('/api/cloud/deletions');
 
     // 4. clearCachedCloudCatalog clears the cache
     await clearCachedCloudCatalog();

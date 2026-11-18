@@ -271,9 +271,14 @@ Theo yêu cầu: kết quả paired-polish gắn với nguyên văn/revision; gi
 - Dùng chung LanguageEngine và bộ đọc với worker local. OCI giữ một bộ TXT có thứ tự trong một profile SHA-256. Ghi ứng viên trên cùng volume, kiểm byte/UTF-8 và dựng chỉ mục trước khi đổi profile; khôi phục từ đĩa khi service khởi động.
 - Máy chủ được bật bằng origin HTTPS tường minh. Dùng mTLS với CA thiết bị riêng và Origin/CSP chính xác. App có máy chủ yêu cầu chọn đích; lỗi server giữ nguyên đích. Reader Bản gốc giữ nội dung nguồn và tiêu đề có sẵn, không khởi chạy Convert.
 - Chưa cấp hoặc phát hành OCI/Pages. Hạn mức, file triển khai, bằng chứng và giới hạn ở private-novel/docs/OCI-CONVERT.md.
-<<<<<<< HEAD
-=======
 
 ## 11/11/2026 — Cache chỉ mục từ điển local đã đóng gói
 Giữ TXT hiện có trong DB chính làm nguồn chuẩn; lưu packed index dẫn xuất trong IndexedDB riêng để không đổi schema/backup/cloud và chỉ bật tại language Worker local. Cache theo format + SHA-256 + updatedAt, có thể dựng lại; phạm vi `vp`/`hanviet`, Name dictionaries vẫn là Map do reference conversion duyệt chúng. Chi tiết, nguồn tham khảo, kiểm tra và giới hạn: `private-novel/docs/DICTIONARY-PACKED-CACHE.md`.
->>>>>>> 6edf930 (Update current Private Novel code and docs)
+
+- 16/11/2026 — Cập nhật quy trình Codex theo yêu cầu người dùng. Việc đơn giản ưu tiên model tiết kiệm. Chỉ nâng model hoặc mức suy nghĩ khi người dùng yêu cầu. Bỏ review độc lập mặc định. Ưu tiên test sẵn có và hạn chế tạo test mới. Quy tắc thực thi nằm trong AGENTS.md.
+
+- 17/11/2026 — Giữ Workers Free. Dùng bộ đếm D1 đồng bộ bằng trigger để dọn đúng số log AI vượt giới hạn trong cùng batch ghi, giữ 5.000 sự kiện và 30 ngày. [Bằng chứng và phát hành](private-novel/docs/AI-LOG-M0.md#giảm-lượt-đọc-d1-khi-dọn-nhật-ký).
+
+- 17/11/2026 | Danh sách tự động Reader lưu riêng tại ai-fallback-settings theo thiết bị. Khi người đọc chỉnh danh sách hoặc áp dụng dãy Hydrogen, Reader tự động thử các model đang bật từ trên xuống. Danh sách riêng giữ cấu hình khi chọn lại prompt. Chế độ cố định dùng model đã chọn.
+
+17/11/2026 — AGENTS.md dành cho ràng buộc dùng chung và quyết định đã chốt. Với lỗi có nguy cơ lặp, sửa nguyên nhân và kiểm trong phạm vi bằng cơ chế sẵn có khi phù hợp. Lấy bằng chứng theo điểm vào và rủi ro của luồng. Giữ chính sách model/agent/review 16/11, các điều kiện bảo toàn, kiểm thử và deploy. Nguồn và cách áp dụng tại private-novel/docs/AGENTS-MD-RESEARCH.md.

@@ -11,7 +11,7 @@ export function promptDraftError(settings:ReadingAiSettings){
 export function PromptFields({settings,onChange,profileTemplate=false}:{settings:ReadingAiSettings;onChange:(value:Partial<ReadingAiSettings>)=>void;profileTemplate?:boolean}){
  const [section,setSection]=useState<'prompt'|'translation'|'advanced'>('prompt');
  return <>
-  <AiModelChoice settings={settings} onChange={onChange}/>
+  <details className="prompt-model-details"><summary>Model và cách chọn</summary><AiModelChoice settings={settings} onChange={onChange}/></details>
   <div className="ai-prompt-tabs" role="group" aria-label="Chỉnh sửa prompt">{([['prompt','Prompt'],['translation','Cách dịch'],['advanced','Nâng cao']] as const).map(([key,label])=><button type="button" key={key} aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}</div>
   <div hidden={section!=='prompt'}><h4>User Prompt</h4><AiPromptEditor label="User Prompt kho" value={settings.userPromptTemplate} rows={7} variables={['{{name}}','{{text}}','{{language}}']} onChange={value=>onChange({userPromptTemplate:value})}/><small className="muted">{'{{text}}: nguồn của phần cần dịch; {{name}}: Name riêng; {{language}}: ngôn ngữ.'}</small></div>
   <div hidden={section!=='translation'}>

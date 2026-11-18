@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {AiReadingSession,AI_DEFAULTS,aiReadingKey,readReadingAiSettings} from '../src/features/ai/services/ai-reading';
 import {AiTranslateClientError,type AiTranslateClientResponse} from '../src/features/ai/services/ai-translate';
-import {AI_QUALITY_ORDER,readingAiModels,recommendedFallbackModels} from '../src/features/ai/services/ai-fallback';
+import {AI_QUALITY_ORDER,normalizeAiFallbackOrder,readingAiModels,recommendedFallbackModels} from '../src/features/ai/services/ai-fallback';
 import {validatePromptSettings} from '../src/features/ai/prompt/prompt-schema';
 const settings={...AI_DEFAULTS,model:'gemini-3.8-flash'};
 const source={bookId:'fallback-book',id:'current',revision:1,text:'林儿好。'+'a'.repeat(5996)};
@@ -19,7 +19,7 @@ afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();});
    expect(recommendedFallbackModels('gemini-3-flash-preview')).toEqual([]);
     for(const model of ['gemini-3.1-flash-lite','gemini-3.1-pro-preview','gemma-4-31b-it'])expect(recommendedFallbackModels(model)).toEqual(['gemini-2.5-flash','qwen/qwen3.8-27b','gemini-3.5-flash-lite','gemini-3-flash-preview']);
    expect(readingAiModels({...settings,fallbackModels:[]})).toEqual([settings.model]);
-   const chosen={...settings,fallbackModels:['gemini-2.5-flash']};expect(validatePromptSettings(chosen)).toEqual(chosen);expect(readReadingAiSettings(chosen)).toEqual(chosen);
+   const chosen={...settings,fallbackModels:['gemini-2.5-flash']};expect(validatePromptSettings(chosen)).toEqual(chosen);expect(readReadingAiSettings(chosen)).toEqual({...chosen,fallbackOrder:normalizeAiFallbackOrder(undefined)});
    for(const fallbackModels of [[settings.model],['bad'],['gemini-2.5-flash','gemini-2.5-flash'],[...AI_QUALITY_ORDER]])expect(()=>validatePromptSettings({...settings,fallbackModels})).toThrow();
    expect(aiReadingKey(source,settings,names)).not.toBe(aiReadingKey(source,chosen,names));
   });

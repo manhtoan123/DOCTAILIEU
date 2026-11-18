@@ -3,7 +3,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
 import {defaults} from '../src/core/domain';
 import {queueAiSettings} from '../src/features/ai/services/ai-reading';
-import {setReaderTheme} from '../src/features/reader/services/reader-theme';
+import {setDefaultReaderMode,setReaderTheme} from '../src/features/reader/services/reader-theme';
 import {applyUiTheme,bootstrapUiTheme,cachedUiTheme,normalizeUiTheme,type UiTheme} from '../src/shared/ui-theme';
 
 beforeEach(async()=>{
@@ -89,5 +89,22 @@ describe('independent UI theme preference regressions',()=>{
     vi.stubGlobal('localStorage',{getItem:()=>{throw Error('disabled');},setItem:()=>{throw Error('disabled');}});
     expect(cachedUiTheme()).toBe('sepia');
     expect(()=>applyUiTheme('dark')).not.toThrow();expect(dataset.uiTheme).toBe('dark');
+  });
+
+  it('updates default reading mode between raw and convert while preserving unrelated reader settings',async()=>{
+    const reader={...defaults,fontSize:28,theme:'dark',defaultMode:'convert'};
+    await db.settings.put({key:'reader',value:reader});
+    await setDefaultReaderMode('raw');
+    expect((await db.settings.get('reader'))?.value).toEqual({...reader,defaultMode:'raw'});
+    await setDefaultReaderMode('convert');
+    expect((await db.settings.get('reader'))?.value).toEqual({...reader,defaultMode:'convert'});
+    await expect(setDefaultReaderMode('invalid' as any)).rejects.toThrow('Chế độ đọc không hợp lệ');
+  });
+
+  it('validates defaultMode in shared state schema for kind reader',async()=>{
+    const {validateSharedRecord}=await import('../src/features/sync-cloud/services/shared-state-schema');
+    expect(validateSharedRecord({kind:'reader',key:'',value:{...defaults,defaultMode:'raw'}}).value).toMatchObject({defaultMode:'raw'});
+    expect(validateSharedRecord({kind:'reader',key:'',value:{...defaults,defaultMode:'convert'}}).value).toMatchObject({defaultMode:'convert'});
+    expect(()=>validateSharedRecord({kind:'reader',key:'',value:{...defaults,defaultMode:'invalid'}})).toThrow();
   });
 });

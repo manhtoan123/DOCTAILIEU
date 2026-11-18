@@ -81,6 +81,7 @@ it('review: promoting a pending fallback preserves the same promise and only one
 });
 
 it.each([{fallbackModels:[] as string[]},{fallbackModels:['gemini-2.5-flash']},{fallbackModels:['gemini-2.5-flash','gemini-3.7-flash']}])('review: manual fallback $fallbackModels survives shared profile refresh and deletion',async({fallbackModels})=>{
+ await getPromptStock(); // Complete the one-time model setup before simulating manual edits.
  const profile=await savePromptProfile({title:'Synthetic shared prompt',settings});
  await selectPromptProfile(source.bookId,profile.id);
  const key=aiBookSettingsKey(source.bookId),selected=(await db.settings.get(key))!.value as object;

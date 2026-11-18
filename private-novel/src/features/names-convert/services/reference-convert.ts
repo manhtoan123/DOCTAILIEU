@@ -12,8 +12,8 @@ const punctuation=new Map<string,string>([
  ['——','—'],['……','...'],['…','...'],['•','·'],['＃','#'],['＄','$'],['％','%'],['＆','&'],['＋','+'],['＝','='],['＠','@']
 ]);
 const punctuationChars=new Set([...punctuation.keys(),...punctuation.values(),'“','”','‘','’','«','»','『','』','「','」','《','》','〈','〉',...`.,:;?!~"'()[]{}<>*#$%^&+=@-_\x60|/\\`].flatMap(s=>[...s]));
-const openings=new Set(['(','[','{','“','‘','«','<','【','〖','〔','《','〈']);
-const closings=new Set([')',']','}','”','’','»','>',',','.','!','?',';',':','。','：','；','，','、','！','？','……','～','—']);
+const openings=new Set(['(','[','{','“','‘','«','<','【','〖','〔','《','〈','「','『']);
+const closings=new Set([')',']','}','”','’','»','>',',','.','!','?',';',':','。','：','；','，','、','！','？','……','～','—','」','』']);
 const separators=new Set([...openings,...closings,'"',"'"]);
 const splitMeanings=(s:string)=>parseNameValue(s).label.split(/[;/]/).map(x=>x.trim()).filter(Boolean);
 const first=(s:string)=>splitMeanings(s)[0]??'';
@@ -57,8 +57,6 @@ function replaceRanges(input:Mapped,replacements:{start:number;end:number;text:s
 }
 const escape=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 
-<<<<<<< HEAD
-=======
 function omitUntranslatedTrailingDe(source:string,target:string){
  if(source!==target||!source.endsWith('的'))return target;
  const previous=Array.from(source.slice(0,-1)).at(-1);
@@ -67,7 +65,6 @@ function omitUntranslatedTrailingDe(source:string,target:string){
  return previous&&(/[\p{Script=Latin}\p{P}]$/u.test(previous))?target.slice(0,-1):target;
 }
 
->>>>>>> 6edf930 (Update current Private Novel code and docs)
 export function referenceConvert(source:string,names:{key:string;value:string}[],indexes:Indexes,rules:Map<string,string>,options:ConvertOptions,budget?:ConvertBudget):Token[]{
  const normalized=options.standardizePunctuation!==false;
  const capitalize=options.capitalize!==false;
@@ -152,15 +149,10 @@ export function referenceConvert(source:string,names:{key:string;value:string}[]
   if(quote){if(!openingQuote)sentenceStart=false;if(key==='"')doubleQuote=!doubleQuote;else singleQuote=!singleQuote;}
   if(isNewline){lineStart=true;sentenceStart=false;doubleQuote=false;singleQuote=false;}
   if(budget)budget(160+6*(key.length+target.length+choices.reduce((sum,choice)=>sum+choice.length,0))+32*choices.length);
-<<<<<<< HEAD
-  raw.push({sourceStart:mapped.starts[start],sourceEnd:mapped.ends[at-1],source:source.slice(mapped.starts[start],mapped.ends[at-1]),targetText:space+target,type,meanings:choices,hanviet:'',...(nameImage?{nameImage}:{})});
-  last=isNewline?'':key.slice(-1);
-=======
   const original=source.slice(mapped.starts[start],mapped.ends[at-1]);
   target=omitUntranslatedTrailingDe(original,target);
   raw.push({sourceStart:mapped.starts[start],sourceEnd:mapped.ends[at-1],source:original,targetText:space+target,type,meanings:choices,hanviet:'',...(nameImage?{nameImage}:{})});
   if(type!=='name'||target)last=isNewline?'':key.slice(-1);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
  }
  // Rule replacements may span several output words: merge overlapping origins so
  // every editing token still refers to a single exact range in the raw source.

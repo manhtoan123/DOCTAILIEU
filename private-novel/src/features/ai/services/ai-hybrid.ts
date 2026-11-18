@@ -2,9 +2,9 @@ import {combineAiHanAudits} from './ai-han-audit';
 import {combineAiDivision} from './ai-division';
 import type {AiReadingSource,AiReadingCache,ReadingAiSettings} from './ai-reading';
 import {AiTranslateClientError,type AiTranslateClientResponse} from './ai-translate';
-import {AI_HYBRID_SAMPLE_CHARS,AI_HYBRID_SOURCE_CHARS,hybridTemplateValid,isHybridLiteModel,DEFAULT_SECOND_HALF_PROMPT,secondHalfTemplateValid,HYBRID_LITE_MODELS} from './ai-hybrid-prompt';
+import {AI_HYBRID_SAMPLE_CHARS,AI_HYBRID_SOURCE_CHARS,hybridTemplateValid,DEFAULT_SECOND_HALF_PROMPT,secondHalfTemplateValid,HYBRID_LITE_MODELS} from './ai-hybrid-prompt';
 import type {AiPartsProgress} from './ai-parts';
-import {readingAiModels} from './ai-fallback';
+import {hasHybridFirstModel,readingAiModels} from './ai-fallback';
 export type HybridMemory=Map<string,AiTranslateClientResponse>;
 export async function hybridSampleHash(sample:string){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sample))),n=>n.toString(16).padStart(2,'0')).join('');}
 /** Each stage cache is bound to the ORIGINAL source, its stage plan and full sample digest. */
@@ -35,12 +35,13 @@ export interface HybridStageRunner<T extends AiTranslateClientResponse> { (index
 export async function runHybridStages<T extends AiTranslateClientResponse>(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],plan:string,memory:HybridMemory,persisted:AiReadingCache|undefined,signal:AbortSignal,firstHalfSource:string,run:HybridStageRunner<T>,publish:(stage:0|1,p:AiPartsProgress,first?:T)=>void):Promise<[T,T,string]>{
  const check=()=>{if(signal.aborted)throw new DOMException('Cancelled','AbortError');};check();
  if(!settings.hybrid||!hybridTemplateValid(settings.userPromptTemplate))throw new AiTranslateClientError('invalid_prompt','Dịch kết hợp cần đúng một {{text}} trong User Prompt.');
- if(isHybridLiteModel(settings.model))throw new AiTranslateClientError('ai_invalid_model','Nửa đầu cần chọn model ưu tiên; Lite chỉ dùng cho nửa sau.');
+ if(!hasHybridFirstModel(settings))throw new AiTranslateClientError('ai_invalid_model','Nửa đầu cần chọn model ưu tiên; Lite chỉ dùng cho nửa sau.');
  const {hybrid,...normal}=settings;
  const promptTemplate=hybrid.secondHalfPrompt??DEFAULT_SECOND_HALF_PROMPT;
  if(!secondHalfTemplateValid(promptTemplate))throw new AiTranslateClientError('invalid_prompt','Prompt nửa sau cần đúng một {{name}}, {{firstHalfTranslation}} và {{text}}.');
  if(!firstHalfSource.trim()||firstHalfSource.length>AI_HYBRID_SOURCE_CHARS)throw new AiTranslateClientError('prompt_too_large','Nguồn nửa đầu không nằm trong giới hạn mẫu. Giữ tiến độ; hãy chọn chế độ thường cho chương này.');
- const firstSettings={...normal,fallbackModels:readingAiModels(settings).slice(1),...(hybrid.rules?{addressingRules:hybrid.rules}:{})};
+ const models=readingAiModels(settings);
+ const firstSettings={...normal,fallbackModels:models.slice(1),...(normal.autoModels?{autoModels:models}:{}),...(hybrid.rules?{addressingRules:hybrid.rules}:{})};
  const firstCacheSettings={...normal,addressingRules:hybrid.rules};
  const legacySettings={...settings,hybrid:{version:1 as const,liteModel:hybrid.liteModel,rules:hybrid.rules}};
  const first=await run(0,firstSettings,hybridStageCache(source,firstCacheSettings,names,JSON.stringify([plan,0]),memory,persisted,readingAiModels(firstSettings),legacySettings),p=>publish(0,p));check();
