@@ -874,3 +874,9 @@ EPUB live Name: build cuối exit0 tsc client/server+Vite, node--check0, review 
 17/11/2026 ICT — gpt-6.1-sol. Dịch tạm dùng chung ReaderProse, ReaderParagraphs, WordPopup và NameEditDialog. Lưu mặc định Name tạm, Album và Names2 theo lựa chọn. Build trước/sau exit 0, npm test tập trung 70/70, E2E Reader trên preview giữ 8 lỗi baseline, smoke trang mới 2/2 preview và 2/2 production. Pages af8b5e7b. Ảnh và log reader-preview trong .dsh-tmp. Chưa thử Android thật, tải sát giới hạn hay lưu Album trong smoke. Xem private-novel/docs/TEMPORARY-TRANSLATION.md.
 
 18/11/2026 00:49 ICT — gpt-6.1-sol. Refactor bố cục Cài đặt AI thành ba khu vực, danh sách/soạn prompt desktop-mobile, banner xung đột và Modal, hàng model gọn. Tái sử dụng state/save/sync/pointer callbacks. Build exit 0; baseline, preview và production E2E đều 4/4. Unit 69/73, bốn lỗi ở service/test không sửa và lặp lại khi chạy riêng. Pages c1bcade5, rollback af8b5e7b, canonical index-BvKUr9ne.js. API giả lập và Android mô phỏng. Chi tiết, nguồn W3C, ảnh/log trong private-novel/docs/PROMPT-LIST-1.md.
+
+## 18/11/2026 · Codex · D1 trước deploy
+
+- Khôi phục `limit=5000`, thêm `pageSize`, kiểm xác thực trước D1. Lưu cache công khai qua reload thường, xóa khi đổi quyền hoặc kết nối/ngắt thiết bị. Không ghi cache mới khi tải tombstone lỗi.
+- `npm.cmd run build` (gồm hai typecheck) 0. Test tập trung 30/30 rồi 31/31 sau sửa cache. E2E catalog 4/4 mã 0. Full 4 worker một lượt mã 1, 43 ca lỗi. Đối chiếu baseline bị marker xung đột, chi tiết `private-novel/.dsh-tmp/d1-predeploy/test-comparison.md`.
+- Wrangler migration local và smoke HTTP mã 0, revision 4 → unchanged 4 → 5. Workerd đo 1 row read ở nhánh unchanged công khai. SQL rollback đã chuẩn bị. Chưa deploy, chờ xác nhận và chưa có số liệu production 24 giờ.

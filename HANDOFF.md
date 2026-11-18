@@ -12,7 +12,7 @@ Diff có trước Đợt 2 gồm 48 tệp: 41 khớp cách chọn phía 6edf930 
 
 ## Bản phát hành và tính năng
 
-- [Hạn mức D1 cho nhật ký AI](private-novel/docs/AI-LOG-M0.md#giảm-lượt-đọc-d1-khi-dọn-nhật-ký) ghi cách dọn log và kết quả kiểm tra.
+- [Hạn mức D1](private-novel/docs/AI-LOG-M0.md#kiểm-trước-phát-hành-d1-ngày-18112026). Tối ưu catalog và nhật ký AI đã kiểm cục bộ. Baseline 0a4a83f có xung đột, chưa xác nhận chênh lệch test rỗng. Chờ lệnh deploy.
 - Kho chung Pages b14155e3: tải danh mục nền, cache công khai và báo lỗi đồng bộ theo truyện. Rollback d6800f17. [Chi tiết](private-novel/docs/CLOUD-SYNC-RECOVERY.md).
 
 Mốc phát hành ghi ở checkout này: Pages 591d1c98 (rollback 515c628c), Convert Worker 4d446a93, AI Worker e2e5a4ea, schema 0018, SHARED_STATE_ENABLED=1. Đây là mốc cũ theo checkout. Xem [báo cáo đối chiếu frontend 15/11](https://github.com/manhtoan123/DOCTAILIEU/blob/734de47/private-novel/docs/WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md) cho Pages e5ec48c7 từ master, khác checkout này.
