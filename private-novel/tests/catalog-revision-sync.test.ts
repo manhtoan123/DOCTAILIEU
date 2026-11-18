@@ -23,7 +23,7 @@ afterEach(() => {
   for (const db of databases.splice(0)) db.close();
 });
 
-function setupServer(options: {includeCatalogMeta?: boolean} = {includeCatalogMeta: true}) {
+function setupServer(options: {includeCatalogMeta?: boolean; publicLibrary?: string} = {}) {
   const sqlite = new DatabaseSync(':memory:');
   databases.push(sqlite);
   sqlite.exec(readFileSync(new URL('../migrations/0001_auth.sql', import.meta.url), 'utf8'));
@@ -32,7 +32,8 @@ function setupServer(options: {includeCatalogMeta?: boolean} = {includeCatalogMe
   sqlite.exec(readFileSync(new URL('../migrations/0004_cloud_book_albums.sql', import.meta.url), 'utf8'));
   sqlite.exec(readFileSync(new URL('../migrations/0005_cloud_originals.sql', import.meta.url), 'utf8'));
 
-  if (options.includeCatalogMeta) {
+  const includeCatalogMeta = options.includeCatalogMeta ?? true;
+  if (includeCatalogMeta) {
     const migrations = new URL('../migrations/', import.meta.url);
     for (const file of readdirSync(migrations).filter(f => f.endsWith('.sql') && Number(f.slice(0, 4)) > 5).sort()) {
       sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'));
@@ -65,6 +66,7 @@ function setupServer(options: {includeCatalogMeta?: boolean} = {includeCatalogMe
     AUTH_PASSWORD_HASH: authHash,
     LIBRARY_BUCKET: bucket as unknown as R2Bucket,
     SHARED_STATE_ENABLED: '0',
+    ...(options.publicLibrary !== undefined ? {PUBLIC_LIBRARY: options.publicLibrary} : {}),
   };
 
   const request = (path = '/api/cloud/books', init: RequestInit = {}) => {
@@ -153,6 +155,52 @@ describe('Server catalog revision (handleCloudLibrary)', () => {
     expect(data.books).toHaveLength(1);
     expect(data.revision).toBeUndefined();
     expect(data.unchanged).toBeUndefined();
+  });
+
+  it('server sets X-Library-Access header consistently on both unchanged and full responses', async () => {
+    const bookId = '00000000-0000-4000-8000-000000000001';
+
+    // 1. PUBLIC_LIBRARY = '1' (Public mode) -> anonymous unauthenticated request with matching rev gets 200 {unchanged: true} and X-Library-Access: public
+    const sPublic = setupServer({publicLibrary: '1'});
+    sPublic.sqlite.prepare(`
+      INSERT INTO cloud_books (id, title, sha256, bytes, state, object_key, updated_at, album)
+      VALUES (?, 'Book 1', ?, 100, 'ready', 'books/v1/1.json', 1000, '')
+    `).run(bookId, 'a'.repeat(64));
+
+    // Current rev is 2. Unchanged branch on public library with matching rev=2 without auth
+    const reqUnchangedPublic = new Request(origin + '/api/cloud/books?rev=2');
+    const resUnchangedPublic = await sPublic.run(reqUnchangedPublic);
+    expect(resUnchangedPublic.status).toBe(200);
+    expect(await resUnchangedPublic.json()).toEqual({unchanged: true, revision: 2});
+    expect(resUnchangedPublic.headers.get('X-Library-Access')).toBe('public');
+
+    // Full catalog branch on public library without rev
+    const reqFullPublic = new Request(origin + '/api/cloud/books');
+    const resFullPublic = await sPublic.run(reqFullPublic);
+    expect(resFullPublic.status).toBe(200);
+    expect(resFullPublic.headers.get('X-Library-Access')).toBe('public');
+
+    // 2. Private mode -> authenticated with session cookie or token gets 200 {unchanged: true} WITHOUT 'public' header
+    const sPrivate = setupServer({publicLibrary: '0'});
+    sPrivate.sqlite.prepare(`
+      INSERT INTO cloud_books (id, title, sha256, bytes, state, object_key, updated_at, album)
+      VALUES (?, 'Book 1', ?, 100, 'ready', 'books/v1/1.json', 1000, '')
+    `).run(bookId, 'a'.repeat(64));
+
+    // Unchanged branch with authenticated session
+    const resUnchangedPrivate = await sPrivate.run(sPrivate.request('/api/cloud/books?rev=2'));
+    expect(resUnchangedPrivate.status).toBe(200);
+    expect(await resUnchangedPrivate.json()).toEqual({unchanged: true, revision: 2});
+    expect(resUnchangedPrivate.headers.get('X-Library-Access')).toBeNull();
+
+    // Full catalog branch with authenticated session
+    const resFullPrivate = await sPrivate.run(sPrivate.request('/api/cloud/books'));
+    expect(resFullPrivate.status).toBe(200);
+    expect(resFullPrivate.headers.get('X-Library-Access')).toBeNull();
+
+    // Unauthenticated request in private mode fails with 401
+    const resUnauth = await sPrivate.run(new Request(origin + '/api/cloud/books?rev=2'));
+    expect(resUnauth.status).toBe(401);
   });
 });
 
