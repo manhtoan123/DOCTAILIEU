@@ -1,6 +1,7 @@
 import {db} from '../../../core/db';
 
 export const CLOUD_DEVICE_TOKEN_KEY='cloud-device-token';
+export const catalogCacheKey=()=>`cloud-public-catalog:v1:${location.origin}`;
 const TOKEN=/^[a-f0-9]{64}$/;
 const INVALID_LINK='Liên kết kết nối thiết bị không hợp lệ.';
 const STORAGE_ERROR='Không thể lưu kết nối thiết bị. Hãy kiểm tra bộ nhớ trình duyệt và thử lại.';
@@ -21,6 +22,7 @@ export async function connectCloudDeviceFromLocation():Promise<boolean>{
     await db.transaction('rw',db.settings,async()=>{
       const current=await db.settings.get(CLOUD_DEVICE_TOKEN_KEY);
       if(current?.value!==token)await clearAcknowledgements();
+      await db.settings.delete(catalogCacheKey());
       await db.settings.put({key:CLOUD_DEVICE_TOKEN_KEY,value:token});
     });
   }catch{throw new Error(STORAGE_ERROR);}
@@ -31,7 +33,7 @@ export async function getCloudDeviceToken():Promise<string|undefined>{
   catch{throw new Error('Không thể đọc kết nối thiết bị. Hãy kiểm tra bộ nhớ trình duyệt.');}
 }
 export async function forgetCloudDevice():Promise<void>{
-  try{await db.transaction('rw',db.settings,async()=>{await clearAcknowledgements();await db.settings.delete(CLOUD_DEVICE_TOKEN_KEY);});}
+  try{await db.transaction('rw',db.settings,async()=>{await clearAcknowledgements();await db.settings.delete(catalogCacheKey());await db.settings.delete(CLOUD_DEVICE_TOKEN_KEY);});}
   catch{throw new Error('Không thể xóa kết nối thiết bị. Hãy kiểm tra bộ nhớ trình duyệt và thử lại.');}
   if(typeof window!=='undefined')window.dispatchEvent(new Event('cloud-device-disconnected'));
 }

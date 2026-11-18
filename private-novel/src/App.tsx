@@ -227,7 +227,7 @@ export default function App(){
     function settle(promise:Promise<boolean>){const current=++generation;
       catalogGeneration.current++;catalogFlight.current=undefined;catalogAgain.current=false;
       syncFlight.current=undefined;syncRequested.current=undefined;syncIssueState.current.clear();
-      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setCatalogRefreshing(false);setPublicMode(false);setCloudError('');void clearCachedCloudCatalog();
+      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setCatalogRefreshing(false);setPublicMode(false);setCloudError('');
       setSyncIssues([]);setCloudStatus('');setCloudSyncError('');setSyncFeedback('');setManualSyncPhase(undefined);setDeviceReady(false);setDeviceEpoch(epoch=>epoch+1);void promise.then(connected=>{if(alive&&current===generation&&connected)notify('Đã kết nối thiết bị với kho cloud.');}).catch(error=>{if(alive&&current===generation)notify(errorText(error));}).finally(()=>{if(alive&&current===generation)setDeviceReady(true);});}
     const hashChange=()=>{if(location.hash.startsWith('#cloud-connect'))settle(connectCloudDeviceFromLocation());};
     const disconnected=()=>settle(Promise.resolve(false));

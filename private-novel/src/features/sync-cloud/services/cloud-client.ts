@@ -3,7 +3,7 @@ import {publishSharedImages} from './shared-images';
 import {validateSharedImage,type SharedImage} from './shared-image-schema';
 import {db} from '../../../core/db';
 import {createCloudSnapshotWithMetadata,normalizeCloudAlbum,restoreCloudSnapshot,contentHash,MAX_CLOUD_BYTES,UUID} from './cloud-snapshot';
-import {getCloudDeviceToken} from './cloud-device';
+import {catalogCacheKey,getCloudDeviceToken} from './cloud-device';
 import {syncBookOriginals} from './cloud-original-client';
 import {pendingOriginalBooks} from './original-sync-index';
 import {CloudRequestError,isTemporaryCloudStatus,retryAfterMs,retryCloudTransfer,type CloudSyncIssue,type CloudSyncReport} from './cloud-sync-status';
@@ -80,8 +80,6 @@ async function readCloudCatalog(context:DeviceContext,cachedRevision?:number):Pr
 export async function listCloudBooks():Promise<CloudBook[]>{
   return (await readCloudCatalog({token:await getCloudDeviceToken()})).books;
 }
-
-const catalogCacheKey=()=>`cloud-public-catalog:v1:${location.origin}`;
 
 interface CachedCatalogRecord {books:CloudBook[];publicAccess:boolean;revision?:number}
 

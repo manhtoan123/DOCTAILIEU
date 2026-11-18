@@ -6,6 +6,7 @@ import {listCloudBooks,syncLocalBooks} from '../src/features/sync-cloud/services
 
 const origin='https://device.example.test',tokenA='a'.repeat(64),tokenB='b'.repeat(64);
 const id='00000000-0000-4000-8000-000000000001';
+const catalogKey='cloud-public-catalog:v1:'+origin;
 const chapterId='00000000-0000-4000-8000-000000000002';
 const ack=`cloud-uploaded:${origin}:${id}`,otherAck=`cloud-uploaded:https://other.example.test:${id}`;
 let address:{origin:string;pathname:string;search:string;hash:string};
@@ -46,9 +47,12 @@ it('clears only current-origin ACKs when the token changes and preserves origina
  expect(await getCloudDeviceToken()).toBe(tokenB);expect(await db.settings.get(ack)).toBeUndefined();expect(await db.settings.get(otherAck)).toBeDefined();expect(await db.settings.get('convert-name-list')).toBeDefined();
  expect(await db.books.toArray()).toEqual(beforeBooks);expect(await db.chapters.toArray()).toEqual(beforeChapters);expect(await (await db.sources.get('original'))!.blob.text()).toBe('正文');expect(await db.dictionaries.count()).toBe(1);
 });
-it('same-token reconnection preserves ACKs; forget removes only token and this origin ACKs',async()=>{
- await connect();await db.settings.bulkPut([{key:ack,value:'kept'},{key:otherAck,value:'other'},{key:'reader-settings',value:{fontSize:22}}]);await connect();
- expect((await db.settings.get(ack))?.value).toBe('kept');await forgetCloudDevice();expect(await getCloudDeviceToken()).toBeUndefined();expect(await db.settings.get(ack)).toBeUndefined();expect(await db.settings.get(otherAck)).toBeDefined();expect(await db.settings.get('reader-settings')).toBeDefined();
+it('reconnection and forget clear the catalog while preserving other-origin settings',async()=>{
+ await connect();await db.settings.bulkPut([{key:ack,value:'kept'},{key:otherAck,value:'other'},{key:'reader-settings',value:{fontSize:22}},{key:catalogKey,value:[]}]);await connect();
+ expect(await db.settings.get(catalogKey)).toBeUndefined();
+ expect((await db.settings.get(ack))?.value).toBe('kept');
+ await db.settings.put({key:catalogKey,value:[]});
+ await forgetCloudDevice();expect(await db.settings.get(catalogKey)).toBeUndefined();expect(await getCloudDeviceToken()).toBeUndefined();expect(await db.settings.get(ack)).toBeUndefined();expect(await db.settings.get(otherAck)).toBeDefined();expect(await db.settings.get('reader-settings')).toBeDefined();
 });
 it('storage failure strips the fragment and atomically rolls back token plus ACK clearing',async()=>{
  await connect();await db.settings.put({key:ack,value:'old'});vi.spyOn(db.settings,'put').mockRejectedValueOnce(new Error(`quota secret ${tokenB}`));fragment(`#cloud-connect=${tokenB}`);
