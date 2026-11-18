@@ -1,0 +1,273 @@
+import 'fake-indexeddb/auto';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {DatabaseSync, type SQLInputValue} from 'node:sqlite';
+import {readFileSync, readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import type {D1Database, R2Bucket} from '@cloudflare/workers-types';
+import {handleCloudLibrary, type CloudLibraryEnv} from '../server/cloud-library';
+import {db} from '../src/core/db';
+import {
+  refreshCloudCatalog,
+  readCachedCloudCatalog,
+  clearCachedCloudCatalog,
+  type CloudBook,
+} from '../src/features/sync-cloud/services/cloud-client';
+
+const origin = 'https://example.test';
+const token = 'b'.repeat(64);
+const authHash = `pbkdf2-sha256:600000:${'a'.repeat(32)}:${'a'.repeat(64)}`;
+const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+
+const databases: DatabaseSync[] = [];
+afterEach(() => {
+  for (const db of databases.splice(0)) db.close();
+});
+
+function setupServer(options: {includeCatalogMeta?: boolean} = {includeCatalogMeta: true}) {
+  const sqlite = new DatabaseSync(':memory:');
+  databases.push(sqlite);
+  sqlite.exec(readFileSync(new URL('../migrations/0001_auth.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0002_cloud_library.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0003_cloud_book_deletions.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0004_cloud_book_albums.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0005_cloud_originals.sql', import.meta.url), 'utf8'));
+
+  if (options.includeCatalogMeta) {
+    const migrations = new URL('../migrations/', import.meta.url);
+    for (const file of readdirSync(migrations).filter(f => f.endsWith('.sql') && Number(f.slice(0, 4)) > 5).sort()) {
+      sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'));
+    }
+  }
+
+  sqlite.prepare('INSERT INTO sessions VALUES (?, ?)').run(digest(token), Date.now() + 60_000);
+
+  const d1 = {
+    prepare(sql: string) {
+      let bindings: SQLInputValue[] = [];
+      return {
+        bind(...args: SQLInputValue[]) { bindings = args; return this; },
+        async first() { return sqlite.prepare(sql).get(...bindings) ?? null; },
+        async all() { return {success: true, results: sqlite.prepare(sql).all(...bindings)}; },
+        async run() { const result = sqlite.prepare(sql).run(...bindings); return {success: true, meta: {changes: Number(result.changes)}}; },
+      };
+    }
+  };
+
+  const bucket = {
+    put: vi.fn(),
+    head: vi.fn(),
+    get: vi.fn(),
+    delete: vi.fn(),
+  };
+
+  const env: CloudLibraryEnv = {
+    DB: d1 as unknown as D1Database,
+    AUTH_PASSWORD_HASH: authHash,
+    LIBRARY_BUCKET: bucket as unknown as R2Bucket,
+    SHARED_STATE_ENABLED: '0',
+  };
+
+  const request = (path = '/api/cloud/books', init: RequestInit = {}) => {
+    const headers = new Headers({Cookie: `__Host-session=${token}`});
+    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    return new Request(origin + path, {...init, headers});
+  };
+
+  const run = (req: Request) => handleCloudLibrary(req, env);
+
+  return {sqlite, env, bucket, request, run};
+}
+
+describe('Server catalog revision (handleCloudLibrary)', () => {
+  it('returns revision on first page and handles ?rev conditional checks correctly', async () => {
+    const s = setupServer();
+    // Seed one ready book
+    const bookId = '00000000-0000-4000-8000-000000000001';
+    s.sqlite.prepare(`
+      INSERT INTO cloud_books (id, title, sha256, bytes, state, object_key, updated_at, album)
+      VALUES (?, 'Book 1', ?, 100, 'ready', 'books/v1/1.json', 1000, '')
+    `).run(bookId, 'a'.repeat(64));
+
+    // Current revision after ready insert should be 2 (initial was 1)
+    const revRow = s.sqlite.prepare('SELECT revision FROM catalog_meta WHERE id = 1').get() as {revision: number};
+    expect(revRow.revision).toBe(2);
+
+    // 1. First page without ?rev returns books and revision
+    const res1 = await s.run(s.request('/api/cloud/books'));
+    expect(res1.status).toBe(200);
+    const data1 = await res1.json() as {books: unknown[]; revision?: number; unchanged?: boolean};
+    expect(data1.revision).toBe(2);
+    expect(data1.books).toHaveLength(1);
+    expect(data1.unchanged).toBeUndefined();
+
+    // 2. Matching ?rev=2 returns {unchanged: true, revision: 2} without query list
+    const res2 = await s.run(s.request('/api/cloud/books?rev=2'));
+    expect(res2.status).toBe(200);
+    const data2 = await res2.json() as {books?: unknown[]; revision: number; unchanged?: boolean};
+    expect(data2).toEqual({unchanged: true, revision: 2});
+
+    // 3. Stale ?rev=1 returns full books and current revision: 2
+    const res3 = await s.run(s.request('/api/cloud/books?rev=1'));
+    expect(res3.status).toBe(200);
+    const data3 = await res3.json() as {books: unknown[]; revision: number; unchanged?: boolean};
+    expect(data3.revision).toBe(2);
+    expect(data3.books).toHaveLength(1);
+    expect(data3.unchanged).toBeUndefined();
+
+    // 4. Invalid ?rev string (e.g. letters or negative) is ignored, returns full catalog
+    const res4 = await s.run(s.request('/api/cloud/books?rev=invalid'));
+    expect(res4.status).toBe(200);
+    const data4 = await res4.json() as {books: unknown[]; revision: number; unchanged?: boolean};
+    expect(data4.revision).toBe(2);
+    expect(data4.books).toHaveLength(1);
+
+    // 5. ?features=1 with matching ?rev=2 still returns full catalog with features
+    const res5 = await s.run(s.request('/api/cloud/books?rev=2&features=1'));
+    expect(res5.status).toBe(200);
+    const data5 = await res5.json() as {books: unknown[]; revision: number; features?: unknown; unchanged?: boolean};
+    expect(data5.revision).toBe(2);
+    expect(data5.books).toHaveLength(1);
+    expect(data5.features).toBeDefined();
+    expect(data5.unchanged).toBeUndefined();
+
+    // 6. Pagination cursor page does not include revision
+    const resCursor = await s.run(s.request(`/api/cloud/books?cursor=${bookId}`));
+    expect(resCursor.status).toBe(200);
+    const dataCursor = await resCursor.json() as {books: unknown[]; revision?: number};
+    expect(dataCursor.revision).toBeUndefined();
+  });
+
+  it('falls back gracefully when catalog_meta table does not exist', async () => {
+    // Setup server without migrations > 0005 (so no catalog_meta)
+    const s = setupServer({includeCatalogMeta: false});
+    const bookId = '00000000-0000-4000-8000-000000000001';
+    s.sqlite.prepare(`
+      INSERT INTO cloud_books (id, title, sha256, bytes, state, object_key, updated_at, album)
+      VALUES (?, 'Book 1', ?, 100, 'ready', 'books/v1/1.json', 1000, '')
+    `).run(bookId, 'a'.repeat(64));
+
+    // Request with ?rev=1 without table: does not throw, serves legacy response without revision
+    const res = await s.run(s.request('/api/cloud/books?rev=1'));
+    expect(res.status).toBe(200);
+    const data = await res.json() as {books: unknown[]; revision?: number; unchanged?: boolean};
+    expect(data.books).toHaveLength(1);
+    expect(data.revision).toBeUndefined();
+    expect(data.unchanged).toBeUndefined();
+  });
+});
+
+describe('Client refreshCloudCatalog with catalog revision cache', () => {
+  beforeEach(async () => {
+    await db.delete();
+    await db.open();
+    vi.stubGlobal('location', {origin: 'https://example.test'});
+    vi.stubGlobal('navigator', {storage: {estimate: async () => ({})}});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('persists revision in IndexedDB cache on full fetch and reuses cached books on unchanged response', async () => {
+    const book1: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Book One',
+      sha256: 'a'.repeat(64),
+      bytes: 100,
+      updatedAt: 1000,
+    };
+    const book2: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000002',
+      title: 'Book Two',
+      sha256: 'b'.repeat(64),
+      bytes: 200,
+      updatedAt: 2000,
+    };
+
+    let serverRevision = 5;
+    const requestsMade: string[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      requestsMade.push(path);
+      if (path === '/api/cloud/device') {
+        return Response.json({deviceToken: 'device-token-123'});
+      }
+      if (path === '/api/cloud/deletions') {
+        return Response.json({ids: [], cursor: null});
+      }
+      if (path.startsWith('/api/cloud/books')) {
+        const url = new URL(path, 'https://example.test');
+        const rev = url.searchParams.get('rev');
+        if (rev === String(serverRevision)) {
+          return new Response(JSON.stringify({unchanged: true, revision: serverRevision}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+          });
+        }
+        return new Response(JSON.stringify({books: [book1, book2], cursor: null, revision: serverRevision}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    // 1. First refresh: no cache exists, fetches full catalog
+    const result1 = await refreshCloudCatalog();
+    expect(result1.books).toEqual([book1, book2]);
+    expect(result1.publicAccess).toBe(true);
+
+    // Verify cache has been written with revision
+    const cachedEntry = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+      books: CloudBook[];
+      publicAccess: boolean;
+      revision: number;
+    };
+    expect(cachedEntry).toBeDefined();
+    expect(cachedEntry.revision).toBe(5);
+    expect(cachedEntry.books).toHaveLength(2);
+
+    // readCachedCloudCatalog should also read it
+    const quickCache = await readCachedCloudCatalog();
+    expect(quickCache).toEqual([book1, book2]);
+
+    // Check request made during first fetch: called books without ?rev (or rev=undefined)
+    const booksCall1 = requestsMade.find(r => r.startsWith('/api/cloud/books'));
+    expect(booksCall1).toBe('/api/cloud/books');
+
+    // 2. Second refresh: has cached revision=5, sends /api/cloud/books?rev=5
+    requestsMade.length = 0;
+    const result2 = await refreshCloudCatalog();
+    expect(result2.books).toEqual([book1, book2]);
+    expect(result2.publicAccess).toBe(true);
+
+    const booksCall2 = requestsMade.find(r => r.startsWith('/api/cloud/books'));
+    expect(booksCall2).toBe('/api/cloud/books?rev=5');
+
+    // 3. If deletions occur on server, client filters out deleted books even on unchanged response
+    requestsMade.length = 0;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      requestsMade.push(path);
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path === '/api/cloud/deletions') {
+        return Response.json({ids: [book1.id], cursor: null});
+      }
+      if (path.startsWith('/api/cloud/books')) {
+        return new Response(JSON.stringify({unchanged: true, revision: serverRevision}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    const result3 = await refreshCloudCatalog();
+    expect(result3.books).toEqual([book2]); // book1 filtered out!
+
+    // 4. clearCachedCloudCatalog clears the cache
+    await clearCachedCloudCatalog();
+    expect(await readCachedCloudCatalog()).toBeUndefined();
+    expect(await db.settings.get('cloud-public-catalog:v1:https://example.test')).toBeUndefined();
+  });
+});

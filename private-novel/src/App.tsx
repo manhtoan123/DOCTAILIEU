@@ -39,7 +39,7 @@ import Reader from './features/reader/components/Reader';
 import {StoryDetail} from './features/library/components/StoryDetail';
 import CloudPanel from './features/sync-cloud/components/CloudPanel';
 import {CloudRequestError,type CloudSyncIssue} from './features/sync-cloud/services/cloud-sync-status';
-import {syncLocalBooksReport,readCachedCloudCatalog,refreshCloudCatalog,listDeletedCloudBooks,downloadCloudBook,type CloudBook} from './features/sync-cloud/services/cloud-client';
+import {syncLocalBooksReport,readCachedCloudCatalog,refreshCloudCatalog,clearCachedCloudCatalog,listDeletedCloudBooks,downloadCloudBook,type CloudBook} from './features/sync-cloud/services/cloud-client';
 import {createCloudSnapshotWithMetadata,contentHash} from './features/sync-cloud/services/cloud-snapshot';
 import {download} from './features/import-export/services/backup';
 import {initializeCloudDevice,connectCloudDeviceFromLocation} from './features/sync-cloud/services/cloud-device';
@@ -110,6 +110,7 @@ export default function App(){
     const clearCloudCatalog=()=>{
       if(catalogGeneration.current!==generation)return;
       setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setPublicMode(false);
+      void clearCachedCloudCatalog();
     };
     const flight=(async()=>{
       do{
@@ -224,7 +225,7 @@ export default function App(){
     function settle(promise:Promise<boolean>){const current=++generation;
       catalogGeneration.current++;catalogFlight.current=undefined;catalogAgain.current=false;
       syncFlight.current=undefined;syncRequested.current=undefined;syncIssueState.current.clear();
-      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setCatalogRefreshing(false);setPublicMode(false);setCloudError('');
+      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setCatalogRefreshing(false);setPublicMode(false);setCloudError('');void clearCachedCloudCatalog();
       setSyncIssues([]);setCloudStatus('');setCloudSyncError('');setSyncFeedback('');setManualSyncPhase(undefined);setDeviceReady(false);setDeviceEpoch(epoch=>epoch+1);void promise.then(connected=>{if(alive&&current===generation&&connected)notify('Đã kết nối thiết bị với kho cloud.');}).catch(error=>{if(alive&&current===generation)notify(errorText(error));}).finally(()=>{if(alive&&current===generation)setDeviceReady(true);});}
     const hashChange=()=>{if(location.hash.startsWith('#cloud-connect'))settle(connectCloudDeviceFromLocation());};
     const disconnected=()=>settle(Promise.resolve(false));
@@ -238,7 +239,7 @@ export default function App(){
     void readCachedCloudCatalog().then(cached=>{
       if(alive&&cached&&sequence===catalogSequence.current){setCloudBooks(cached);setCatalogCached(true);}
     }).finally(()=>{if(alive)void refreshCloud();});
-    const refresh=()=>{if(!document.hidden&&Date.now()-catalogFetchedAt.current>=1800000)void refreshCloud();};
+    const refresh=()=>{if(!document.hidden&&Date.now()-catalogFetchedAt.current>=300000)void refreshCloud();};
     const timer=setInterval(refresh,300000);window.addEventListener('focus',refresh);
     return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',refresh);};
   },[deviceReady,deviceEpoch,refreshCloud]);

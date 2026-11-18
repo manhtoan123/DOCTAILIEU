@@ -43,7 +43,7 @@ async function boundedBody(request: Request,limit=MAX_CLOUD_SNAPSHOT_BYTES): Pro
   return bytes;
 }
 
-function matchingObject(object: R2Object | null, row: CatalogRow): boolean {
+function matchingObject(object: R2Object | null, row: Pick<CatalogRow,'object_key'|'sha256'|'bytes'>): boolean {
   return object !== null && object.key === row.object_key && object.size === row.bytes
     && object.customMetadata?.sha256 === row.sha256
     && object.checksums.sha256 !== undefined && hex(object.checksums.sha256) === row.sha256;
@@ -61,6 +61,48 @@ async function cleanupDeletedObject(env: CloudLibraryEnv, row: CatalogRow): Prom
   // Tombstone is already committed. R2 failure must not undo logical deletion;
   // repeating DELETE retries cleanup. A crashed late PUT can still leave an orphan.
   await env.LIBRARY_BUCKET!.delete(row.object_key).catch(() => undefined);
+}
+
+async function replacementTableExists(env:CloudLibraryEnv):Promise<boolean>{
+  return !!await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cloud_snapshot_replacements'").first();
+}
+
+async function replaceApprovedSnapshot(env:CloudLibraryEnv,id:string,sha256:string,bytes:Uint8Array<ArrayBuffer>,objectKey:string):Promise<Response>{
+  const conflict=()=>error(409,'immutable_snapshot_conflict');
+  if(!await replacementTableExists(env))return conflict();
+  const permit=await env.DB.prepare(`SELECT r.prior_sha256 FROM cloud_snapshot_replacements r JOIN cloud_books b
+    ON b.id=r.book_id AND b.sha256=r.prior_sha256
+    WHERE r.book_id=? AND r.next_sha256=? AND r.next_bytes=? AND r.published_at IS NULL AND r.expires_at>?
+    AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=b.id)
+    AND NOT EXISTS(SELECT 1 FROM shared_state WHERE scope=b.id AND kind IN ('chapter','chapter-append','chapter-append-packet','chapter-state') AND deleted=0)`)
+    .bind(id,sha256,bytes.byteLength,Date.now()).first<{prior_sha256:string}>();
+  if(!permit)return conflict();
+  const written=await env.LIBRARY_BUCKET!.put(objectKey,bytes,{
+    onlyIf:{etagDoesNotMatch:'*'},sha256,
+    httpMetadata:{contentType:'application/json'},customMetadata:{sha256},
+  });
+  const stored=written??await env.LIBRARY_BUCKET!.head(objectKey);
+  if(await isDeleted(env,id)){
+    await env.LIBRARY_BUCKET!.delete(objectKey).catch(()=>{});
+    return error(410,'book_deleted');
+  }
+  if(!matchingObject(stored,{object_key:objectKey,sha256,bytes:bytes.byteLength}))return error(503,'snapshot_unavailable');
+  const changed=await env.DB.prepare(`UPDATE cloud_books SET sha256=?,bytes=?,object_key=?,updated_at=?,state='ready'
+    WHERE id=? AND sha256=?
+    AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id)
+    AND NOT EXISTS(SELECT 1 FROM shared_state WHERE scope=cloud_books.id AND kind IN ('chapter','chapter-append','chapter-append-packet','chapter-state') AND deleted=0)
+    AND EXISTS(SELECT 1 FROM cloud_snapshot_replacements r WHERE r.book_id=cloud_books.id
+      AND r.prior_sha256=cloud_books.sha256 AND r.next_sha256=? AND r.next_bytes=? AND r.published_at IS NULL AND r.expires_at>?)
+    RETURNING id`).bind(sha256,bytes.byteLength,objectKey,Date.now(),id,permit.prior_sha256,sha256,bytes.byteLength,Date.now()).first();
+  if(await isDeleted(env,id)){
+    await env.LIBRARY_BUCKET!.delete(objectKey).catch(()=>{});
+    return error(410,'book_deleted');
+  }
+  if(!changed){
+    const same=await env.DB.prepare("SELECT id FROM cloud_books WHERE id=? AND sha256=? AND state='ready'").bind(id,sha256).first();
+    if(!same)return conflict();
+  }
+  return Response.json({id,sha256});
 }
 
 async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:Promise<unknown>)=>void): Promise<Response> {
@@ -86,6 +128,17 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
       const ids = result.results.slice(0, limit).map(row => row.id);
       return Response.json({ids, cursor: result.results.length > limit ? ids[ids.length - 1] : null});
     }
+    let catalogRevision: number | undefined;
+    if (!cursor) {
+      try {
+        const meta = await env.DB.prepare('SELECT revision FROM catalog_meta WHERE id=1').first<{revision: number}>();
+        if (meta && Number.isSafeInteger(meta.revision)) catalogRevision = meta.revision;
+      } catch { /* missing table falls back to legacy behavior */ }
+      const revParam = url.searchParams.get('rev');
+      if (catalogRevision !== undefined && revParam !== null && /^\d{1,15}$/.test(revParam) && Number(revParam) === catalogRevision && url.searchParams.get('features') !== '1') {
+        return Response.json({unchanged: true, revision: catalogRevision});
+      }
+    }
     const result = await env.DB.prepare(env.SHARED_STATE_ENABLED==='1'?"SELECT b.id,COALESCE(json_extract(s.record,'$.value.title'),b.title) title,json_extract(s.record,'$.value.displayTitle') displayTitle,json_extract(s.record,'$.value.cover') cover,COALESCE(json_extract(s.record,'$.value.author'),'') author,CASE WHEN s.id IS NULL THEN b.album ELSE COALESCE(json_extract(s.record,'$.value.album'),'') END album,b.sha256,b.bytes,b.updated_at FROM cloud_books b LEFT JOIN shared_state s ON s.scope=b.id AND s.kind='book' AND s.deleted=0 WHERE b.state='ready' AND b.id>? AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=b.id) ORDER BY b.id LIMIT ?":"SELECT id, title, album, sha256, bytes, updated_at FROM cloud_books WHERE state='ready' AND id > ? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) ORDER BY id LIMIT ?")
       .bind(cursor, limit + 1).all<CatalogRow>();
     const rows = result.results.slice(0, limit);
@@ -95,27 +148,25 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
       try{originalsV1=!!await env.DB.prepare('SELECT used_bytes FROM cloud_storage_budget WHERE id=1').first()&&!!await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cloud_originals'").first();}catch{/* Old schema still serves v1 catalog. */}
       features={originalsV1};
     }
-    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{})});
+    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{}),...(!cursor&&catalogRevision!==undefined?{revision:catalogRevision}:{})});
   }
   if (!id) return error(404, 'not_found');
   if (request.method === 'DELETE') {
     // Optional reviewed owner/content precondition; legacy callers retain ID-only deletion.
-<<<<<<< HEAD
-    if(request.body){
-=======
     // Guarded callers declare their JSON body with Content-Type. Do not use
     // Request.body truthiness here: Pages may expose a stream and Content-Length: 0
     // for a bodyless DELETE. A positive or malformed length still gets validated.
     const declaredLength=request.headers.get('Content-Length');
     if(request.headers.has('Content-Type')||declaredLength!==null&&(!/^\d+$/.test(declaredLength)||Number(declaredLength)>0)){
->>>>>>> 6edf930 (Update current Private Novel code and docs)
-      let expected:{title:string;album?:string;sha256:string;bytes:number;updatedAt:number}|null;
+      let expected:{title:string;album?:string;sha256:string;bytes:number;updatedAt:number;metadataRevision?:number|null}|null;
       try{const value=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:false}).decode(await boundedBody(request,CLOUD_DELETE_METADATA_MAX_BYTES)));if(!value||!Object.hasOwn(value,'expected'))throw Error();expected=value.expected;
-        if(expected!==null&&(!expected||typeof expected.title!=='string'||!expected.title||expected.title.length>BOOK_METADATA_MAX_CHARS||expected.album!==undefined&&(typeof expected.album!=='string'||expected.album.length>4096)||!hashPattern.test(expected.sha256)||!Number.isSafeInteger(expected.bytes)||expected.bytes<1||!Number.isSafeInteger(expected.updatedAt)||expected.updatedAt<0))throw Error();
+        if(expected!==null&&(!expected||typeof expected.title!=='string'||!expected.title||expected.title.length>BOOK_METADATA_MAX_CHARS||expected.album!==undefined&&(typeof expected.album!=='string'||expected.album.length>4096)||!hashPattern.test(expected.sha256)||!Number.isSafeInteger(expected.bytes)||expected.bytes<1||!Number.isSafeInteger(expected.updatedAt)||expected.updatedAt<0||expected.metadataRevision!==undefined&&expected.metadataRevision!==null&&(!Number.isSafeInteger(expected.metadataRevision)||expected.metadataRevision<0)))throw Error();
       }catch{return error(400,'invalid_delete_precondition');}
       const query=expected===null?"SELECT b.id FROM cloud_books b WHERE b.id=? AND b.state='ready'":env.SHARED_STATE_ENABLED==='1'?"SELECT b.id FROM cloud_books b LEFT JOIN shared_state s ON s.scope=b.id AND s.kind='book' AND s.deleted=0 WHERE b.id=? AND b.state='ready' AND COALESCE(json_extract(s.record,'$.value.title'),b.title)=? AND (CASE WHEN s.id IS NULL THEN COALESCE(b.album,'') ELSE COALESCE(json_extract(s.record,'$.value.album'),'') END)=? AND b.sha256=? AND b.bytes=? AND b.updated_at=?":"SELECT b.id FROM cloud_books b WHERE b.id=? AND b.state='ready' AND b.title=? AND COALESCE(b.album,'')=? AND b.sha256=? AND b.bytes=? AND b.updated_at=?";
-      const condition=expected===null?`NOT EXISTS(${query})`:`EXISTS(${query})`;
-      const bindings=expected===null?[id]:[id,expected.title,expected.album??'',expected.sha256,expected.bytes,expected.updatedAt];
+      const metadataRevision=expected?.metadataRevision;
+      const revisionClause=metadataRevision===undefined?'':env.SHARED_STATE_ENABLED==='1'?' AND s.revision IS ?':' AND ? IS NULL';
+      const condition=expected===null?`NOT EXISTS(${query})`:`EXISTS(${query}${revisionClause})`;
+      const bindings=expected===null?[id]:[id,expected.title,expected.album??'',expected.sha256,expected.bytes,expected.updatedAt,...(metadataRevision===undefined?[]:[metadataRevision])];
       await env.DB.prepare(`INSERT INTO cloud_book_deletions(id,deleted_at) SELECT ?,? WHERE ${condition} ON CONFLICT(id) DO NOTHING`).bind(id,Date.now(),...bindings).run();
       if(!await isDeleted(env,id))return error(409,'delete_selection_changed');
     }else{
@@ -126,6 +177,12 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
     }
     const row = await env.DB.prepare('SELECT * FROM cloud_books WHERE id=?').bind(id).first<CatalogRow>();
     if (row) await cleanupDeletedObject(env, row);
+    if(await replacementTableExists(env)){
+      const archived=await env.DB.prepare('SELECT prior_sha256,next_sha256 FROM cloud_snapshot_replacements WHERE book_id=? LIMIT 100').bind(id).all<{prior_sha256:string;next_sha256:string}>();
+      const keys=[...new Set(archived.results.flatMap(({prior_sha256,next_sha256})=>[prior_sha256,next_sha256]))]
+        .filter(hash=>hashPattern.test(hash)).map(hash=>`books/v1/${id}/${hash}.json`);
+      if(keys.length)await env.LIBRARY_BUCKET.delete(keys).catch(()=>{});
+    }
     await cleanupCloudOriginals(env,id);
     return Response.json({id, deleted: true});
   }
@@ -185,11 +242,11 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
       AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=?)
     ON CONFLICT(id) DO NOTHING`)
     .bind(id, title, album, sha256, bytes.byteLength, objectKey, Date.now(), bytes.byteLength, CLOUD_STORAGE_BUDGET_BYTES, id).run();
-  }catch(e){if(String(e).includes('cloud_storage_budget_exceeded'))return error(507,'cloud_storage_budget_exceeded');if(String(e).includes('immutable_storage_bytes'))return error(409,'immutable_snapshot_conflict');throw e;}
+  }catch(e){if(String(e).includes('cloud_storage_budget_exceeded'))return error(507,'cloud_storage_budget_exceeded');if(String(e).includes('immutable_storage_bytes'))return replaceApprovedSnapshot(env,id,sha256,bytes,objectKey);throw e;}
   const row = await env.DB.prepare('SELECT * FROM cloud_books WHERE id=?').bind(id).first<CatalogRow>();
   if (await isDeleted(env, id)) return error(410, 'book_deleted');
   if (!row) return error(507, 'cloud_storage_budget_exceeded');
-  if (row.sha256 !== sha256 || row.bytes !== bytes.byteLength || row.object_key !== objectKey) return error(409, 'immutable_snapshot_conflict');
+  if (row.sha256 !== sha256 || row.bytes !== bytes.byteLength || row.object_key !== objectKey) return replaceApprovedSnapshot(env,id,sha256,bytes,objectKey);
   if (row.state === 'ready') return Response.json({id, sha256});
   // Conditional create prevents retry/concurrent writes from replacing an object.
   const written = await env.LIBRARY_BUCKET.put(objectKey, bytes, {

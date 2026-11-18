@@ -53,18 +53,28 @@ function cloudBook(value:unknown):CloudBook{
   const album=normalizeCloudAlbum(book.album);
   return {...book,...(book.displayTitle?{displayTitle:book.displayTitle}:{}),...(book.cover===undefined?{}:{cover:validateSharedImage(book.cover)}),...(album?{album}:{album:undefined})} as CloudBook;
 }
-async function readCloudCatalog(context:DeviceContext):Promise<{books:CloudBook[];publicAccess:boolean}>{
+async function readCloudCatalog(context:DeviceContext,cachedRevision?:number):Promise<{books:CloudBook[];publicAccess:boolean;revision?:number;unchanged?:boolean}>{
   let publicAccess=true;
+  let firstRevision:number|undefined;
   const books:CloudBook[]=[],seen=new Set<string>();let cursor:string|null=null;
   do{
-    const response=await request(`books${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`,undefined,context);
+    const query=cursor?`?cursor=${encodeURIComponent(cursor)}`:(cachedRevision!==undefined?`?rev=${cachedRevision}`:'');
+    const response=await request(`books${query}`,undefined,context);
     publicAccess&&=response.headers.get('X-Library-Access')==='public';
     const result=await response.json();
+    if(cursor===null){
+      if(result.unchanged===true&&Number.isSafeInteger(result.revision)){
+        return {books:[],publicAccess,revision:result.revision,unchanged:true};
+      }
+      if(Number.isSafeInteger(result.revision)){
+        firstRevision=result.revision;
+      }
+    }
     if(!Array.isArray(result.books)||result.books.length>100||!(result.cursor===null||typeof result.cursor==='string'))throw new Error('Danh sách cloud không hợp lệ.');
     for(const value of result.books){const book=cloudBook(value);if(seen.has(book.id))throw new Error('Danh sách cloud trùng truyện.');seen.add(book.id);books.push(book);}
     const next=result.cursor;if(next!==null&&(!UUID.test(next)||next===cursor||!result.books.length||books.length>100000))throw new Error('Phân trang cloud không hợp lệ.');
     cursor=next;
-  }while(cursor);await checkDevice(context);return {books,publicAccess};
+  }while(cursor);await checkDevice(context);return {books,publicAccess,...(firstRevision!==undefined?{revision:firstRevision}:{})};
 }
 
 export async function listCloudBooks():Promise<CloudBook[]>{
@@ -73,11 +83,29 @@ export async function listCloudBooks():Promise<CloudBook[]>{
 
 const catalogCacheKey=()=>`cloud-public-catalog:v1:${location.origin}`;
 
+interface CachedCatalogRecord {books:CloudBook[];publicAccess:boolean;revision?:number}
+
+export async function clearCachedCloudCatalog():Promise<void>{
+  try{await db.settings.delete(catalogCacheKey());}catch{}
+}
+
+async function readCachedCatalogEntry():Promise<{books:CloudBook[];publicAccess:boolean;revision:number}|undefined>{
+  try{
+    const cached=(await db.settings.get(catalogCacheKey()))?.value as Partial<CachedCatalogRecord>|undefined;
+    if(!cached||Array.isArray(cached)||typeof cached.publicAccess!=='boolean'||typeof cached.revision!=='number'||!Number.isSafeInteger(cached.revision)||!Array.isArray(cached.books)||cached.books.length>100000)return undefined;
+    const revision=cached.revision;
+    const books=cached.books.map(cloudBook);
+    if(new Set(books.map(b=>b.id)).size!==books.length)return undefined;
+    return {books,publicAccess:cached.publicAccess,revision};
+  }catch{return undefined;}
+}
+
 export async function readCachedCloudCatalog():Promise<CloudBook[]|undefined>{
   try{
     const cached=(await db.settings.get(catalogCacheKey()))?.value;
-    if(!Array.isArray(cached)||cached.length>100000)return undefined;
-    const books=cached.map(cloudBook);
+    const raw=Array.isArray(cached)?cached:Array.isArray((cached as CachedCatalogRecord)?.books)?(cached as CachedCatalogRecord).books:undefined;
+    if(!raw||raw.length>100000)return undefined;
+    const books=raw.map(cloudBook);
     if(new Set(books.map(book=>book.id)).size!==books.length)return undefined;
     const deleted=await db.settings.bulkGet(books.map(book=>`${DELETED}${location.origin}:${book.id}`));
     return books.filter((_,index)=>!deleted[index]);
@@ -93,24 +121,39 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
     });
   }
   try{
-    const [catalog,deletions]=await Promise.allSettled([observe(readCloudCatalog(context)),observe(readDeletedCloudBooks(context))]);
+    const cached=await readCachedCatalogEntry();
+    const [catalog,deletions]=await Promise.allSettled([observe(readCloudCatalog(context,cached?.revision)),observe(readDeletedCloudBooks(context))]);
     for(const result of [catalog,deletions]){
       if(result.status==='rejected'&&result.reason instanceof CloudRequestError&&result.reason.kind==='access')throw result.reason;
     }
     if(catalog.status==='rejected')throw catalog.reason;
     if(deletions.status==='rejected')throw deletions.reason;
     await checkDevice(context);
+
+    if(catalog.value.unchanged&&cached){
+      const books=cached.books.filter(book=>!deletions.value.has(book.id));
+      return {books,publicAccess:cached.publicAccess};
+    }
+
     const books=catalog.value.books.filter(book=>!deletions.value.has(book.id));
     try{
       await db.transaction('rw',db.settings,async()=>{
         await checkDevice(context);
-        if(catalog.value.publicAccess&&new TextEncoder().encode(JSON.stringify(books)).byteLength<=8*1024*1024){
-          await db.settings.put({key:catalogCacheKey(),value:books});
+        const encoded=new TextEncoder().encode(JSON.stringify(books)).byteLength;
+        if(catalog.value.publicAccess&&encoded<=8*1024*1024){
+          await db.settings.put({
+            key:catalogCacheKey(),
+            value:{
+              books,
+              publicAccess:catalog.value.publicAccess,
+              ...(catalog.value.revision!==undefined?{revision:catalog.value.revision}:{})
+            }
+          });
         }else await db.settings.delete(catalogCacheKey());
       });
     }catch(error){if(error instanceof CloudRequestError)throw error;}
     await checkDevice(context);
-    return {...catalog.value,books};
+    return {books,publicAccess:catalog.value.publicAccess};
   }catch(error){
     if(error instanceof CloudRequestError&&error.kind==='access')await db.transaction('rw',db.settings,async()=>{
       await checkDevice(context);
