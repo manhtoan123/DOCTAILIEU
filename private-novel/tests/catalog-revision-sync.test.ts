@@ -274,4 +274,57 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     expect(await readCachedCloudCatalog()).toBeUndefined();
     expect(await db.settings.get('cloud-public-catalog:v1:https://example.test')).toBeUndefined();
   });
+
+  it('updates publicAccess from server headers and evicts cache when unchanged response changes to private', async () => {
+    const book1: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Book One',
+      sha256: 'a'.repeat(64),
+      bytes: 100,
+      updatedAt: 1000,
+    };
+
+    // First request: public access, cache saved with publicAccess: true
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path === '/api/cloud/deletions') return Response.json({ids: [], cursor: null});
+      if (path.startsWith('/api/cloud/books')) {
+        return new Response(JSON.stringify({books: [book1], cursor: null, revision: 10}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    const result1 = await refreshCloudCatalog();
+    expect(result1.publicAccess).toBe(true);
+    const cached1 = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+      books: CloudBook[];
+      publicAccess: boolean;
+      revision: number;
+    };
+    expect(cached1.publicAccess).toBe(true);
+
+    // Second request: revision unchanged (10), but connection switches to private (no X-Library-Access: public header)
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path.startsWith('/api/cloud/books')) {
+        return new Response(JSON.stringify({unchanged: true, revision: 10}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json'}, // Not public
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    const result2 = await refreshCloudCatalog();
+    // Must NOT use stale cached.publicAccess (true), but reflect private state
+    expect(result2.publicAccess).toBe(false);
+    expect(result2.books).toEqual([book1]);
+
+    // Cache should be evicted because catalog is no longer public
+    const cached2 = await db.settings.get('cloud-public-catalog:v1:https://example.test');
+    expect(cached2).toBeUndefined();
+  });
 });

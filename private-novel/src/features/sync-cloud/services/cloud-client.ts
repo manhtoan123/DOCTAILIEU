@@ -126,7 +126,15 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void):Promise<{books
     await checkDevice(context);
 
     if(catalog.unchanged&&cached){
-      return {books:cached.books,publicAccess:cached.publicAccess};
+      if(!catalog.publicAccess){
+        try{
+          await db.transaction('rw',db.settings,async()=>{
+            await checkDevice(context);
+            await db.settings.delete(catalogCacheKey());
+          });
+        }catch(error){if(error instanceof CloudRequestError)throw error;}
+      }
+      return {books:cached.books,publicAccess:catalog.publicAccess};
     }
 
     const deletions=await observe(readDeletedCloudBooks(context));
