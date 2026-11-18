@@ -327,4 +327,102 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     const cached2 = await db.settings.get('cloud-public-catalog:v1:https://example.test');
     expect(cached2).toBeUndefined();
   });
+
+  it('fails safely without corrupting cache or exposing deleted books when deletions request fails during catalog change', async () => {
+    const originalBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Original Cached Book',
+      sha256: 'a'.repeat(64),
+      bytes: 100,
+      updatedAt: 1000,
+    };
+    const incomingBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000002',
+      title: 'Incoming Book (Might be deleted)',
+      sha256: 'b'.repeat(64),
+      bytes: 200,
+      updatedAt: 2000,
+    };
+
+    // Pre-populate IndexedDB cache with revision 10
+    await db.settings.put({
+      key: 'cloud-public-catalog:v1:https://example.test',
+      value: {
+        books: [originalBook],
+        publicAccess: true,
+        revision: 10,
+      },
+    });
+
+    // Server has revision 11 (catalog changed)
+    // /api/cloud/books succeeds with incomingBook
+    // /api/cloud/deletions fails with 500
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path.startsWith('/api/cloud/books')) {
+        return new Response(JSON.stringify({books: [incomingBook], cursor: null, revision: 11}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+        });
+      }
+      if (path.startsWith('/api/cloud/deletions')) {
+        return new Response(JSON.stringify({error: 'deletions_temporary_down'}), {status: 500});
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    // Calling refreshCloudCatalog must fail (throw) rather than returning unfiltered books
+    await expect(refreshCloudCatalog()).rejects.toThrow();
+
+    // The existing cache must remain completely untouched (not overwritten by unfiltered incomingBook)
+    const preservedCache = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+      books: CloudBook[];
+      publicAccess: boolean;
+      revision: number;
+    };
+    expect(preservedCache).toBeDefined();
+    expect(preservedCache.revision).toBe(10);
+    expect(preservedCache.books).toEqual([originalBook]);
+  });
+
+  it('fails safely and preserves existing cache when catalog request fails on cached client', async () => {
+    const cachedBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Safe Cached Book',
+      sha256: 'a'.repeat(64),
+      bytes: 100,
+      updatedAt: 1000,
+    };
+
+    // Pre-populate IndexedDB cache with revision 15
+    await db.settings.put({
+      key: 'cloud-public-catalog:v1:https://example.test',
+      value: {
+        books: [cachedBook],
+        publicAccess: true,
+        revision: 15,
+      },
+    });
+
+    // Mock fetch where /api/cloud/books network fails
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/cloud/device') return Response.json({deviceToken: 'device-token-123'});
+      if (path.startsWith('/api/cloud/books')) {
+        return new Response(JSON.stringify({error: 'network_failure'}), {status: 502});
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    await expect(refreshCloudCatalog()).rejects.toThrow();
+
+    // Cache is still preserved and safe
+    const preservedCache = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+      books: CloudBook[];
+      publicAccess: boolean;
+      revision: number;
+    };
+    expect(preservedCache).toBeDefined();
+    expect(preservedCache.revision).toBe(15);
+    expect(preservedCache.books).toEqual([cachedBook]);
+  });
 });
