@@ -62,9 +62,9 @@ it('validates saved tokens and device links without echoing invalid input',async
 it('adds bearer credentials to requests while preserving upload content headers and legacy transport options',async()=>{
  await readyBook();await connect();const calls:{path:string;init:RequestInit}[]=[];
  vi.stubGlobal('fetch',vi.fn(async(path:string,init:RequestInit)=>{calls.push({path,init});return init.method==='PUT'?Response.json({id,sha256:new Headers(init.headers).get('X-Content-SHA256')}):Response.json({books:[],cursor:null});}));
- expect(await syncLocalBooks()).toBe(1);expect(calls.map(call=>call.path)).toEqual(['/api/cloud/books','/api/cloud/books?features=1',`/api/cloud/books/${id}`]);
+ expect(await syncLocalBooks()).toBe(1);expect(calls.map(call=>call.path)).toEqual(['/api/cloud/books?limit=1&features=1',`/api/cloud/books/${id}`]);
  for(const call of calls){expect(new Headers(call.init.headers).get('Authorization')).toBe(`Bearer ${tokenA}`);expect(call.path).not.toContain(tokenA);expect(call.init.credentials).toBe('same-origin');expect(call.init.redirect).toBe('error');}
- const headers=new Headers(calls[2].init.headers);expect(headers.get('Content-Type')).toBe('application/json');expect(headers.get('X-Content-SHA256')).toMatch(/^[a-f0-9]{64}$/);expect(headers.get('X-Book-Title')).toBe(encodeURIComponent('Synthetic 中文'));expect(await db.settings.get(ack)).toBeDefined();expect(await (await db.sources.get('original'))!.blob.text()).toBe('正文');
+ const headers=new Headers(calls[1].init.headers);expect(headers.get('Content-Type')).toBe('application/json');expect(headers.get('X-Content-SHA256')).toMatch(/^[a-f0-9]{64}$/);expect(headers.get('X-Book-Title')).toBe(encodeURIComponent('Synthetic 中文'));expect(await db.settings.get(ack)).toBeDefined();expect(await (await db.sources.get('original'))!.blob.text()).toBe('正文');
 });
 it('missing-token requests preserve legacy behavior and use connection/R2 error messages without passwords',async()=>{
  for(const [status,message] of [[401,'Kết nối thiết bị với kho cloud để tiếp tục.'],[503,'Kho cloud chưa được cấu hình: cần hoàn tất thiết lập R2.']] as const){

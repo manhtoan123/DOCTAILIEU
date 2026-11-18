@@ -17,8 +17,8 @@ it('automatically publishes original after text and retries source without repub
  const fixture=await seed();let original:any,ready=false,quota=true;const calls:string[]=[];const binaries:Uint8Array[]=[];
  vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
   calls.push(`${init?.method??'GET'} ${path}`);
+  if(path.includes('features=1'))return Response.json({books:[],cursor:null,features:{originalsV1:true}});
   if(path==='/api/cloud/books')return Response.json({books:[],cursor:null});
-  if(path==='/api/cloud/books?features=1')return Response.json({books:[],cursor:null,features:{originalsV1:true}});
   if(path===`/api/cloud/books/${book}`)return Response.json({id:book,sha256:new Headers(init?.headers).get('X-Content-SHA256')});
   if(path.endsWith('/originals'))return Response.json({originals:original?[{descriptor:original,state:ready?'ready':'pending',updatedAt:1}]:[]});
   if(init?.method==='POST'){

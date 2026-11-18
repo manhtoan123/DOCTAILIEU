@@ -1,5 +1,4 @@
-import NameDiscoverySettings from './features/ai/components/NameDiscoverySettings';
-import PolishSettings from './features/ai/components/PolishSettings';
+import TemporaryTranslation from './features/names-convert/components/TemporaryTranslation';
 import {NavigationLink} from './shared/components/NavigationLink';
 import {EffectiveNamesContext} from './features/names-convert/components/EffectiveNamesContext';
 import {readEffectiveNamesByBook} from './features/names-convert/services/scoped-names';
@@ -8,11 +7,11 @@ import {chapterIdForNumber} from './features/reader/services/chapter-route-numbe
 import {useSharedImage} from './shared/components/SharedImage';
 import {AlbumShelf} from './features/library/components/AlbumShelf';
 import {LibraryBookCard} from './features/library/components/LibraryBookCard';
-import {setLibraryBackground,storeSharedImage} from './features/sync-cloud/services/shared-images';
+import {setLibraryBackground} from './features/sync-cloud/services/shared-images';
 import {defaults,type ReaderSettings} from './core/domain';
 import {applyUiTheme,cachedUiTheme,normalizeUiTheme,type UiTheme} from './shared/ui-theme';
 import {UiThemePicker} from './shared/components/UiThemePicker';
-import {setReaderTheme} from './features/reader/services/reader-theme';
+import {setDefaultReaderMode,setReaderTheme} from './features/reader/services/reader-theme';
 import {startSharedStateSync} from './features/sync-cloud/services/shared-state-sync';
 import SharedSyncPanel from './features/sync-cloud/components/SharedSyncPanel';
 import {ConvertedTitle,type TitlePresentation} from './features/names-convert/components/ConvertedTitle';
@@ -26,11 +25,7 @@ import {setLanguageStatus} from './features/names-convert/services/language-clie
 import {convertBackend,useConvertBackend} from './features/names-convert/services/convert-server-client';
 import ImportDialog from './features/import-export/components/ImportDialog';
 import DictionaryPanel from './features/names-convert/components/DictionaryPanel';
-import {PromptStockPanel} from './features/ai/components/PromptStockPanel';
-<<<<<<< HEAD
-=======
-import {AiFallbackOrderSettings} from './features/ai/components/AiFallbackOrderSettings';
->>>>>>> 6edf930 (Update current Private Novel code and docs)
+import {AiSettingsWorkspace} from './features/ai/components/AiSettingsWorkspace';
 import {AiLogPage} from './features/ai/components/AiLogPage';
 import {initializeAiLogOutbox} from './features/ai/services/ai-log-client';
 
@@ -43,11 +38,14 @@ import BackupPanel from './features/import-export/components/BackupPanel';
 import Reader from './features/reader/components/Reader';
 import {StoryDetail} from './features/library/components/StoryDetail';
 import CloudPanel from './features/sync-cloud/components/CloudPanel';
-import {syncLocalBooks,listCloudBooks,listDeletedCloudBooks,downloadCloudBook,deleteCloudBook,isPublicCloudLibrary,type CloudBook} from './features/sync-cloud/services/cloud-client';
+import {CloudRequestError,type CloudSyncIssue} from './features/sync-cloud/services/cloud-sync-status';
+import {syncLocalBooksReport,readCachedCloudCatalog,refreshCloudCatalog,listDeletedCloudBooks,downloadCloudBook,type CloudBook} from './features/sync-cloud/services/cloud-client';
+import {createCloudSnapshotWithMetadata,contentHash} from './features/sync-cloud/services/cloud-snapshot';
+import {download} from './features/import-export/services/backup';
 import {initializeCloudDevice,connectCloudDeviceFromLocation} from './features/sync-cloud/services/cloud-device';
-import {Modal,errorText} from './shared/components/common';
+import {errorText} from './shared/components/common';
 import {hasChinese} from './features/library/services/title-resolver';
-import {normalizeLibrarySearch} from './features/library/services/library-search';
+import {matchesLibraryBook,normalizeLibrarySearch} from './features/library/services/library-search';
 import {useChapterSearch} from './features/library/components/useChapterSearch';
 import {albumContains,buildAlbumTree,type AlbumNode} from './features/library/services/album-tree';
 import {parseReaderRoute,readerRoutePath,type ReaderRoute} from './features/reader/services/reader-route';
@@ -61,20 +59,19 @@ export default function App(){
   useEffect(()=>startPromptSync(),[]);
   useEffect(()=>{initializeAiLogOutbox();},[]);
   const books=useLiveQuery(()=>db.books.where('status').equals('ready').reverse().sortBy('updatedAt'),[]);const staged=useLiveQuery(()=>db.books.where('status').equals('staging').toArray(),[]);
-  const[tab,setTab]=useState<'library'|'appearance'|'dictionary'|'names'|'prompts'|'ai'|'ai-log'|'sync'|'backup'|'cloud'|'about'>('library');const[active,setActive]=useState('');const[importing,setImporting]=useState(false);const[search,setSearch]=useState('');const[toast,setToast]=useState('');const[languageStatus,setStatus]=useState('');const[edit,setEdit]=useState<Book>();
+  const[tab,setTab]=useState<'library'|'appearance'|'dictionary'|'names'|'prompts'|'ai'|'ai-log'|'sync'|'backup'|'cloud'|'about'>('library');const[active,setActive]=useState('');const[importing,setImporting]=useState(false);const[search,setSearch]=useState('');const[toast,setToast]=useState('');const[languageStatus,setStatus]=useState('');
   const [route,setRoute]=useState<ReaderRoute>(()=>parseReaderRoute(location.pathname,location.search));const routeRef=useRef(route);const routeGeneration=useRef(0);const appliedRoute=useRef<ReaderRoute|null>(null);const [readerNavigation,setReaderNavigation]=useState(0);
   const readingRoute=route.kind==='read'||route.kind==='numeric-read';
   const backend=useConvertBackend();
   useEffect(()=>startSharedStateSync(()=>convertBackend()==='local'&&!['read','numeric-read'].includes(routeRef.current.kind)),[]);
-<<<<<<< HEAD
-  const navigate=useCallback((next:ReaderRoute)=>{routeRef.current=next;routeGeneration.current++;history.pushState(null,'',readerRoutePath(next));setRoute(next);},[]);
-  useEffect(()=>{const pop=()=>{const next=parseReaderRoute(location.pathname,location.search);routeRef.current=next;routeGeneration.current++;setRoute(next);};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
-=======
   const navigate=useCallback((next:ReaderRoute)=>{routeRef.current=next;routeGeneration.current++;history.pushState(null,'',readerRoutePath(next));setRoute(next);if(next.kind==='read'||next.kind==='numeric-read')setOpening(true);},[]);
   useEffect(()=>{const pop=()=>{const next=parseReaderRoute(location.pathname,location.search);routeRef.current=next;routeGeneration.current++;setRoute(next);setOpening(next.kind==='read'||next.kind==='numeric-read');};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
->>>>>>> 6edf930 (Update current Private Novel code and docs)
   const [cloudStatus,setCloudStatus]=useState('');
   const [cloudSyncError,setCloudSyncError]=useState('');
+  const [syncFeedback,setSyncFeedback]=useState('');
+  const [manualSyncPhase,setManualSyncPhase]=useState<'queued'|'running'>();
+  const [syncIssues,setSyncIssues]=useState<CloudSyncIssue[]>([]);
+  const syncIssueState=useRef(new Map<string,{issue:CloudSyncIssue;retryAt:number}>());
   const [selectedAlbum,setSelectedAlbum]=useState<string|null>(()=>location.pathname==='/phong-toi'?new URLSearchParams(location.search).get('album'):null);
   const [darkRoom,setDarkRoom]=useState(()=>parseReaderRoute(location.pathname,location.search).kind==='library'&&location.pathname==='/phong-toi');
   const roomRef=useRef(darkRoom);
@@ -96,49 +93,155 @@ export default function App(){
   },[readingRoute,backend]);
   const [publicMode,setPublicMode]=useState(false);
   const [cloudBooks,setCloudBooks]=useState<CloudBook[]>([]),[cloudLoaded,setCloudLoaded]=useState(false),[cloudError,setCloudError]=useState(''),[opening,setOpening]=useState(()=>{const initial=parseReaderRoute(location.pathname,location.search);return initial.kind==='read'||initial.kind==='numeric-read';});
+  const [catalogRefreshing,setCatalogRefreshing]=useState(false);
+  const [catalogCached,setCatalogCached]=useState(false);
   const catalogGeneration=useRef(0);
-  const refreshCloud=useCallback(async()=>{const generation=++catalogGeneration.current;try{await listDeletedCloudBooks();const catalog=await listCloudBooks();if(generation===catalogGeneration.current){setCloudBooks(catalog);setPublicMode(isPublicCloudLibrary());setCloudLoaded(true);setCloudError('');}}catch(error){if(generation===catalogGeneration.current)setCloudError(errorText(error));}},[]);
+  const catalogSequence=useRef(0);
+  const catalogFlight=useRef<Promise<void>|undefined>(undefined),catalogAgain=useRef(false);
+  const catalogFetchedAt=useRef(0);
+  const refreshCloud=useCallback((afterWrite=false)=>{
+    if(catalogFlight.current){
+      catalogAgain.current||=afterWrite;
+      return catalogFlight.current;
+    }
+    const generation=catalogGeneration.current;
+    catalogSequence.current++;
+    setCatalogRefreshing(true);
+    const clearCloudCatalog=()=>{
+      if(catalogGeneration.current!==generation)return;
+      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setPublicMode(false);
+    };
+    const flight=(async()=>{
+      do{
+        catalogAgain.current=false;
+        try{
+          const catalog=await refreshCloudCatalog(clearCloudCatalog);
+          if(catalogGeneration.current!==generation||catalogAgain.current)continue;
+          setCloudBooks(catalog.books);setPublicMode(catalog.publicAccess);setCloudLoaded(true);setCatalogCached(false);setCloudError('');
+          catalogFetchedAt.current=Date.now();
+        }catch(error){
+          if(catalogGeneration.current!==generation||catalogAgain.current)continue;
+          if(error instanceof CloudRequestError&&error.kind==='access'){
+            clearCloudCatalog();
+          }
+          setCloudError(errorText(error));
+        }
+      }while(catalogGeneration.current===generation&&catalogAgain.current);
+    })().finally(()=>{
+      if(catalogFlight.current===flight){catalogFlight.current=undefined;setCatalogRefreshing(false);}
+    });
+    catalogFlight.current=flight;
+    return flight;
+  },[]);
   const[lastSetting,setLastSetting]=useState<'appearance'|'dictionary'|'names'|'prompts'|'ai'|'ai-log'|'sync'|'backup'|'cloud'|'about'>('dictionary');
   useEffect(()=>{if(publicMode&&(tab==='cloud'||tab==='backup')){setTab('dictionary');setLastSetting('dictionary');if(routeRef.current.kind==='settings'){const next:ReaderRoute={kind:'settings',group:'dictionary'};routeRef.current=next;history.replaceState(null,'',readerRoutePath(next));setRoute(next);}}},[publicMode,tab]);
   const [deviceReady,setDeviceReady]=useState(false);
-  const syncFlight=useRef<Promise<void>|undefined>(undefined),syncRequested=useRef(false);
-  const syncCloud=useCallback(()=>{
-    syncRequested.current=true;
+  const [deviceEpoch,setDeviceEpoch]=useState(0);
+  const syncFlight=useRef<Promise<void>|undefined>(undefined),syncRequested=useRef<'auto'|'retry'|'recheck'|undefined>(undefined);
+  const syncCloud=useCallback((mode:'auto'|'retry'|'recheck'='auto')=>{
+    if(mode==='recheck'||!syncRequested.current||(mode==='retry'&&syncRequested.current==='auto'))syncRequested.current=mode;
+    if(mode!=='auto'&&syncFlight.current){
+      setManualSyncPhase('queued');
+      setSyncFeedback('Đã xếp lượt kiểm tra. Sẽ chạy khi lượt đồng bộ hiện tại kết thúc.');
+    }
     if(syncFlight.current)return syncFlight.current;
-    syncFlight.current=(async()=>{
-      while(syncRequested.current){
-        syncRequested.current=false;
+    const generation=catalogGeneration.current;
+    const flight=(async()=>{
+      while(syncRequested.current&&catalogGeneration.current===generation){
+        const mode=syncRequested.current;
+        syncRequested.current=undefined;
+        if(mode!=='auto'){
+          setManualSyncPhase('running');
+          setSyncFeedback('Đang kiểm tra lại đồng bộ với Kho chung…');
+        }
         try{
-          await listDeletedCloudBooks();let transferred=false;
-          const count=await syncLocalBooks(message=>{transferred=true;setCloudStatus(message);});
+          const deleted=new Set(await listDeletedCloudBooks());
+          if(catalogGeneration.current!==generation)return;
+          const skip=new Set<string>();
+          let waiting=0;
+          const now=Date.now();
+          const only=mode==='retry'&&syncIssueState.current.size
+            ?new Set([...syncIssueState.current].filter(([,entry])=>entry.issue.kind==='temporary').map(([id])=>id))
+            :undefined;
+          for(const [id,{issue,retryAt}] of syncIssueState.current){
+            if(deleted.has(id)){syncIssueState.current.delete(id);continue;}
+            if(retryAt>now&&(!only||only.has(id)))waiting++;
+            if((mode!=='recheck'&&issue.kind!=='temporary')||retryAt>now)skip.add(id);
+          }
+          const report=await syncLocalBooksReport(message=>{
+            if(catalogGeneration.current===generation)setCloudStatus(message);
+          },{retry:true,skip,only});
+          if(catalogGeneration.current!==generation)return;
+          const foundConflict=report.issues.some(issue=>issue.stage==='snapshot'&&issue.kind==='conflict'&&syncIssueState.current.get(issue.bookId)?.issue.kind!=='conflict');
+          for(const id of syncIssueState.current.keys())if(!skip.has(id)&&(!only||only.has(id)))syncIssueState.current.delete(id);
+          for(const issue of report.issues)syncIssueState.current.set(issue.bookId,{issue,retryAt:Date.now()+issue.retryAfterMs});
+          setSyncIssues([...syncIssueState.current.values()].map(({issue})=>issue));
           setCloudSyncError('');
-          setCloudStatus(count?`Đã đưa ${count} truyện lên kho chung.`:transferred?'Đã lưu file gốc lên kho chung.':'');
-          if(transferred)await refreshCloud();
-        }catch(error){setCloudStatus('');setCloudSyncError(errorText(error));}
+          setCloudStatus([report.snapshots&&`Đã đưa ${report.snapshots} bản đọc lên Kho chung.`,report.originals&&`Đã lưu ${report.originals} tệp gốc.`].filter(Boolean).join(' '));
+          if(mode!=='auto'){
+            const remaining=syncIssueState.current.size;
+            setSyncFeedback(remaining
+              ?`Đã kiểm tra lại. Còn ${remaining} truyện chưa đồng bộ xong.${waiting?` ${waiting} truyện đang chờ Kho chung cho thử lại.`:''}`
+              :'Đã kiểm tra lại. Không còn truyện báo lỗi đồng bộ.');
+          }
+          if(report.snapshots||report.originals||foundConflict)await refreshCloud(true);
+        }catch(error){
+          if(catalogGeneration.current===generation){
+            setCloudStatus('');setCloudSyncError(errorText(error));
+            if(mode!=='auto')setSyncFeedback('Chưa hoàn tất kiểm tra lại. Xem lỗi đồng bộ bên dưới.');
+          }
+        }finally{
+          if(mode!=='auto'&&catalogGeneration.current===generation){
+            const next=syncRequested.current;
+            setManualSyncPhase(next&&next!=='auto'?'queued':undefined);
+          }
+        }
       }
-    })().finally(()=>{syncFlight.current=undefined;});
-    return syncFlight.current;
+    })().finally(()=>{if(syncFlight.current===flight)syncFlight.current=undefined;});
+    syncFlight.current=flight;
+    return flight;
   },[refreshCloud]);
   const readyBookIds=books?.map(book=>book.id).sort().join('|');
   const sourceRevisions=useLiveQuery(async()=>JSON.stringify(await db.sources.orderBy('[bookId+syncRevision]').keys()),[]);
-  useEffect(()=>{if(!deviceReady||!readyBookIds)return;const timer=setTimeout(()=>void syncCloud(),300);return()=>clearTimeout(timer);},[readyBookIds,sourceRevisions,syncCloud,deviceReady]);
+  useEffect(()=>{if(!deviceReady||!readyBookIds)return;const timer=setTimeout(()=>void syncCloud(),300);return()=>clearTimeout(timer);},[readyBookIds,sourceRevisions,syncCloud,deviceReady,deviceEpoch]);
   useEffect(()=>{if(!deviceReady)return;const retry=()=>{void syncCloud();};window.addEventListener('online',retry);return()=>window.removeEventListener('online',retry);},[syncCloud,deviceReady]);
   const notify=useCallback((message:string)=>setToast(message),[]);
+  const conflictExport=useRef(false);
+  async function exportConflictingBook(bookId:string,remote?:CloudBook){
+    if(conflictExport.current)return;
+    conflictExport.current=true;
+    try{
+      const {bytes}=await createCloudSnapshotWithMetadata(bookId);
+      const sha256=await contentHash(bytes);
+      if(sha256===remote?.sha256){notify('Bản đọc đã trùng với Kho chung. Hãy kiểm tra lại đồng bộ.');return;}
+      download(new Blob([new Uint8Array(bytes)],{type:'application/octet-stream'}),`thuphong-${bookId}-${remote?.sha256??'chua-co-sha-kho'}-${sha256}.snapshot`);
+      notify('Đã xuất bản đọc trên thiết bị.');
+    }catch(error){notify(errorText(error));}
+    finally{conflictExport.current=false;}
+  }
   useEffect(()=>{
     let alive=true,generation=0;
-    function settle(promise:Promise<boolean>){const current=++generation;setDeviceReady(false);void promise.then(connected=>{if(alive&&current===generation&&connected)notify('Đã kết nối thiết bị với kho cloud.');}).catch(error=>{if(alive&&current===generation)notify(errorText(error));}).finally(()=>{if(alive&&current===generation)setDeviceReady(true);});}
+    function settle(promise:Promise<boolean>){const current=++generation;
+      catalogGeneration.current++;catalogFlight.current=undefined;catalogAgain.current=false;
+      syncFlight.current=undefined;syncRequested.current=undefined;syncIssueState.current.clear();
+      setCloudBooks([]);setCloudLoaded(false);setCatalogCached(false);setCatalogRefreshing(false);setPublicMode(false);setCloudError('');
+      setSyncIssues([]);setCloudStatus('');setCloudSyncError('');setSyncFeedback('');setManualSyncPhase(undefined);setDeviceReady(false);setDeviceEpoch(epoch=>epoch+1);void promise.then(connected=>{if(alive&&current===generation&&connected)notify('Đã kết nối thiết bị với kho cloud.');}).catch(error=>{if(alive&&current===generation)notify(errorText(error));}).finally(()=>{if(alive&&current===generation)setDeviceReady(true);});}
     const hashChange=()=>{if(location.hash.startsWith('#cloud-connect'))settle(connectCloudDeviceFromLocation());};
-    settle(initializeCloudDevice());window.addEventListener('hashchange',hashChange);
-    return()=>{alive=false;window.removeEventListener('hashchange',hashChange);};
+    const disconnected=()=>settle(Promise.resolve(false));
+    settle(initializeCloudDevice());window.addEventListener('hashchange',hashChange);window.addEventListener('cloud-device-disconnected',disconnected);
+    return()=>{alive=false;window.removeEventListener('hashchange',hashChange);window.removeEventListener('cloud-device-disconnected',disconnected);};
   },[notify]);
   useEffect(()=>{
     if(!deviceReady)return;
     let alive=true;
-    void refreshCloud();
-    const refresh=()=>{if(!document.hidden)void refreshCloud();};
+    const sequence=catalogSequence.current;
+    void readCachedCloudCatalog().then(cached=>{
+      if(alive&&cached&&sequence===catalogSequence.current){setCloudBooks(cached);setCatalogCached(true);}
+    }).finally(()=>{if(alive)void refreshCloud();});
+    const refresh=()=>{if(!document.hidden&&Date.now()-catalogFetchedAt.current>=1800000)void refreshCloud();};
     const timer=setInterval(refresh,300000);window.addEventListener('focus',refresh);
-    return()=>{alive=false;catalogGeneration.current++;clearInterval(timer);window.removeEventListener('focus',refresh);};
-  },[deviceReady,refreshCloud]);
+    return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[deviceReady,deviceEpoch,refreshCloud]);
   const[detail,setDetail]=useState('');const[entryChapter,setEntryChapter]=useState<string>();const[readerOwnerGeneration,setReaderOwnerGeneration]=useState(0);const libraryScroll=useRef(0);
   function openDetail(id:string){libraryScroll.current=window.scrollY;navigate({kind:'book',bookId:id});}
   function openReader(id:string,chapterId?:string){navigate({kind:'read',bookId:id,chapterId});}
@@ -175,14 +278,16 @@ export default function App(){
     }catch(error){notify(errorText(error));}
     finally{demoOpening.current=false;}
   }
-  const deletedOnCloud=useLiveQuery(()=>db.transaction('r',db.settings,async()=>{
+  const cloudDeletions=useLiveQuery(()=>db.transaction('r',db.settings,async()=>{
     const deletedPrefix=`cloud-deleted:${location.origin}:`,protectedPrefix=`cloud-delete-review:${location.origin}:`;
     const deleted=await db.settings.where('key').startsWith(deletedPrefix).toArray(),protectedRows=await db.settings.where('key').startsWith(protectedPrefix).toArray();
     const protectedIds=new Set(protectedRows.map(row=>row.key.slice(protectedPrefix.length)));
-    return new Set(deleted.map(row=>row.key.slice(deletedPrefix.length)).filter(id=>!protectedIds.has(id)));
+    const ids=new Set(deleted.map(row=>row.key.slice(deletedPrefix.length)));
+    return {ids,purge:new Set([...ids].filter(id=>!protectedIds.has(id)))};
   }),[]);
+  const deletedOnCloud=cloudDeletions?.purge;
   const localIds=new Set(books?.map(book=>book.id));
-  const shelf=[...(books||[]),...cloudBooks.filter(book=>!localIds.has(book.id)).map(book=>({...book,author:book.author??'',createdAt:book.updatedAt,status:'ready' as const,chapterCount:0,charCount:0}))];
+  const shelf=[...(books||[]),...cloudBooks.filter(book=>!localIds.has(book.id)&&!cloudDeletions?.ids.has(book.id)).map(book=>({...book,author:book.author??'',createdAt:book.updatedAt,status:'ready' as const,chapterCount:0,charCount:0}))];
   const detailDestination:ReaderRoute=!darkRoom&&detail&&shelf.find(book=>book.id===detail)?.album
     ?{kind:'library',room:'dark'}:libraryDestination;
   const albumRegistry=useLiveQuery(async()=>{try{return await readStoredAlbumRegistry();}catch{return undefined;}},[]);
@@ -199,13 +304,15 @@ export default function App(){
   const currentBooks=search.trim()?(selectedAlbum?shelf.filter(book=>albumContains(selectedAlbum,book.album)):darkRoom?shelf.filter(book=>!!book.album):directBooks):directBooks;
   const searchChapters=!readingRoute&&tab==='library'&&!detail&&(!darkRoom||!!selectedAlbum);
   const chapterSearch=useChapterSearch(searchChapters?currentBooks.filter(book=>localIds.has(book.id)).map(book=>book.id):[],searchChapters?search:'',titleContext?.namesByBook,JSON.stringify(titleContext?{names:[...titleContext.namesByBook],global:titleContext.global,dictionaries:titleContext.dictionaries}:null));
+  const searchNeedle=normalizeLibrarySearch(search);
   const filtered=currentBooks.filter(b=>{
     const entry=titleIndex[b.id],signature=titleContext?JSON.stringify({names:titleContext.namesByBook.get(b.id)||[],global:titleContext.global,dictionaries:titleContext.dictionaries}):'';
     const converted=b.displayTitle||(entry?.text===b.title&&entry.signature===signature?entry.value:'');
-    return normalizeLibrarySearch(`${b.title} ${converted} ${b.author} ${b.album||''}`).includes(normalizeLibrarySearch(search))||Boolean(chapterSearch.matches[b.id]);
+    return matchesLibraryBook([b.title,converted],b.author,b.album,searchNeedle)||Boolean(chapterSearch.matches[b.id]);
   });
   const emptyView=darkRoom&&!selectedAlbum?!childAlbums.length:!filtered.length;
-  const catalogLoading=books===undefined||(!cloudLoaded&&!cloudError);
+  const catalogLoading=books===undefined||(!cloudLoaded&&!catalogCached&&!cloudError);
+  const catalogCurrent=cloudLoaded&&!cloudError&&!catalogRefreshing;
   const showRoomEntry=!darkRoom&&!selectedAlbum&&!search.trim()&&!directBooks.length&&albums.length>0;
   async function openShelf(id:string,detailMode=false){
     if(opening)return;const generation=routeGeneration.current;setOpening(true);
@@ -217,7 +324,7 @@ export default function App(){
   useEffect(()=>{
     if(routeRef.current!==route)return;
     const generation=++routeGeneration.current;let alive=true;
-    if(route.kind==='library'||route.kind==='settings'){
+    if(route.kind==='library'||route.kind==='settings'||route.kind==='translate'){
       setOpening(false);setActive('');setDetail('');setTab(route.kind==='settings'?route.group:'library');
       if(route.kind==='settings')setLastSetting(route.group);
       return;
@@ -284,21 +391,14 @@ export default function App(){
   const darkRoomLink=<NavigationLink className="text-button" href="/phong-toi" aria-label="Mở Phòng tối" onNavigate={()=>enterRoom(true)}>Phòng tối</NavigationLink>;
   async function addAlbum(){if(!newAlbumName.trim())return;try{const album=await createAlbum(selectedAlbum?`${selectedAlbum}/${newAlbumName.trim()}`:newAlbumName);selectAlbum(album.name);}catch(e){notify(errorText(e));}}
 
-  async function removeShelf(book:Book){
-    const shared=cloudLoaded||cloudBooks.some(row=>row.id===book.id)||!!await db.settings.get(`cloud-uploaded:${location.origin}:${book.id}`);
-    try{if(shared)await deleteCloudBook(book.id);await removeBookWithLocalData(book.id);setCloudBooks(current=>current.filter(row=>row.id!==book.id));notify(shared?'Đã xóa truyện khỏi kho chung và thiết bị này.':'Đã xóa bản trên thiết bị.');void refreshCloud();}catch(error){notify(errorText(error));}
-  }
-
-<<<<<<< HEAD
-  return <EffectiveNamesContext.Provider value={readingRoute?(active?undefined:null):titleContext?.namesByBook??null}>{active?<Reader key={`${active}:${entryChapter||'resume'}:${readerNavigation}`} bookId={active} initialChapterId={entryChapter} backHref={readerRoutePath(detail?{kind:'book',bookId:active}:libraryDestination)} backLabel={detail?'← Thông tin truyện':darkRoom?'← Phòng tối':'← Tủ sách'} onChapterChange={ownedChapterChanged} onBack={()=>navigate(detail?{kind:'book',bookId:active}:libraryDestination)} onBookInfo={()=>navigate({kind:'book',bookId:active})} onAiSettings={()=>navigate({kind:'settings',group:'ai',bookId:active})} notify={notify}/>:<div className={`shell ${libraryBackground?'has-library-background':''}`} style={libraryBackground?{backgroundImage:`url("${libraryBackground}")`}:undefined}>
-=======
   const directReaderPending=opening&&readingRoute&&!active;
+  const temporaryRoute=route.kind==='translate';
   return <EffectiveNamesContext.Provider value={readingRoute?(active?undefined:null):titleContext?.namesByBook??null}>{directReaderPending?<main className="reader-route-loading" role="status" aria-live="polite">Đang mở chương…</main>:active?<Reader key={`${active}:${entryChapter||'resume'}:${readerNavigation}`} bookId={active} initialChapterId={entryChapter} backHref={readerRoutePath(detail?{kind:'book',bookId:active}:libraryDestination)} backLabel={detail?'← Thông tin truyện':darkRoom?'← Phòng tối':'← Tủ sách'} onChapterChange={ownedChapterChanged} onBack={()=>navigate(detail?{kind:'book',bookId:active}:libraryDestination)} onBookInfo={()=>navigate({kind:'book',bookId:active})} onAiSettings={()=>navigate({kind:'settings',group:'ai',bookId:active})} notify={notify}/>:<div className={`shell ${libraryBackground?'has-library-background':''}`} style={libraryBackground?{backgroundImage:`url("${libraryBackground}")`}:undefined}>
->>>>>>> 6edf930 (Update current Private Novel code and docs)
     <header className="sidebar"><NavigationLink className="brand" href="/" onNavigate={()=>enterRoom(false)}><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M5 9c7-3 12-2 15 1 3-3 8-4 15-1v23c-7-3-12-2-15 1-3-3-8-4-15-1z"/><path d="M20 10v23"/></svg><span>Thư phòng</span></NavigationLink>
-    <nav aria-label="Điều hướng chính"><button className={tab==='library'?'active':''} aria-current={tab==='library'&&!darkRoom?'page':undefined} onClick={()=>enterRoom(false)}><span>▤</span>Tủ sách</button><button className={tab!=='library'?'active':''} aria-current={tab!=='library'?'page':undefined} onClick={()=>{navigate({kind:'settings',group:lastSetting});}}><span>⚙</span>Cài đặt</button></nav>
+    <nav aria-label="Điều hướng chính"><button className={!temporaryRoute&&tab==='library'?'active':''} aria-current={!temporaryRoute&&tab==='library'&&!darkRoom?'page':undefined} onClick={()=>enterRoom(false)}><span>▤</span>Tủ sách</button><button className={temporaryRoute?'active':''} aria-current={temporaryRoute?'page':undefined} onClick={()=>{if(!temporaryRoute)navigate({kind:'translate'});}}>Dịch tạm</button><button className={!temporaryRoute&&tab!=='library'?'active':''} aria-current={!temporaryRoute&&tab!=='library'?'page':undefined} onClick={()=>{navigate({kind:'settings',group:lastSetting});}}><span>⚙</span>Cài đặt</button></nav>
     </header>
     <main className="workspace">
+    {temporaryRoute?<TemporaryTranslation onDictionary={()=>navigate({kind:'settings',group:'dictionary'})}/>:<>
     {tab!=='library'&&<header className="settings-heading"><h1>Cài đặt</h1><select aria-label="Nhóm cài đặt" value={tab} onChange={event=>{const group=event.target.value as typeof lastSetting;navigate({kind:'settings',group});}}><option value="appearance">Giao diện</option><option value="dictionary">Từ điển</option><option value="names">Name riêng</option><option value="ai">Dịch AI &amp; Prompt</option><option value="ai-log">Nhật ký</option><option value="sync">Đồng bộ chỉnh sửa</option>{!publicMode&&<><option value="cloud">Kho & thiết bị</option><option value="backup">Sao lưu & khôi phục</option></>}<option value="about">Thông tin</option></select></header>}
     {tab==='library'&&detail&&<StoryDetail key={detail} bookId={detail} backHref={readerRoutePath(detailDestination)} backLabel={detailDestination.room==='dark'?'← Phòng tối':'← Tủ sách'} onBack={()=>navigate(detailDestination)} onRead={chapterId=>openReader(detail,chapterId)}/>}
     {tab==='library'&&!detail&&<>
@@ -310,7 +410,7 @@ export default function App(){
         <div className="album-title-group"><h1>{selectedAlbum?<ConvertedTitle text={currentAlbum?.name||selectedAlbum} bookId="" showOriginal/>:darkRoom?'Phòng tối':'Tủ sách'}</h1></div>
         <div className="library-actions">
           {darkRoom&&<button aria-expanded={creatingAlbum} onClick={()=>setCreatingAlbum(old=>!old)}>{selectedAlbum?'Tạo Album con / Series':'Tạo Album'}</button>}
-          {darkRoom&&<button disabled={opening} aria-pressed={librarySelecting} onClick={toggleLibrarySelection}>{librarySelecting?'Xong':'Quản lý'}</button>}
+          {darkRoom&&<button disabled={opening||(!catalogCurrent&&!librarySelecting)} aria-pressed={librarySelecting} onClick={toggleLibrarySelection}>{librarySelecting?'Xong':'Quản lý'}</button>}
           <button className="primary" onClick={()=>setImporting(true)}>Thêm truyện</button>
         </div>
       </header>
@@ -318,11 +418,26 @@ export default function App(){
         <input aria-label={selectedAlbum?'Tên Album con mới':'Tên Album mới'} value={newAlbumName} onChange={e=>setNewAlbumName(e.target.value)} maxLength={120}/>
         <button onClick={()=>void addAlbum()}>Tạo</button>
       </div>}
-      {darkRoom&&librarySelecting&&selectedCount>0&&<div className="library-selection-actions" role="group" aria-label="Thao tác đã chọn"><span>{selectedCount} đã chọn</span><button disabled={opening||selectedCount!==1} onClick={()=>setManagingLibrary({action:'rename',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>Sửa tên</button><button className="btn-danger" disabled={opening} onClick={()=>setManagingLibrary({action:'delete',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>Xóa</button></div>}
+      {darkRoom&&librarySelecting&&selectedCount>0&&<div className="library-selection-actions" role="group" aria-label="Thao tác đã chọn"><span>{selectedCount} đã chọn</span><button disabled={opening||!catalogCurrent||selectedCount!==1} onClick={()=>setManagingLibrary({action:'rename',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>{selectedAlbums.length?'Sửa tên Album':'Sửa thông tin'}</button><button className="btn-danger" disabled={opening||!catalogCurrent} onClick={()=>setManagingLibrary({action:'delete',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>Xóa</button></div>}
       <section className="library-section">
         {shelf.map(b=>!b.displayTitle&&<ConvertedTitle key={b.id} text={b.title} bookId={b.id} onReady={recordTitle} render={false}/>)}
         {cloudStatus&&<p className="muted" role="status">{cloudStatus}</p>}
-        {(cloudError||cloudSyncError)&&<p className="notice" role="status">{cloudError||cloudSyncError} <button onClick={()=>void syncCloud().then(()=>refreshCloud())}>Thử lại kho</button></p>}
+        {syncFeedback&&!syncIssues.length&&<p className="notice" role="status">{syncFeedback}</p>}
+        {cloudError&&<p className="notice" role="status">{cloudLoaded||catalogCached?'Kho chung chưa cập nhật. ':''}{cloudError} <button disabled={catalogRefreshing} onClick={()=>void refreshCloud().then(()=>syncCloud('auto'))}>Thử lại kho</button></p>}
+        {cloudSyncError&&cloudSyncError!==cloudError&&<p className="notice" role="status">{cloudSyncError} <button disabled={!!manualSyncPhase} onClick={()=>void syncCloud('recheck')}>Thử lại đồng bộ</button></p>}
+        {syncIssues.length>0&&<details className="notice">
+          <summary>{syncIssues.length} truyện chưa đồng bộ xong</summary>
+          <ul>{syncIssues.map(issue=>{
+            const remote=issue.local&&cloudLoaded&&!cloudError?cloudBooks.find(book=>book.id===issue.bookId):undefined;
+            return <li key={issue.bookId}><strong>{issue.title}</strong> · {issue.stage==='snapshot'?'Bản đọc':'Tệp gốc'} · {issue.message}
+              {issue.local&&remote&&<div>Bản gửi từ thiết bị {issue.local.bytes.toLocaleString('vi')} byte, SHA-256 <code>{issue.local.sha256.slice(0,12)}…</code><br/>Bản Kho chung {remote.bytes.toLocaleString('vi')} byte, SHA-256 <code>{remote.sha256.slice(0,12)}…</code></div>}
+              {issue.stage==='snapshot'&&issue.kind==='conflict'&&<button onClick={()=>void exportConflictingBook(issue.bookId,remote)}>Tải bản đọc trên thiết bị</button>}
+            </li>;
+          })}</ul>
+          {syncIssues.some(issue=>issue.kind==='temporary')&&<button disabled={!!manualSyncPhase} onClick={()=>void syncCloud('retry')}>Thử lại mục có lỗi tạm thời</button>}
+          {syncIssues.some(issue=>issue.kind!=='temporary')&&<button disabled={!!manualSyncPhase} onClick={()=>void syncCloud('recheck')}>{manualSyncPhase==='queued'?'Đã xếp hàng kiểm tra':manualSyncPhase==='running'?'Đang kiểm tra lại…':'Kiểm tra lại sau khi xử lý'}</button>}
+          {syncFeedback&&<p className="muted" role="status">{syncFeedback}</p>}
+        </details>}
 
         {darkRoom&&childAlbums.length > 0 && (
           <AlbumShelf
@@ -330,6 +445,7 @@ export default function App(){
             search={search} onSearch={setSearch} opening={opening} onRead={id=>void openShelf(id)}
             albums={childAlbums}
             heading={selectedAlbum?'Album con / Series':'Album tác giả'}
+            catalogStatus={!cloudLoaded&&!catalogCached&&!cloudError?'Đang tải Kho chung…':catalogRefreshing?'Đang cập nhật Kho chung…':undefined}
             onSelect={selectAlbum}
             selected={selectedAlbums}
             onToggle={librarySelecting?path=>toggleSelected('album',path):undefined}
@@ -382,6 +498,7 @@ export default function App(){
                 compact={libraryView==='compact'}
                 displayTitle={book.displayTitle || (titleIndex[book.id]?.text === book.title ? titleIndex[book.id].value : book.title)}
                 isLocal={localIds.has(book.id)}
+                canEdit={localIds.has(book.id)||catalogCurrent}
                 deletedOnCloud={deletedOnCloud?.has(book.id) ?? false}
                 opening={opening}
                 selected={selectedBooks.includes(book.id)}
@@ -391,8 +508,11 @@ export default function App(){
                 onRead={() => void openShelf(book.id)}
                 chapterMatch={chapterSearch.matches[book.id]}
                 onReadChapter={chapterId=>openReader(book.id,chapterId)}
-                onEdit={() => setEdit({...book})}
-                onRemove={() => void removeShelf(book)}
+                onEdit={() => setManagingLibrary({action:'rename',bookIds:[book.id],albumPaths:[]})}
+                onRemove={() => {
+                  if (!catalogCurrent) {notify('Cần cập nhật Kho chung trước khi xóa truyện.'); return;}
+                  setManagingLibrary({action:'delete',bookIds:[book.id],albumPaths:[]});
+                }}
               />
             ))}
           </div>
@@ -400,20 +520,16 @@ export default function App(){
       </section>
       {!darkRoom&&!showRoomEntry&&<footer className="room-footer">{darkRoomLink}</footer>}
     </>}
-    {tab==='appearance'&&<section className="appearance-page"><h2>Giao diện</h2><div className="appearance-theme-panel"><h3>Màu giao diện</h3><UiThemePicker value={uiTheme} onChange={theme=>void chooseUiTheme(theme)} disabled={themeSaving}/></div><h3>Ảnh nền tủ truyện</h3><div className="shelf-background-tools"><label className="image-picker">Ảnh nền<input aria-label="Chọn ảnh nền tủ truyện" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void setLibraryBackground(file).catch(error=>notify(errorText(error)));e.target.value='';}}/></label>{(appearance?.value as ReaderSettings|undefined)?.libraryBackground&&<button onClick={()=>void setLibraryBackground().catch(error=>notify(errorText(error)))}>Bỏ ảnh nền</button>}</div></section>}
-<<<<<<< HEAD
-    {tab==='names'&&<BookNamesSettings books={books} bookId={route.kind==='settings'&&route.group==='names'?route.bookId:undefined} onSelect={bookId=>navigate({kind:'settings',group:'names',bookId})}/>}{tab==='sync'&&<SharedSyncPanel/>}{tab==='dictionary'&&<DictionaryPanel/>}{(tab==='ai'||tab==='prompts')&&<><PolishSettings/><NameDiscoverySettings/><PromptStockPanel key={route.kind==='settings'?route.bookId||'global':'global'} initialBookId={route.kind==='settings'?route.bookId:undefined} books={books||[]} notify={notify}/></>}
-=======
-    {tab==='names'&&<BookNamesSettings books={books} bookId={route.kind==='settings'&&route.group==='names'?route.bookId:undefined} onSelect={bookId=>navigate({kind:'settings',group:'names',bookId})}/>}{tab==='sync'&&<SharedSyncPanel/>}{tab==='dictionary'&&<DictionaryPanel/>}{(tab==='ai'||tab==='prompts')&&<><PolishSettings/><NameDiscoverySettings/><AiFallbackOrderSettings notify={notify}/><PromptStockPanel key={route.kind==='settings'?route.bookId||'global':'global'} initialBookId={route.kind==='settings'?route.bookId:undefined} books={books||[]} notify={notify}/></>}
->>>>>>> 6edf930 (Update current Private Novel code and docs)
-    {tab==='ai-log'&&<AiLogPage/>}{tab==='backup'&&<BackupPanel/>}{tab==='cloud'&&<CloudPanel status={cloudSyncError||cloudStatus} onSync={syncCloud} onRead={id=>openReader(id)}/>}{tab==='about'&&<section><h2>Thông tin</h2><div className="panel"><p>Truyện lưu trên thiết bị và tự đồng bộ khi có kho chung. Người có đường dẫn kho chung có thể đọc truyện đã đồng bộ.</p><p>Dịch AI và Nghe sách gửi văn bản đến dịch vụ đã cấu hình. Ứng dụng có thể không mở lại được khi hoàn toàn mất mạng.</p><button onClick={async()=>{const ok=await navigator.storage?.persist();notify(ok?'Trình duyệt đã cho phép lưu trữ bền vững. Vẫn cần sao lưu.':'Trình duyệt chưa cấp lưu trữ bền vững. Hãy sao lưu thường xuyên.');}}>Xin lưu trữ bền vững</button><button onClick={async()=>{await navigator.clipboard.writeText(location.origin);notify('Đã sao chép địa chỉ ứng dụng.');}}>Sao chép địa chỉ</button></div>
+    {tab==='appearance'&&<section className="appearance-page"><h2>Giao diện</h2><div className="appearance-theme-panel"><h3>Màu giao diện</h3><UiThemePicker value={uiTheme} onChange={theme=>void chooseUiTheme(theme)} disabled={themeSaving}/></div><div className="appearance-theme-panel"><h3>Chế độ đọc sách</h3><label className="setting-line" style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',margin:'8px 0'}}><span>Mặc định mở chương</span><select aria-label="Mặc định mở chương" value={(appearance?.value as ReaderSettings|undefined)?.defaultMode||defaults.defaultMode||'raw'} onChange={e=>void setDefaultReaderMode(e.target.value as 'raw'|'convert').catch(error=>notify(errorText(error)))} style={{padding:'6px 10px',borderRadius:'4px'}}><option value="raw">Bản gốc</option><option value="convert">Bản Convert</option></select></label></div><h3>Ảnh nền tủ truyện</h3><div className="shelf-background-tools"><label className="image-picker">Ảnh nền<input aria-label="Chọn ảnh nền tủ truyện" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void setLibraryBackground(file).catch(error=>notify(errorText(error)));e.target.value='';}}/></label>{(appearance?.value as ReaderSettings|undefined)?.libraryBackground&&<button onClick={()=>void setLibraryBackground().catch(error=>notify(errorText(error)))}>Bỏ ảnh nền</button>}</div></section>}
+{tab==='names'&&<BookNamesSettings books={books} bookId={route.kind==='settings'&&route.group==='names'?route.bookId:undefined} onSelect={bookId=>navigate({kind:'settings',group:'names',bookId})}/>}{tab==='sync'&&<SharedSyncPanel/>}{tab==='dictionary'&&<DictionaryPanel/>}{(tab==='ai'||tab==='prompts')&&<AiSettingsWorkspace initialBookId={route.kind==='settings'?route.bookId:undefined} books={books||[]} notify={notify}/>}
+    {tab==='ai-log'&&<AiLogPage/>}{tab==='backup'&&<BackupPanel/>}{tab==='cloud'&&<CloudPanel status={cloudSyncError||cloudStatus} onSync={()=>syncCloud('recheck')} onRead={id=>openReader(id)}/>}{tab==='about'&&<section><h2>Thông tin</h2><div className="panel"><p>Truyện lưu trên thiết bị và tự đồng bộ khi có kho chung. Người có đường dẫn kho chung có thể đọc truyện đã đồng bộ.</p><p>Dịch AI và Nghe sách gửi văn bản đến dịch vụ đã cấu hình. Ứng dụng có thể không mở lại được khi hoàn toàn mất mạng.</p><button onClick={async()=>{const ok=await navigator.storage?.persist();notify(ok?'Trình duyệt đã cho phép lưu trữ bền vững. Vẫn cần sao lưu.':'Trình duyệt chưa cấp lưu trữ bền vững. Hãy sao lưu thường xuyên.');}}>Xin lưu trữ bền vững</button><button onClick={async()=>{await navigator.clipboard.writeText(location.origin);notify('Đã sao chép địa chỉ ứng dụng.');}}>Sao chép địa chỉ</button></div>
     {!!staged?.length&&<div className="panel"><h2>Bản nhập chưa hoàn tất ({staged.length})</h2><p>Những tác vụ này bị gián đoạn trước khi nhập xong. Có thể xóa phần tạm và nhập lại từ file gốc.</p>{staged.map(b=><div className="restore-row" key={b.id}><span>{b.title}</span><button onClick={()=>void deleteBook(b.id)}>Xóa bản tạm</button></div>)}</div>}
     </section>}
+    </>}
     </main>
   </div>}
-  {managingLibrary&&darkRoom&&tab==='library'&&!detail&&<LibraryManagement books={books||[]} cloudBooks={cloudBooks} {...managingLibrary} shared={cloudLoaded} onClose={()=>setManagingLibrary(undefined)} onChanged={()=>{clearSelection();void refreshCloud();}}/>}
+  {managingLibrary&&tab==='library'&&!detail&&<LibraryManagement books={books||[]} cloudBooks={cloudBooks} {...managingLibrary} shared={cloudLoaded} onClose={()=>setManagingLibrary(undefined)} onChanged={()=>{clearSelection();void refreshCloud(true);}}/>}
   {importing&&<ImportDialog initialAlbum={selectedAlbum||''} onClose={()=>setImporting(false)} onDone={id=>{setImporting(false);setDetail('');openReader(id);notify('Đã thêm truyện vào thư viện.');}}/>}
-  {edit&&<Modal title="Thông tin truyện" onClose={()=>setEdit(undefined)}><label>Tên truyện<input value={edit.title} onChange={e=>setEdit({...edit,title:e.target.value})}/></label><label>Ảnh bìa<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void storeSharedImage(file).then(cover=>setEdit(current=>current?{...current,cover}:current)).catch(error=>notify(errorText(error)));}}/></label>{edit.cover&&<button onClick={()=>setEdit({...edit,cover:undefined})}>Bỏ ảnh bìa</button>}<label>Tác giả<input value={edit.author} onChange={e=>setEdit({...edit,author:e.target.value})}/></label><footer><button className="primary" disabled={!edit.title.trim()} onClick={async()=>{await db.books.update(edit.id,{title:edit.title.trim(),author:edit.author,cover:edit.cover,updatedAt:Date.now()});setEdit(undefined);}}>Lưu</button></footer></Modal>}
   {languageStatus&&<div className="worker-status" role="status">◌ {languageStatus}</div>}
   {toast&&<div className="toast" role="status"><span>{toast}</span><button onClick={()=>setToast('')} aria-label="Đóng thông báo">×</button></div>}
   </EffectiveNamesContext.Provider>;

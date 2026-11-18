@@ -18,7 +18,7 @@ describe('independent cloud client regression',()=>{
     for(const status of [401,503]) {
       const fetch=vi.fn(async(_path:string)=>Response.json({error:'closed'},{status}));vi.stubGlobal('fetch',fetch);
       await expect(syncLocalBooks()).rejects.toThrow();expect(fetch).toHaveBeenCalledTimes(1);
-      expect(fetch.mock.calls[0][0]).toBe('/api/cloud/books');
+      expect(fetch.mock.calls[0][0]).toBe('/api/cloud/books?limit=1&features=1');
     }
     expect(await db.settings.get(ack(first))).toBeUndefined();expect(await db.books.toArray()).toEqual(before);
   });
