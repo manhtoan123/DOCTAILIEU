@@ -44,5 +44,5 @@ export interface AiLogEvent {
 }
 export interface AiLogResponse {
  rows:AiLogEvent[];serverNow:number;earliest:number|null;limit:number;retentionDays:number;
- schemaVersions?:number[];
+ schemaVersions?:number[];cursor?:string|null;
 }

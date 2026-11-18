@@ -89,9 +89,37 @@ export async function handleAiLogs(request:Request,env:CloudDeviceEnv):Promise<R
     const body:AiLogResponse={rows:[],serverNow:now,earliest:null,limit:AI_LOG_LIMIT,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};
     return response(body);
    }
-   const result=await env.DB.prepare('SELECT event FROM ai_log WHERE started_at>=? ORDER BY started_at DESC,id DESC LIMIT ?').bind(now-retentionMs,AI_LOG_LIMIT).all<{event:string}>();
-   const rows=result.results.flatMap(row=>{try{const event=readAiLogEvent(JSON.parse(row.event),now);return event?[event]:[];}catch{return [];}});
-   const body:AiLogResponse={rows,serverNow:now,earliest:rows.length?Math.min(...rows.map(row=>row.startedAt)):null,limit:AI_LOG_LIMIT,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};return response(body);
+   let limit=50;
+   const all=url.searchParams.get('all')==='1';
+   if(all){
+    limit=AI_LOG_LIMIT;
+   }else if(url.searchParams.has('limit')){
+    const rawLimit=url.searchParams.get('limit')!;
+    if(!/^\d{1,4}$/.test(rawLimit)||Number(rawLimit)<1||Number(rawLimit)>500)return response({error:'invalid_limit'},400);
+    limit=Number(rawLimit);
+   }
+   let cursorStartedAt:number|undefined,cursorId:string|undefined;
+   const rawCursor=url.searchParams.get('cursor');
+   if(rawCursor!==null){
+    const match=/^(\d{1,15})_([a-zA-Z0-9_:-]{1,128})$/.exec(rawCursor);
+    if(!match)return response({error:'invalid_cursor'},400);
+    cursorStartedAt=Number(match[1]);
+    cursorId=match[2];
+    if(!Number.isSafeInteger(cursorStartedAt)||cursorStartedAt<0)return response({error:'invalid_cursor'},400);
+   }
+   const sql=cursorStartedAt!==undefined&&cursorId!==undefined
+    ?'SELECT event FROM ai_log WHERE started_at>=? AND (started_at<? OR (started_at=? AND id<?)) ORDER BY started_at DESC,id DESC LIMIT ?'
+    :'SELECT event FROM ai_log WHERE started_at>=? ORDER BY started_at DESC,id DESC LIMIT ?';
+   const bindings=cursorStartedAt!==undefined&&cursorId!==undefined
+    ?[now-retentionMs,cursorStartedAt,cursorStartedAt,cursorId,limit+1]
+    :[now-retentionMs,limit+1];
+   const result=await env.DB.prepare(sql).bind(...bindings).all<{event:string}>();
+   const hasMore=result.results.length>limit;
+   const rawRows=result.results.slice(0,limit);
+   const rows=rawRows.flatMap(row=>{try{const event=readAiLogEvent(JSON.parse(row.event),now);return event?[event]:[];}catch{return [];}});
+   const lastRow=rows.length>0?rows[rows.length-1]:undefined;
+   const nextCursor=(hasMore&&lastRow)?`${lastRow.startedAt}_${lastRow.id}`:null;
+   const body:AiLogResponse={rows,serverNow:now,earliest:rows.length?Math.min(...rows.map(row=>row.startedAt)):null,limit,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2],cursor:nextCursor};return response(body);
   }catch{return response({error:'ai_log_unavailable'},503);}
  });
 }

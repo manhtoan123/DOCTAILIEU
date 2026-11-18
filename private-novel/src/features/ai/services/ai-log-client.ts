@@ -44,10 +44,14 @@ export function flushAiLogOutbox():Promise<void>{
   }
  })().catch(()=>{}).finally(()=>{flushing=undefined;});return flushing;
 }
-export async function fetchAiLogs(signal?:AbortSignal):Promise<AiLogResponse>{
+export async function fetchAiLogs(signal?:AbortSignal,cursor?:string|null,all?:boolean):Promise<AiLogResponse>{
  initializeAiLogOutbox();
  void flushAiLogOutbox();
- const response=await fetch('/api/ai/logs',{headers:await headers(),signal,credentials:'same-origin',cache:'no-store'});
+ const params=new URLSearchParams();
+ if(cursor)params.set('cursor',cursor);
+ if(all)params.set('all','1');
+ const query=params.toString()?`?${params.toString()}`:'';
+ const response=await fetch(`/api/ai/logs${query}`,{headers:await headers(),signal,credentials:'same-origin',cache:'no-store'});
  if(!response.ok)throw Error(response.status===401?'Cần kết nối lại thiết bị để xem nhật ký.':'Chưa tải được nhật ký chung. Bạn có thể thử lại.');
  const data=await response.json() as AiLogResponse;
  if(!data||!Array.isArray(data.rows)||data.rows.length>5000||!Number.isFinite(data.serverNow))throw Error('Nhật ký chưa trả dữ liệu hợp lệ.');
