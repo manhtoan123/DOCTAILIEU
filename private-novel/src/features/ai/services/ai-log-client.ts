@@ -3,11 +3,12 @@ import {getCloudDeviceToken} from '../../sync-cloud/services/cloud-device';
 
 const KEY='ai-log-outbox:v1',LIMIT=100;
 let flushing:Promise<void>|undefined,initialized=false,capability:Promise<void>|undefined;
-let v2=false;
+let v2=false,probed=false;
 export const supportsAiLogV2=()=>v2;
-export function noteAiLogCapabilities(value:unknown){v2=Array.isArray(value)&&value.includes(2);}
+export function noteAiLogCapabilities(value:unknown){v2=Array.isArray(value)&&value.includes(2);if(Array.isArray(value)&&value.length>0)probed=true;}
+export function resetAiLogProbedForTesting(){probed=false;initialized=false;capability=undefined;}
 /** A separate best-effort probe never gates translation or the outbox GET. */
-function probe(){if(capability||typeof navigator==='undefined'||navigator.onLine===false)return;capability=(async()=>{const response=await fetch('/api/ai/logs',{headers:await headers(),credentials:'same-origin',cache:'no-store'});if(response.ok){const data=await response.json();noteAiLogCapabilities(data?.schemaVersions);if(v2)void flushAiLogOutbox();}})().catch(()=>{}).finally(()=>{capability=undefined;});}
+function probe(){if(probed||capability||typeof navigator==='undefined'||navigator.onLine===false)return;capability=(async()=>{const response=await fetch('/api/ai/logs?capabilities=1',{headers:await headers(),credentials:'same-origin',cache:'no-store'});if(response.ok){const data=await response.json();noteAiLogCapabilities(data?.schemaVersions);probed=true;if(v2)void flushAiLogOutbox();}})().catch(()=>{}).finally(()=>{capability=undefined;});}
 function read():AiLogEvent[]{
  try{const value=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(value)?value.filter(row=>row&&typeof row.id==='string'&&/^chapter:[a-f0-9-]{36}$/.test(row.id)&&row.kind==='chapter').slice(-LIMIT):[];}catch{return [];}
 }

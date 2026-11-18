@@ -84,6 +84,11 @@ export async function handleAiLogs(request:Request,env:CloudDeviceEnv):Promise<R
     const event=readAiLogEvent(input,now,true);if(!event)return response({error:'invalid_ai_log'},400);
     await writeAiLogEvent(env.DB,event,now);return response({ok:true});
    }
+   const url=new URL(request.url);
+   if(url.searchParams.get('capabilities')==='1'){
+    const body:AiLogResponse={rows:[],serverNow:now,earliest:null,limit:AI_LOG_LIMIT,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};
+    return response(body);
+   }
    const result=await env.DB.prepare('SELECT event FROM ai_log WHERE started_at>=? ORDER BY started_at DESC,id DESC LIMIT ?').bind(now-retentionMs,AI_LOG_LIMIT).all<{event:string}>();
    const rows=result.results.flatMap(row=>{try{const event=readAiLogEvent(JSON.parse(row.event),now);return event?[event]:[];}catch{return [];}});
    const body:AiLogResponse={rows,serverNow:now,earliest:rows.length?Math.min(...rows.map(row=>row.startedAt)):null,limit:AI_LOG_LIMIT,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};return response(body);
