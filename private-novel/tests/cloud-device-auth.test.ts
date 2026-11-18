@@ -98,7 +98,8 @@ describe('cloud device capability gate', () => {
     expect(s.db.prepare).not.toHaveBeenCalled();expect(s.bucket.put).not.toHaveBeenCalled();
     const list = await handleCloudLibrary(authorized(), s.env);
     expect(list.status).toBe(200);expect(await list.json()).toEqual({books: [], cursor: null});
-    expect(s.db.prepare).toHaveBeenCalledTimes(1);
+    // The first page reads catalog revision metadata before querying the books.
+    expect(s.db.prepare).toHaveBeenCalledTimes(2);
     expect((await handleCloudLibrary(authorized('DELETE'), s.env)).status).toBe(405);
     expect(s.bucket.put).not.toHaveBeenCalled();
   });
