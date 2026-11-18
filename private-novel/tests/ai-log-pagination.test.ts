@@ -147,4 +147,65 @@ describe('3.2 AI Log Keyset Pagination (handleAiLogs)', () => {
       expect(sql.toUpperCase()).not.toContain('OFFSET');
     }
   });
+
+  it('correctly parses cursors with multiple underscores and colons in ID, and handles page boundary when all rows share identical started_at', async () => {
+    const {sqlite, env} = setupPaginationDb();
+    const fixedTime = Date.now() - 10_000;
+
+    const insertStmt = sqlite.prepare(`
+      INSERT INTO ai_log (id, kind, started_at, updated_at, received_at, status, attempts, event)
+      VALUES (?, 'request', ?, ?, ?, 'success', 1, ?)
+    `);
+
+    // Insert 60 rows all having IDENTICAL started_at = fixedTime, with realistic and complex IDs containing ':' and '_'
+    const insertedIds: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      // Real format: request:<uuid>, plus stress test containing underscores and multiple colons
+      const uuid = crypto.randomUUID();
+      const id = i % 2 === 0
+        ? `request:${uuid}`
+        : `request:sub_work_${i}_tag:${uuid}`;
+      insertedIds.push(id);
+      const eventJson = JSON.stringify({
+        id,
+        kind: 'request',
+        startedAt: fixedTime,
+        updatedAt: fixedTime + 10,
+        durationMs: 10,
+        status: 'success',
+        model: 'gemini-2.5-flash',
+        sourceChars: 50,
+        attempts: 1,
+      });
+      insertStmt.run(id, fixedTime, fixedTime + 10, fixedTime + 10, eventJson);
+    }
+
+    // Page 1 with limit 50 -> returns 50 rows
+    const req1 = new Request('https://example.test/api/ai/logs?limit=50', {headers: {Origin: 'https://example.test'}});
+    const res1 = await handleAiLogs(req1, env);
+    expect(res1.status).toBe(200);
+    const data1 = await res1.json() as AiLogResponse;
+    expect(data1.rows).toHaveLength(50);
+    expect(data1.cursor).toBeTruthy();
+
+    // Verify cursor splits at FIRST underscore: started_at_id
+    const cursor = data1.cursor!;
+    const firstUnderscore = cursor.indexOf('_');
+    expect(cursor.slice(0, firstUnderscore)).toBe(String(fixedTime));
+    expect(cursor.slice(firstUnderscore + 1)).toBe(data1.rows[49].id);
+
+    // Page 2 (final page) -> returns remaining 10 rows with identical started_at
+    const req2 = new Request(`https://example.test/api/ai/logs?cursor=${encodeURIComponent(cursor)}&limit=50`, {headers: {Origin: 'https://example.test'}});
+    const res2 = await handleAiLogs(req2, env);
+    expect(res2.status).toBe(200);
+    const data2 = await res2.json() as AiLogResponse;
+    expect(data2.rows).toHaveLength(10);
+    expect(data2.cursor).toBeNull(); // Last page null cursor
+
+    // No duplicates and no missing items across identical timestamp boundaries
+    const totalIds = [...data1.rows.map(r => r.id), ...data2.rows.map(r => r.id)];
+    expect(totalIds).toHaveLength(60);
+    expect(new Set(totalIds).size).toBe(60);
+    expect(totalIds.sort()).toEqual(insertedIds.sort());
+  });
 });
