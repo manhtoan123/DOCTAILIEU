@@ -38,7 +38,7 @@ describe('3.1 AI Log Capabilities server (handleAiLogs)', () => {
     const bodyCap = await resCap.json() as Record<string, unknown>;
     expect(bodyCap.schemaVersions).toEqual([1, 2]);
     expect(bodyCap.rows).toEqual([]);
-    expect(bodyCap.limit).toBe(AI_LOG_LIMIT);
+    expect(bodyCap).toMatchObject({limit:AI_LOG_LIMIT,pageSize:0});
     expect(bodyCap.retentionDays).toBe(AI_LOG_RETENTION_DAYS);
     expect(typeof bodyCap.serverNow).toBe('number');
 

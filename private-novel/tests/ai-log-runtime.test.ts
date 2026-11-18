@@ -69,7 +69,8 @@ it('native D1 atomically bounds retention and capacity and rejects stale retry r
   expect(await counter()).toBe(5000);
   expect(await db.prepare('SELECT id FROM ai_log WHERE id=?').bind('expired').first()).toBeNull();
   await post({...event,attempts:1,updatedAt:now+1,status:'cancelled',errorCode:'ai_cancelled'});
-  const data=await (await runtime.dispatchFetch(origin+'/api/ai/logs')).json() as AiLogResponse;
+  // The retention check inspects every retained event.
+  const data=await (await runtime.dispatchFetch(origin+'/api/ai/logs?all=1')).json() as AiLogResponse;
   expect(data.rows).toHaveLength(5000);expect(data.rows[0]).toMatchObject({id,attempts:2,status:'error'});
   expect(await counter()).toBe(5000);
 

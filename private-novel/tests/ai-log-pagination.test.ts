@@ -87,7 +87,7 @@ describe('3.2 AI Log Keyset Pagination (handleAiLogs)', () => {
     expect(res1.status).toBe(200);
     const data1 = await res1.json() as AiLogResponse;
     expect(data1.rows).toHaveLength(50);
-    expect(data1.limit).toBe(50);
+    expect(data1).toMatchObject({limit:5000,pageSize:50});
     expect(typeof data1.cursor).toBe('string');
     expect(data1.cursor).toBeTruthy();
 
@@ -139,6 +139,7 @@ describe('3.2 AI Log Keyset Pagination (handleAiLogs)', () => {
     const resAll = await handleAiLogs(reqAll, env);
     expect(resAll.status).toBe(200);
     const dataAll = await resAll.json() as AiLogResponse;
+    expect(dataAll).toMatchObject({limit:5000,pageSize:5000});
     expect(dataAll.rows).toHaveLength(120);
     expect(dataAll.cursor).toBeNull();
 

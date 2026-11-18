@@ -86,7 +86,7 @@ export async function handleAiLogs(request:Request,env:CloudDeviceEnv):Promise<R
    }
    const url=new URL(request.url);
    if(url.searchParams.get('capabilities')==='1'){
-    const body:AiLogResponse={rows:[],serverNow:now,earliest:null,limit:AI_LOG_LIMIT,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};
+    const body:AiLogResponse={rows:[],serverNow:now,earliest:null,limit:AI_LOG_LIMIT,pageSize:0,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2]};
     return response(body);
    }
    let limit=50;
@@ -122,7 +122,7 @@ export async function handleAiLogs(request:Request,env:CloudDeviceEnv):Promise<R
    const rows=rawRows.flatMap(row=>{try{const event=readAiLogEvent(JSON.parse(row.event),now);return event?[event]:[];}catch{return [];}});
    const lastRow=rows.length>0?rows[rows.length-1]:undefined;
    const nextCursor=(hasMore&&lastRow)?`${lastRow.startedAt}_${lastRow.id}`:null;
-   const body:AiLogResponse={rows,serverNow:now,earliest:rows.length?Math.min(...rows.map(row=>row.startedAt)):null,limit,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2],cursor:nextCursor};return response(body);
+   const body:AiLogResponse={rows,serverNow:now,earliest:rows.length?Math.min(...rows.map(row=>row.startedAt)):null,limit:AI_LOG_LIMIT,pageSize:limit,retentionDays:AI_LOG_RETENTION_DAYS,schemaVersions:[1,2],cursor:nextCursor};return response(body);
   }catch{return response({error:'ai_log_unavailable'},503);}
  });
 }

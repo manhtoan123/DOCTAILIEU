@@ -43,6 +43,6 @@ export interface AiLogEvent {
  schemaVersion?:2;telemetry?:AiLogTelemetry;
 }
 export interface AiLogResponse {
- rows:AiLogEvent[];serverNow:number;earliest:number|null;limit:number;retentionDays:number;
+ rows:AiLogEvent[];serverNow:number;earliest:number|null;limit:number;pageSize?:number;retentionDays:number;
  schemaVersions?:number[];cursor?:string|null;
 }
