@@ -17,7 +17,7 @@ describe('candidate immutable original descriptor',()=>{
   it('allows TXT originals above the single request threshold within shared staging capacity',()=>{
     expect(parseOriginalDescriptor({...descriptor,bytes:1}).bytes).toBe(1);
     expect(parseOriginalDescriptor({...descriptor,bytes:65*1024*1024}).bytes).toBe(65*1024*1024);
-    expect(()=>parseOriginalDescriptor({...descriptor,encoding:'pdf',name:'source.pdf',relativePath:'source.pdf',bytes:MAX_ORIGINAL_BYTES+1})).toThrow();
+    expect(parseOriginalDescriptor({...descriptor,encoding:'pdf',name:'source.pdf',relativePath:'source.pdf',bytes:MAX_ORIGINAL_BYTES+1}).bytes).toBe(MAX_ORIGINAL_BYTES+1);
   });
   it.each(['a'.repeat(63),'a'.repeat(65),'AB'.repeat(32),'gg'.repeat(32),'../'+ 'a'.repeat(61)])('rejects noncanonical hashes %j',sha256=>{expect(()=>parseOriginalDescriptor({...descriptor,sha256})).toThrow();});
   it.each([source.toUpperCase(),source.replaceAll('-',''),`{${source}}`,source+'/',source+'\n','../../escape'])('rejects noncanonical book/source IDs %j',id=>{

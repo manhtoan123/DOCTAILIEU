@@ -3,7 +3,7 @@ import Dexie from 'dexie';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {db} from '../src/core/db';
 import type {Book} from '../src/core/domain';
-import {ALBUM_REGISTRY_KEY,getAlbumRegistry,createAlbum,renameAlbum,removeAlbum,moveBookToAlbum} from '../src/features/library/services/album-registry';
+import {ALBUM_REGISTRY_KEY,getAlbumRegistry,createAlbum,renameAlbum,removeAlbum,moveBookToAlbum,saveAlbumLinks} from '../src/features/library/services/album-registry';
 
 beforeEach(async()=>{await db.delete();await db.open();});
 afterEach(()=>vi.restoreAllMocks());
@@ -22,6 +22,18 @@ async function seed(){
   await db.settings.bulkPut([{key:'ai-book-settings:a',value:{systemPrompt:'preserve'}},{key:'reader',value:{fontSize:19}}]);
 }
 describe('local Album registry',()=>{
+  it('keeps per-album links across rename and rejects a stale draft or unsafe URL',async()=>{
+    const album=await createAlbum('Author/Series');
+    const urls=['https://example.test/novels'];
+    await saveAlbumLinks(album.name,[],urls);
+    await expect(saveAlbumLinks(album.name,[],['https://stale.example.test/'])).rejects.toThrow('đã thay đổi');
+    await expect(saveAlbumLinks(album.name,urls,['javascript:alert(1)'])).rejects.toThrow('HTTPS');
+    await expect(saveAlbumLinks(album.name,urls,['https:example.test'])).rejects.toThrow('HTTPS');
+    const renamed=await renameAlbum(album.id,'Author/Renamed');
+    expect(renamed.links).toEqual(urls);
+    await saveAlbumLinks(renamed.name,urls,[]);
+    expect((await getAlbumRegistry()).albums[0].links).toEqual([]);
+  });
   it('creates empty Album, reloads stable ID, renames same ID',async()=>{
     const a=await createAlbum('  Empty 🌸  ');expect(a.name).toBe('Empty 🌸');expect((await getAlbumRegistry()).albums).toEqual([a]);
     db.close();await db.open();expect((await getAlbumRegistry()).albums[0].id).toBe(a.id);

@@ -53,10 +53,15 @@ it('a remote tombstone cannot silently delete or resurrect a dirty AI bookmark',
  expect(await db.progress.get(bookId)).toEqual(old);expect((await readSharedReplica()).conflicts[id]?.record.value).toBeNull();
  expect(puts.some(record=>record.kind==='progress')).toBe(false);
 });
-it('ordinary competing scroll positions still require an explicit conflict choice',async()=>{
- const local={...marker(0),mode:undefined},remote={...marker(2),mode:undefined},{id,puts}=await receiveOnce(remote,local);
- expect(await db.progress.get(bookId)).toEqual(local);expect((await readSharedReplica()).conflicts[id]?.record.value).toEqual(validateSharedRecord({kind:'progress',bookId,key:'',value:remote}).value);
- expect(puts.some(record=>record.kind==='progress')).toBe(false);
+it('actual RAW/Convert bookmarks merge by recency while legacy un-observed scroll positions retain manual conflicts',async()=>{
+ const local={...marker(0),mode:undefined},remote={...marker(2),mode:undefined},{id,rows}=await receiveOnce(remote,local);
+ expect(await db.progress.get(bookId)).toEqual(remote);expect((await readSharedReplica()).conflicts[id]).toBeUndefined();
+ expect(rows.get(id)?.record.value).toEqual(validateSharedRecord({kind:'progress',bookId,key:'',value:remote}).value);
+ await db.delete();await db.open();await db.books.put({id:bookId,title:'Synthetic',author:'',status:'ready',chapterCount:3,charCount:66,createdAt:1,updatedAt:1});await db.chapters.bulkPut(chapters);
+ const {reading:_l,...legacyLocal}=local,{reading:_r,...legacyRemote}=remote;
+ const legacyRes=await receiveOnce(legacyRemote,legacyLocal);
+ expect(await db.progress.get(bookId)).toEqual(legacyLocal);expect((await readSharedReplica()).conflicts[legacyRes.id]?.record.value).toEqual(validateSharedRecord({kind:'progress',bookId,key:'',value:legacyRemote}).value);
+ expect(legacyRes.puts.some(record=>record.kind==='progress')).toBe(false);
 });
 it.each([
  {name:'raw scroll races a newer remote AI bookmark',initial:{...marker(0),mode:undefined},during:{...marker(1),mode:undefined},remote:marker(2),expected:marker(2),conflict:false},
@@ -64,7 +69,8 @@ it.each([
  {name:'timestamp-only local AI update retains the newer observation',initial:marker(2),during:{...marker(2),updatedAt:4},remote:marker(1),expected:{...marker(2),updatedAt:4},conflict:false},
  {name:'new local AI completion accepts a still-newer remote AI',initial:{...marker(0),mode:undefined},during:marker(1),remote:marker(2),expected:marker(2),conflict:false},
  {name:'remote application uses latest CAS even when snapshot hash matched',initial:marker(1),during:{...marker(0),mode:undefined},remote:marker(1),expected:marker(1),conflict:false},
- {name:'normal scrolling retains manual conflict rules',initial:{...marker(0),mode:undefined},during:{...marker(1),mode:undefined},remote:{...marker(2),mode:undefined},expected:{...marker(1),mode:undefined},conflict:true},
+ {name:'actual raw scrolling converges to newer remote raw reading',initial:{...marker(0),mode:undefined},during:{...marker(1),mode:undefined},remote:{...marker(2),mode:undefined},expected:{...marker(2),mode:undefined},conflict:false},
+ {name:'legacy un-observed scrolling retains manual conflict rules',initial:{...marker(0),mode:undefined,reading:undefined},during:{...marker(1),mode:undefined,reading:undefined},remote:{...marker(2),mode:undefined,reading:undefined},expected:{...marker(1),mode:undefined,reading:undefined},conflict:true},
  {name:'remote tombstone retains manual conflict rules',initial:marker(0),during:marker(2),remote:null,expected:marker(2),conflict:true},
 ])('snapshot-to-transaction interleaving: $name',async scenario=>{
  const digest=crypto.subtle.digest.bind(crypto.subtle);let interleaved=false;

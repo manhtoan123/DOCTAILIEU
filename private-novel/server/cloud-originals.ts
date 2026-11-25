@@ -1,13 +1,57 @@
-import {ORIGINAL_SINGLE_REQUEST_BYTES,originalPartCount,originalPartBytes,originalPartKey,originalCompletionDeadlineMs} from '../src/features/import-export/services/original-parts';
+import {ORIGINAL_SINGLE_REQUEST_BYTES,originalPartCount,originalPartBytes,originalPartKey,originalCompletionDeadlineMs,prefersOriginalMultipart} from '../src/features/import-export/services/original-parts';
 import type {R2Object,R2ObjectBody,ReadableStream as WorkerReadableStream,WritableStream as WorkerWritableStream,TransformStream as WorkerTransformStream} from '@cloudflare/workers-types';
 import type {CloudLibraryEnv} from './cloud-library';
 import {streamR2Body} from './r2-stream';
 import {MAX_ORIGINAL_DESCRIPTOR_BYTES,parseOriginalDescriptorJson,originalObjectKey,type OriginalDescriptor} from '../src/features/sync-cloud/services/cloud-original-schema';
+import {cleanupMultipartOriginal,multipartInstalled,originalMultipartSession,routeOriginalMultipart} from './cloud-original-multipart';
 
 export const ORIGINAL_UPLOAD_DEADLINE_MS=120_000;
 declare const FixedLengthStream:{new(length:number):{readable:WorkerReadableStream<Uint8Array>;writable:WorkerWritableStream<Uint8Array>}};
 declare const TransformStream:{new<I,O>():WorkerTransformStream<I,O>};
 interface OriginalRow {book_id:string;source_id:string;descriptor_json:string;sha256:string;bytes:number;object_key:string;state:'pending'|'ready';updated_at:number}
+interface EpubReference {descriptor_json:string;owner_book_id:string;owner_source_id:string;updated_at:number}
+const liveReferences=`EXISTS(SELECT 1 FROM cloud_epub_original_refs r
+ WHERE r.owner_book_id=o.book_id AND r.owner_source_id=o.source_id
+ AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions d WHERE d.id=r.book_id))`;
+const liveOwner='NOT EXISTS(SELECT 1 FROM cloud_book_deletions d WHERE d.id=o.book_id)';
+const activeShared=`o.sha256=? AND o.bytes=? AND json_extract(o.descriptor_json,'$.sharedEpub')=1
+ AND (${liveOwner} OR (o.state='ready' AND ${liveReferences}))`;
+async function sharedInstalled(env:CloudLibraryEnv){
+ return !!await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cloud_epub_original_refs'").first();
+}
+function referenceDescriptor(row:EpubReference,sourceId:string):OriginalDescriptor{
+ const value=parseOriginalDescriptorJson(row.descriptor_json);
+ if(!value.sharedEpub||value.sourceId!==sourceId||JSON.stringify(value)!==row.descriptor_json)throw Error('invalid_epub_reference');
+ return value;
+}
+async function sharedReference(env:CloudLibraryEnv,bookId:string,sourceId:string){
+ return env.DB.prepare('SELECT * FROM cloud_epub_original_refs WHERE book_id=? AND source_id=?').bind(bookId,sourceId).first<EpubReference>();
+}
+async function reserveSharedEpub(env:CloudLibraryEnv,bookId:string,value:OriginalDescriptor){
+ const canonical=JSON.stringify(value),sourceId=value.sourceId,now=Date.now();
+ // All eligibility predicates run inside each statement. Once the last
+ // reference is tombstoned this object key can never receive a new reference.
+ await env.DB.batch([
+  env.DB.prepare(`INSERT INTO cloud_epub_original_refs(book_id,source_id,owner_book_id,owner_source_id,descriptor_json,updated_at)
+   SELECT ?,?,o.book_id,o.source_id,?,? FROM cloud_originals o
+   WHERE ${activeShared} AND o.state='ready'
+   AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
+   AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
+   AND NOT EXISTS(SELECT 1 FROM cloud_originals WHERE book_id=? AND source_id=?)
+   AND (SELECT COUNT(*) FROM cloud_originals WHERE book_id=?)
+      +(SELECT COUNT(*) FROM cloud_epub_original_refs WHERE book_id=?)<100
+   ORDER BY o.updated_at,o.book_id,o.source_id LIMIT 1
+   ON CONFLICT(book_id,source_id) DO NOTHING`)
+   .bind(bookId,sourceId,canonical,now,value.sha256,value.bytes,bookId,bookId,bookId,sourceId,bookId,bookId),
+  env.DB.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+   SELECT ?,?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
+   AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
+   AND NOT EXISTS(SELECT 1 FROM cloud_epub_original_refs WHERE book_id=? AND source_id=?)
+   AND NOT EXISTS(SELECT 1 FROM cloud_originals o WHERE ${activeShared})
+   ON CONFLICT(book_id,source_id) DO NOTHING`)
+   .bind(bookId,sourceId,canonical,value.sha256,value.bytes,originalObjectKey(bookId,value),now,bookId,bookId,bookId,sourceId,value.sha256,value.bytes),
+ ]);
+}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const error=(status:number,code:string)=>Response.json({error:code},{status});
 const hex=(bytes:ArrayBuffer)=>[...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -48,12 +92,29 @@ export async function cleanupCloudOriginals(env:CloudLibraryEnv,bookId:string):P
   const installed=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cloud_originals'").first();
   if(!installed)return;
   const rows=await env.DB.prepare('SELECT * FROM cloud_originals WHERE book_id=? LIMIT 100').bind(bookId).all<OriginalRow>();
-  const keys:string[]=[];for(const row of rows.results){try{descriptor(row);}catch{continue;}keys.push(row.object_key);}
+  const keys:string[]=[];for(const row of rows.results){try{if(!descriptor(row).sharedEpub)keys.push(row.object_key);}catch{continue;}}
   // One R2 delete for <=100 exact keys; no per-object subrequest loop or listing.
   if(await partsInstalled(env))for(const row of rows.results){try{descriptor(row);}catch{continue;}await cleanParts(env,row);}
   if(keys.length)await env.LIBRARY_BUCKET!.delete(keys).catch(()=>{});
+  if(!await sharedInstalled(env))return;
+  const released=await env.DB.prepare(`SELECT o.* FROM cloud_originals o WHERE
+   ((o.book_id=? AND json_extract(o.descriptor_json,'$.sharedEpub')=1) OR
+    (o.book_id,o.source_id) IN (SELECT owner_book_id,owner_source_id FROM cloud_epub_original_refs WHERE book_id=?))
+   AND NOT (${liveOwner}) AND NOT (${liveReferences}) LIMIT 100`).bind(bookId,bookId).all<OriginalRow>();
+  const sharedKeys:string[]=[];
+  for(const row of released.results){try{if(descriptor(row).sharedEpub)sharedKeys.push(row.object_key);}catch{continue;}}
+  if(sharedKeys.length)await env.LIBRARY_BUCKET!.delete(sharedKeys).catch(()=>{});
+  if(await multipartInstalled(env)){
+    for(const row of [...rows.results.filter(row=>keys.includes(row.object_key)),...released.results]){
+      descriptor(row);
+      await cleanupMultipartOriginal(env,row);
+    }
+  }
 }
-async function cleanupOne(env:CloudLibraryEnv,row:OriginalRow){descriptor(row);await env.LIBRARY_BUCKET!.delete(row.object_key).catch(()=>{});}
+async function cleanupOne(env:CloudLibraryEnv,row:OriginalRow){
+ if(descriptor(row).sharedEpub&&await env.DB.prepare(`SELECT 1 FROM cloud_originals o WHERE o.book_id=? AND o.source_id=? AND ${liveReferences}`).bind(row.book_id,row.source_id).first())return;
+ await env.LIBRARY_BUCKET!.delete(row.object_key).catch(()=>{});
+}
 /** Hold the final read chunk until EOF. Otherwise an overlong R2 stream can
  * complete Content-Length before its trailing error reaches the HTTP consumer. */
 export function streamOriginalBody(object:Pick<R2ObjectBody,'body'>,expectedBytes:number,waitUntil:(promise:Promise<unknown>)=>void){
@@ -138,7 +199,14 @@ async function routePart(request:Request,env:CloudLibraryEnv,row:OriginalRow,act
  }
  if(action==='complete'&&request.method==='POST'){
   await cancelBody(request);const lockToken=crypto.randomUUID(),now=Date.now(),deadlineMs=originalCompletionDeadlineMs(row.bytes);await env.DB.prepare('DELETE FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND expires_at<=?').bind(row.book_id,row.source_id,now).run();const locked=await env.DB.prepare('INSERT INTO cloud_original_parts_locks(book_id,source_id,token,expires_at) VALUES(?,?,?,?) ON CONFLICT(book_id,source_id) DO NOTHING RETURNING token').bind(row.book_id,row.source_id,lockToken,now+deadlineMs*2+30000).first<{token:string}>();if(locked?.token!==lockToken)return error(409,'original_completing');
-  try{let stored=await env.LIBRARY_BUCKET!.head(row.object_key);const parts=await partRows(env,row);if(!stored){if(parts.length!==originalPartCount(row.bytes)||parts.some((part,i)=>part.part!==i+1||part.state!=='ready'))return error(409,'original_parts_incomplete');try{stored=await upload({body:assembledParts(env,row,parts,request.signal),signal:request.signal},env,row,waitUntil,deadlineMs);}catch{if(await deleted(env,row.book_id)){await cleanupOne(env,row);await cleanParts(env,row);return error(410,'book_deleted');}return error(422,'original_complete_failed');}}
+  try{
+   if(await multipartInstalled(env)){
+    const multipart=await originalMultipartSession(env,row);
+    if(multipart)return multipart.verified_version
+      ?Response.json({sourceId:row.source_id,sha256:row.sha256,state:'ready'})
+      :error(409,'original_completing');
+   }
+   let stored=await env.LIBRARY_BUCKET!.head(row.object_key);const parts=await partRows(env,row);if(!stored){if(parts.length!==originalPartCount(row.bytes)||parts.some((part,i)=>part.part!==i+1||part.state!=='ready'))return error(409,'original_parts_incomplete');try{stored=await upload({body:assembledParts(env,row,parts,request.signal),signal:request.signal},env,row,waitUntil,deadlineMs);}catch{if(await deleted(env,row.book_id)){await cleanupOne(env,row);await cleanParts(env,row);return error(410,'book_deleted');}return error(422,'original_complete_failed');}}
    if(!matches(stored,row))return error(503,'original_unavailable');if(await deleted(env,row.book_id)){await cleanupOne(env,row);await cleanParts(env,row);return error(410,'book_deleted');}
    await cleanParts(env,row);
    const published=await env.DB.prepare(`UPDATE cloud_originals SET state='ready',updated_at=? WHERE book_id=? AND source_id=? AND descriptor_json=? AND EXISTS(SELECT 1 FROM cloud_original_parts_locks WHERE book_id=cloud_originals.book_id AND source_id=cloud_originals.source_id AND token=? AND expires_at>?) AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready') AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?) RETURNING source_id`).bind(Date.now(),row.book_id,row.source_id,row.descriptor_json,lockToken,Date.now(),row.book_id,row.book_id).first();if(!published){if(await deleted(env,row.book_id)){await cleanupOne(env,row);return error(410,'book_deleted');}return error(503,'original_publish_failed');}
@@ -148,39 +216,100 @@ async function routePart(request:Request,env:CloudLibraryEnv,row:OriginalRow,act
  await cancelBody(request);return error(405,'method_not_allowed');
 }
 export async function routeCloudOriginals(request:Request,env:CloudLibraryEnv,waitUntil:(promise:Promise<unknown>)=>void):Promise<Response>{
-  const match=/^\/api\/cloud\/books\/([^/]+)\/originals(?:\/([^/]+)(?:\/(data|complete|parts(?:\/(\d+))?))?)?$/.exec(new URL(request.url).pathname);
+  const match=/^\/api\/cloud\/books\/([^/]+)\/originals(?:\/([^/]+)(?:\/(data|complete|parts(?:\/(\d+))?|multipart(?:\/(complete|\d+|recover(?:\/\d+)?))?))?)?$/.exec(new URL(request.url).pathname);
   if(!match)return error(404,'not_found');const bookId=match[1],sourceId=match[2],action=match[3]??'',data=action==='data',part=match[4]===undefined?undefined:Number(match[4]);
+  const multipartAction=action==='multipart'||action.startsWith('multipart/');
   if(!uuid.test(bookId)||sourceId!==undefined&&!uuid.test(sourceId))return error(400,'invalid_original_id');
-  if(!(request.method==='GET'&&!sourceId||request.method==='POST'&&sourceId&&!action||['GET','PUT'].includes(request.method)&&sourceId&&data||sourceId&&(action==='parts'&&request.method==='GET'||action.startsWith('parts/')&&request.method==='PUT'||action==='complete'&&request.method==='POST')))return error(405,'method_not_allowed');
+  const multipartMethod=action==='multipart'?['POST','GET','DELETE'].includes(request.method)
+    :/^multipart\/\d+$/.test(action)?request.method==='PUT':request.method==='POST';
+  if(!(request.method==='GET'&&!sourceId||request.method==='POST'&&sourceId&&!action||['GET','PUT'].includes(request.method)&&sourceId&&data||sourceId&&(action==='parts'&&request.method==='GET'||action.startsWith('parts/')&&request.method==='PUT'||action==='complete'&&request.method==='POST')||multipartAction&&sourceId&&multipartMethod))return error(405,'method_not_allowed');
   // Require the complete migration before any original access; no old quota fallback.
   if(!await env.DB.prepare('SELECT used_bytes FROM cloud_storage_budget WHERE id=1').first())return error(503,'storage_migration_required');
   if(await deleted(env,bookId)){await cancelBody(request);return error(410,'book_deleted');}
   if(!await available(env,bookId)){await cancelBody(request);return error(404,'book_not_ready');}
   if(request.method==='GET'&&!sourceId){const rows=await env.DB.prepare('SELECT * FROM cloud_originals WHERE book_id=? ORDER BY source_id LIMIT 100').bind(bookId).all<OriginalRow>();
     const originals=rows.results.map(row=>({descriptor:descriptor(row),state:row.state,updatedAt:row.updated_at}));
+    if(await sharedInstalled(env)){
+      const refs=await env.DB.prepare('SELECT * FROM cloud_epub_original_refs WHERE book_id=? ORDER BY source_id LIMIT 100').bind(bookId).all<EpubReference&{source_id:string}>();
+      originals.push(...refs.results.map(row=>({descriptor:referenceDescriptor(row,row.source_id),state:'ready' as const,updatedAt:row.updated_at})));
+      originals.sort((a,b)=>a.descriptor.sourceId.localeCompare(b.descriptor.sourceId));
+    }
     if(await deleted(env,bookId))return error(410,'book_deleted');return Response.json({originals});}
   if(request.method==='POST'&&!action){
     if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('Content-Type')??'')){await cancelBody(request);return error(415,'json_required');}
     let value:OriginalDescriptor;try{value=parseOriginalDescriptorJson(await jsonBody(request));}catch{return error(400,'invalid_original_descriptor');}
     if(value.sourceId!==sourceId)return error(400,'original_id_mismatch');const canonical=JSON.stringify(value),key=originalObjectKey(bookId,value);
-    try{await env.DB.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+    if(value.sharedEpub&&!await sharedInstalled(env))return error(503,'shared_epub_migration_required');
+    try{if(value.sharedEpub)await reserveSharedEpub(env,bookId,value);
+    else await env.DB.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
       SELECT ?,?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
       AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?) ON CONFLICT(book_id,source_id) DO NOTHING`)
       .bind(bookId,sourceId,canonical,value.sha256,value.bytes,key,Date.now(),bookId,bookId).run();
     }catch(e){if(String(e).includes('cloud_storage_budget_exceeded'))return error(507,'cloud_storage_budget_exceeded');if(String(e).includes('original_count_exceeded'))return error(409,'original_count_exceeded');if(String(e).includes('immutable_original_descriptor'))return error(409,'immutable_original_conflict');throw e;}
     if(await deleted(env,bookId))return error(410,'book_deleted');const row=await env.DB.prepare('SELECT * FROM cloud_originals WHERE book_id=? AND source_id=?').bind(bookId,sourceId).first<OriginalRow>();
+    if(!row&&value.sharedEpub){
+      const ref=await sharedReference(env,bookId,sourceId!);
+      if(ref){
+        const stored=referenceDescriptor(ref,sourceId!);
+        if(ref.descriptor_json!==canonical)return error(409,'immutable_original_conflict');
+        return Response.json({descriptor:stored,state:'ready'});
+      }
+      const count=await env.DB.prepare(`SELECT
+        (SELECT COUNT(*) FROM cloud_originals WHERE book_id=?)+
+        (SELECT COUNT(*) FROM cloud_epub_original_refs WHERE book_id=?) AS total`).bind(bookId,bookId).first<{total:number}>();
+      if((count?.total??0)>=100)return error(409,'original_count_exceeded');
+      return error(503,'shared_epub_upload_pending');
+    }
     if(!row)return error(404,'book_not_ready');descriptor(row);if(row.descriptor_json!==canonical)return error(409,'immutable_original_conflict');return Response.json({descriptor:value,state:row.state},{status:row.state==='pending'?201:200});
   }
-  const row=await env.DB.prepare('SELECT * FROM cloud_originals WHERE book_id=? AND source_id=?').bind(bookId,sourceId).first<OriginalRow>();
-  if(!row){await cancelBody(request);return error(404,'original_not_found');}descriptor(row);
+  let row=await env.DB.prepare('SELECT * FROM cloud_originals WHERE book_id=? AND source_id=?').bind(bookId,sourceId).first<OriginalRow>();
+  if(!row&&request.method==='GET'&&data&&await sharedInstalled(env)){
+    const ref=await sharedReference(env,bookId,sourceId!);
+    if(ref){
+      const expected=referenceDescriptor(ref,sourceId!);
+      row=await env.DB.prepare("SELECT * FROM cloud_originals WHERE book_id=? AND source_id=? AND state='ready'").bind(ref.owner_book_id,ref.owner_source_id).first<OriginalRow>();
+      if(!row||!descriptor(row).sharedEpub||row.sha256!==expected.sha256||row.bytes!==expected.bytes)return error(503,'original_unavailable');
+    }
+  }
+  if(!row){await cancelBody(request);return error(404,'original_not_found');}
+  const multipartEligible=prefersOriginalMultipart(row.bytes,descriptor(row).encoding);
+  if(multipartAction){
+    if(!multipartEligible||!await multipartInstalled(env)){await cancelBody(request);return error(404,'original_multipart_unavailable');}
+    const owner=row,number=action.split('/').at(-1)!;
+    return routeOriginalMultipart(request,env,owner,action,/^\d+$/.test(number)?Number(number):undefined,{
+      complete:async()=>{
+        const parts=await partRows(env,owner);
+        return parts.length===originalPartCount(owner.bytes)&&parts.every((record,index)=>record.part===index+1&&record.state==='ready');
+      },
+      read:async n=>{
+        const record=await env.DB.prepare("SELECT * FROM cloud_original_parts WHERE book_id=? AND source_id=? AND part=? AND state='ready'").bind(owner.book_id,owner.source_id,n).first<OriginalPartRow>();
+        if(!record)return;
+        const expected=checkedPart(owner,record),object=await env.LIBRARY_BUCKET!.get(expected.object_key);
+        if(!matches(object,expected)){await object?.body.cancel();return;}
+        const bytes=new Uint8Array(await object!.arrayBuffer());
+        return {bytes,sha256:expected.sha256};
+      },
+      clean:()=>cleanParts(env,owner),
+    });
+  }
   if(action&&!data)return routePart(request,env,row,action,part,waitUntil);
   if(request.method==='GET'){
-    if(row.state!=='ready')return error(409,'original_not_ready');const object=await env.LIBRARY_BUCKET!.get(row.object_key);
+    if(row.state!=='ready')return error(409,'original_not_ready');
+    let object=await env.LIBRARY_BUCKET!.get(row.object_key),verified=matches(object,row),multipart=false;
+    if(!object&&multipartEligible&&await multipartInstalled(env)){
+      const proof=await originalMultipartSession(env,row);
+      if(proof?.verified_version){
+        object=await env.LIBRARY_BUCKET!.get(proof.object_key);
+        verified=object?.version===proof.verified_version&&object.size===row.bytes;
+        multipart=verified;
+      }
+    }
     if(await deleted(env,bookId)){await object?.body.cancel().catch(()=>{});return error(410,'book_deleted');}
-    if(!matches(object,row)){await object?.body.cancel().catch(()=>{});return error(503,'original_unavailable');}
-    return new Response(streamOriginalBody(object!,row.bytes,waitUntil),{headers:{'Content-Type':'application/octet-stream','Content-Length':String(row.bytes),'X-Content-SHA256':row.sha256}});
+    if(!verified){await object?.body.cancel().catch(()=>{});return error(503,'original_unavailable');}
+    const body=multipart?streamR2Body(object!,row.bytes,waitUntil):streamOriginalBody(object!,row.bytes,waitUntil);
+    return new Response(body,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(row.bytes),'X-Content-SHA256':row.sha256}});
   }
-  if(request.method==='PUT'&&row.bytes>ORIGINAL_SINGLE_REQUEST_BYTES){await cancelBody(request);return error(413,'original_parts_required');}
+  if(request.method==='PUT'&&(row.bytes>ORIGINAL_SINGLE_REQUEST_BYTES||(multipartEligible&&env.ORIGINAL_MULTIPART_ENABLED==='1'&&await multipartInstalled(env)))){await cancelBody(request);return error(413,'original_parts_required');}
   if(request.headers.get('Content-Type')!=='application/octet-stream'){await cancelBody(request);return error(415,'binary_required');}
   const length=request.headers.get('Content-Length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)!==row.bytes)){await cancelBody(request);return error(400,'original_size_mismatch');}
   const existing=await env.LIBRARY_BUCKET!.head(row.object_key);

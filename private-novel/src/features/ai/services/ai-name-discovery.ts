@@ -79,7 +79,8 @@ export class AiNameDiscoveryRun {
   private skipped = new Map<string, SkippedNamePart>();
 
   constructor(private source: NameDiscoverySource, private model: string, private prompt: string,
-      private control: AiPartsControl = {throttled:false,waitUntil:0}, translate: AiReadingTranslate = aiTranslate) {
+      private control: AiPartsControl = {throttled:false,waitUntil:0}, translate: AiReadingTranslate = aiTranslate,
+      private maxConcurrency: 2 | typeof AI_TOOL_REQUEST_LIMIT = AI_TOOL_REQUEST_LIMIT) {
     this.session = new AiReadingSession((input,...args) => translate({...input,task:'name-extraction'},...args), undefined, undefined, false, undefined, control);
   }
 
@@ -121,11 +122,11 @@ export class AiNameDiscoveryRun {
               catch (error) {
                 throw new AiTranslateClientError('ai_invalid_response',error instanceof Error ? error.message : 'Danh sách Name không hợp lệ.',undefined,'name_result');
               }
-            },undefined,undefined,{requestLimit:AI_TOOL_REQUEST_LIMIT,onLease: lease => {
+            },undefined,undefined,{immediate:true,requestLimit:this.maxConcurrency,onLease: lease => {
               if (lease.freeKeys===undefined) expand(Math.min(2,lease.keysAvailable??0));
               else if (!measuredCapacity) {
                 measuredCapacity = true;
-                expand(1+lease.freeKeys);
+                expand(Math.min(this.maxConcurrency,1+lease.freeKeys));
               }
             }});
             signal.throwIfAborted();
@@ -163,7 +164,7 @@ export class AiNameDiscoveryRun {
     };
     const expand = (keys = width) => {
       if (signal.aborted || failure) return;
-      width = Math.max(width,Math.min(keys,AI_TOOL_REQUEST_LIMIT));
+      width = Math.max(width,Math.min(keys,this.maxConcurrency));
       const slots = this.control.throttled ? 1 : width;
       const count = Math.min(pending.length,slots-workers.size);
       for (let index=0; index<count; index++) {

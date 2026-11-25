@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {db} from '../src/core/db';
-import {saveAiReadingProgress,saveReadingProgress,chooseAiReadingProgress,readingObservationTime} from '../src/features/reader/services/reading-progress';
+import {saveAiReadingProgress,saveReadingProgress,chooseAiReadingProgress,chooseReadingProgress,readingObservationTime} from '../src/features/reader/services/reading-progress';
 import {validateSharedRecord,sharedRecordId,type SharedRecord} from '../src/features/sync-cloud/services/shared-state-schema';
-import {syncSharedState,readSharedReplica} from '../src/features/sync-cloud/services/shared-state-sync';
+import {syncSharedState,syncBookSharedState,flushBookProgress,readSharedReplica,SHARED_STATE_KEY} from '../src/features/sync-cloud/services/shared-state-sync';
 const bookId='ai-progress-book';
 const chapters=Array.from({length:3},(_,order)=>({bookId,id:'chapter-'+order,order,title:'Chapter '+order,text:'甲乙\n丙丁',revision:1,sourceId:'original'}));
 const progress=(order:number,ai=true)=>({bookId,chapterId:chapters[order].id,revision:1,paragraph:0,offset:0,updatedAt:order+1,reading:true as const,...(ai?{mode:'ai' as const}:{})});
@@ -39,10 +39,13 @@ it('shared schema accepts bounded translated paragraph bookmarks and keeps legac
  expect(()=>validateSharedRecord({kind:'progress',bookId,key:'',value:{...progress(1),reading:undefined,paragraph:1}})).toThrow();
  expect(validateSharedRecord({kind:'progress',bookId,key:'',value:progress(0,false)}).value).toEqual(progress(0,false));
 });
-it('AI-related actual bookmarks merge by recency, while ordinary progress retains conflict handling',async()=>{
- expect(await chooseAiReadingProgress(progress(1),progress(2))).toBe('remote');expect(await chooseAiReadingProgress(progress(2),progress(1))).toBe('local');
- expect(await chooseAiReadingProgress(progress(2,false),progress(1))).toBe('local');expect(await chooseAiReadingProgress(progress(1),progress(2,false))).toBe('remote');
- expect(await chooseAiReadingProgress(progress(1,false),progress(2,false))).toBeUndefined();expect(await chooseAiReadingProgress(progress(2),{...progress(1),revision:2})).toBeUndefined();
+it('actual reading bookmarks merge by recency across RAW/Convert/AI while legacy and invalid references retain conflict handling',async()=>{
+ expect(await chooseReadingProgress(progress(1),progress(2))).toBe('remote');expect(await chooseReadingProgress(progress(2),progress(1))).toBe('local');
+ expect(await chooseReadingProgress(progress(2,false),progress(1))).toBe('local');expect(await chooseReadingProgress(progress(1),progress(2,false))).toBe('remote');
+ expect(await chooseReadingProgress(progress(1,false),progress(2,false))).toBe('remote');expect(await chooseReadingProgress(progress(2,false),progress(1,false))).toBe('local');
+ const {reading:_l,...legacy1}=progress(1,false),{reading:_r,...legacy2}=progress(2,false);
+ expect(await chooseReadingProgress(legacy1,legacy2)).toBeUndefined();
+ expect(await chooseAiReadingProgress(progress(2),{...progress(1),revision:2})).toBeUndefined();
 });
 it.each([0,2])('CAS sync converges dirty devices to the latest actual reading timestamp (remote index %s)',async remoteOrder=>{
  await db.progress.put(progress(1));let revision=1;const record:SharedRecord={kind:'progress',bookId,key:'',value:progress(remoteOrder)},id=await sharedRecordId(record),rows=new Map([[id,{id,revision,record}]]);
@@ -73,4 +76,54 @@ it('cleanup keeps the observation timestamp and cannot overwrite a newer or diff
  expect(await saveReadingProgress({...progress(0),updatedAt:observed})).toBe(false);
  expect(await saveReadingProgress({...progress(0),updatedAt:20},()=>false)).toBe(false);
  expect(await db.progress.get(bookId)).toMatchObject({chapterId:chapters[1].id,updatedAt:20});
+});
+it('syncBookSharedState pulls a single book bookmark before opening without advancing global changeCursor or blocking offline',async()=>{
+ const remoteProgress=progress(2,false);const record:SharedRecord={kind:'progress',bookId,key:'',value:remoteProgress};const id=await sharedRecordId(record);
+ await db.settings.put({key:SHARED_STATE_KEY,value:{version:1,changeCursor:5,cursors:{},base:{},conflicts:{}}});
+ const requested:string[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+  requested.push(input);
+  return Response.json({rows:[{id,revision:9,record}],cursor:9,more:false});
+ }));
+ expect(await syncBookSharedState(bookId)).toBe(true);
+ expect(requested).toEqual([`/api/state?book=${encodeURIComponent(bookId)}&after=0`]);
+ expect(await db.progress.get(bookId)).toEqual(remoteProgress);
+ const replica=await readSharedReplica();
+ expect(replica.changeCursor).toBe(5);
+ expect(replica.cursors[bookId]).toBe(9);
+ vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('offline')));
+ expect(await syncBookSharedState(bookId,{force:true})).toBe(false);
+ expect(await db.progress.get(bookId)).toEqual(remoteProgress);
+});
+it('reconciles previously stuck RAW/Convert progress conflicts automatically on sync while keeping tombstones manual',async()=>{
+ const local=progress(0,false),remote=progress(2,false);
+ await db.progress.put(local);
+ const record=validateSharedRecord({kind:'progress',bookId,key:'',value:remote}),id=await sharedRecordId(record);
+ await db.settings.put({key:SHARED_STATE_KEY,value:{version:1,cursors:{[bookId]:5},base:{[id]:{descriptor:{kind:'progress',bookId,key:''},revision:5,hash:'0'.repeat(64)}},conflicts:{[id]:{id,revision:5,record}}}});
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({rows:[],cursor:5,more:false})));
+ await syncSharedState();
+ expect(await db.progress.get(bookId)).toEqual(remote);
+ expect((await readSharedReplica()).conflicts[id]).toBeUndefined();
+});
+it('flushBookProgress sends keepalive PUT for dirty uploaded books and resolves 409 by recency',async()=>{
+ const local=progress(2,false),older=progress(0,false);
+ await db.progress.put(local);
+ await db.settings.put({key:`cloud-uploaded:${location.origin}:${bookId}`,value:{sha256:'a'.repeat(64)}});
+ const record=validateSharedRecord({kind:'progress',bookId,key:'',value:older}),id=await sharedRecordId(record);
+ let revision=1;let remoteRow={id,revision,record};let collided=false;
+ const calls:{keepalive?:boolean;baseRevision:number}[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(_input:string,init?:RequestInit)=>{
+  const body=JSON.parse(String(init?.body));
+  calls.push({keepalive:init?.keepalive,baseRevision:body.baseRevision});
+  if(!collided){collided=true;return Response.json({row:remoteRow},{status:409});}
+  expect(body.baseRevision).toBe(remoteRow.revision);
+  remoteRow={id,revision:++revision,record:validateSharedRecord(body.record)};
+  return Response.json({row:remoteRow});
+ }));
+ expect(await flushBookProgress(bookId,local)).toBe(true);
+ expect(calls).toEqual([{keepalive:true,baseRevision:0},{keepalive:true,baseRevision:1}]);
+ expect(remoteRow.record.value).toEqual(local);
+ expect((await readSharedReplica()).base[id]?.revision).toBe(2);
+ expect(await flushBookProgress(bookId,local)).toBe(true);
+ expect(calls).toHaveLength(2);
 });

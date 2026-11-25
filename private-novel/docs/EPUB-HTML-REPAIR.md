@@ -112,3 +112,9 @@ Iframe chỉ hiện sau khi nhận chiều cao từ bridge sau khi đã nạp t�
 ### Giới hạn còn lại
 - Lần đầu tiên mở một chương EPUB lớn chưa từng Convert vẫn cần thời gian xử lý thực tế của Worker trước khi được nạp vào cache.
 - Chưa đo trực tiếp trên phần cứng Android thật.
+
+## Sửa ngắt giữa từ (`word-break: break-all`) và đồng bộ hash CSP bridge — 22/11/2026
+
+- Một số stylesheet gốc của EPUB tiếng Trung (ví dụ `EPUB/style/default.css` của `/r/10117/1`) đặt `p { word-break: break-all; }`, khiến chữ tiếng Việt ở chế độ Convert/Dịch AI bị cắt ngang giữa từ khi xuống dòng.
+- `appearance()` trong [epub-bridge-v2.js](../public/epub-bridge-v2.js) đặt `style.wordBreak = 'normal'` và `style.overflowWrap = 'break-word'` trên các phần tử văn bản của chương, đồng thời chuẩn hóa LF cho `public/epub-bridge-v2.js` và cập nhật `EPUB_BRIDGE_CSP_HASH` trong [auth.ts](../server/auth.ts) (`sha256-xa12DVDBrOf+9C49Q40u6KupjYJELfozR8Fj4YWeIC4=`) để CSP của trang mẹ cho phép thực thi inline bridge trong `srcDoc`.
+- Kiểm chứng: `npm.cmd run build` (exit 0, `index-DNWYdPZq.js`), deploy Cloudflare Pages `80743e98` (rollback `fef295ee`), xác minh trực tiếp `/r/10117/1` trên Edge: khung EPUB mở thành công (`height: 18551px`), `getComputedStyle(p).wordBreak === 'normal'` và `overflowWrap === 'break-word'`, 0 lỗi CSP.

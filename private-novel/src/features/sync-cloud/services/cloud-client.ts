@@ -1,14 +1,15 @@
+import {syncOrigin,apiUrl} from '../../../core/runtime-origin';
 import {BOOK_METADATA_MAX_CHARS} from '../../../shared/constants/book-metadata';
 import {publishSharedImages} from './shared-images';
 import {validateSharedImage,type SharedImage} from './shared-image-schema';
 import {db} from '../../../core/db';
 import {createCloudSnapshotWithMetadata,normalizeCloudAlbum,restoreCloudSnapshot,contentHash,MAX_CLOUD_BYTES,UUID} from './cloud-snapshot';
 import {catalogCacheKey,getCloudDeviceToken} from './cloud-device';
-import {syncBookOriginals} from './cloud-original-client';
+import {syncBookOriginals,type CloudTransferStatus} from './cloud-original-client';
 import {pendingOriginalBooks} from './original-sync-index';
 import {CloudRequestError,isTemporaryCloudStatus,retryAfterMs,retryCloudTransfer,type CloudSyncIssue,type CloudSyncReport} from './cloud-sync-status';
 
-export interface CloudBook {cover?:SharedImage;id:string;title:string;author?:string;album?:string;displayTitle?:string;sha256:string;bytes:number;updatedAt:number;metadataRevision?:number|null}
+export interface CloudBook {cover?:SharedImage;id:string;title:string;author?:string;album?:string;displayTitle?:string;sha256:string;bytes:number;updatedAt:number;metadataRevision?:number|null;format?:'txt'|'epub'|null}
 const ACK='cloud-uploaded:';
 const DELETED='cloud-deleted:';
 let queue:Promise<unknown>=Promise.resolve();
@@ -18,12 +19,12 @@ class CloudDeletedError extends Error {}
 function exclusive<T>(task:()=>Promise<T>):Promise<T>{const result=queue.then(task,task);queue=result.catch(()=>{});return result;}
 type DeviceContext={token:string|undefined};
 async function checkDevice(context:DeviceContext){if(await getCloudDeviceToken()!==context.token)throw new CloudRequestError('Kết nối kho cloud đã thay đổi. Hãy thử lại thao tác.','access');}
-async function acknowledge(key:string,value:unknown,context:DeviceContext,bookId?:string){await db.transaction('rw',db.settings,async()=>{await checkDevice(context);if(bookId&&await db.settings.get(`${DELETED}${location.origin}:${bookId}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');await db.settings.put({key,value});});}
+async function acknowledge(key:string,value:unknown,context:DeviceContext,bookId?:string){await db.transaction('rw',db.settings,async()=>{await checkDevice(context);if(bookId&&await db.settings.get(`${DELETED}${syncOrigin()}:${bookId}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');await db.settings.put({key,value});});}
 async function request(path:string,init:RequestInit|undefined,context:DeviceContext):Promise<Response>{
   await checkDevice(context);const {token}=context;
   const headers=new Headers(init?.headers);if(token)headers.set('Authorization',`Bearer ${token}`);
   let response:Response;
-  try{response=await fetch(`/api/cloud/${path}`,{...init,headers,credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(120000)});}
+  try{response=await fetch(apiUrl(`/api/cloud/${path}`),{...init,headers,credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(120000)});}
   catch{await checkDevice(context);throw new CloudRequestError('Không kết nối được Kho chung.','temporary');}
   await checkDevice(context);
   publicLibrary=response.headers.get('X-Library-Access')==='public';
@@ -49,17 +50,18 @@ function cloudBook(value:unknown):CloudBook{
   if(!book||typeof book.id!=='string'||!UUID.test(book.id)||typeof book.title!=='string'||book.title.length>BOOK_METADATA_MAX_CHARS||typeof book.sha256!=='string'||!/^[a-f0-9]{64}$/.test(book.sha256)||!Number.isSafeInteger(book.bytes)||book.bytes!<=0||book.bytes!>MAX_CLOUD_BYTES||!Number.isSafeInteger(book.updatedAt))throw new Error('Danh sách cloud không hợp lệ.');
   if(book.author!==undefined&&(typeof book.author!=='string'||book.author.length>BOOK_METADATA_MAX_CHARS))throw Error('Tác giả trên kho không hợp lệ.');
   if(book.displayTitle!==undefined&&(typeof book.displayTitle!=='string'||book.displayTitle.length>BOOK_METADATA_MAX_CHARS))throw Error('Tiêu đề hiển thị trên kho không hợp lệ.');
+  if(book.format!=null&&book.format!=='txt'&&book.format!=='epub')throw Error('Định dạng truyện trên kho không hợp lệ.');
   if(book.metadataRevision!==undefined&&book.metadataRevision!==null&&(!Number.isSafeInteger(book.metadataRevision)||book.metadataRevision<0))throw Error('Phiên bản thông tin trên kho không hợp lệ.');
   const album=normalizeCloudAlbum(book.album);
   return {...book,...(book.displayTitle?{displayTitle:book.displayTitle}:{}),...(book.cover===undefined?{}:{cover:validateSharedImage(book.cover)}),...(album?{album}:{album:undefined})} as CloudBook;
 }
-async function readCloudCatalog(context:DeviceContext,cachedRevision?:number):Promise<{books:CloudBook[];publicAccess:boolean;revision?:number;unchanged?:boolean}>{
+async function readCloudCatalog(context:DeviceContext,cachedRevision?:number,formatMode?:'1'|'refresh'):Promise<{books:CloudBook[];publicAccess:boolean;revision?:number;unchanged?:boolean}>{
   let publicAccess=true;
   let firstRevision:number|undefined;
   const books:CloudBook[]=[],seen=new Set<string>();let cursor:string|null=null;
   do{
     const query=cursor?`?cursor=${encodeURIComponent(cursor)}`:(cachedRevision!==undefined?`?rev=${cachedRevision}`:'');
-    const response=await request(`books${query}`,undefined,context);
+    const response=await request(`books${query}`,formatMode?{headers:{'X-Catalog-Format':formatMode}}:undefined,context);
     publicAccess&&=response.headers.get('X-Library-Access')==='public';
     const result=await response.json();
     if(cursor===null){
@@ -78,7 +80,23 @@ async function readCloudCatalog(context:DeviceContext,cachedRevision?:number):Pr
 }
 
 export async function listCloudBooks():Promise<CloudBook[]>{
-  return (await readCloudCatalog({token:await getCloudDeviceToken()})).books;
+  const context={token:await getCloudDeviceToken()};
+  const cached=await readCachedCatalogEntry();
+  const catalog=await readCloudCatalog(context,cached?.revision);
+  if(catalog.unchanged&&cached){
+    if(catalog.publicAccess===cached.publicAccess){
+      const deleted=await db.settings.bulkGet(cached.books.map(book=>`${DELETED}${syncOrigin()}:${book.id}`));
+      return cached.books.filter((_,index)=>!deleted[index]);
+    }
+    return (await readCloudCatalog(context)).books;
+  }
+  if(catalog.publicAccess&&catalog.revision!==undefined){
+    const encoded=new TextEncoder().encode(JSON.stringify(catalog.books)).byteLength;
+    if(encoded<=8*1024*1024){
+      await db.settings.put({key:catalogCacheKey(),value:{books:catalog.books,publicAccess:catalog.publicAccess,revision:catalog.revision}}).catch(()=>{});
+    }
+  }
+  return catalog.books;
 }
 
 interface CachedCatalogRecord {books:CloudBook[];publicAccess:boolean;revision?:number}
@@ -105,7 +123,7 @@ export async function readCachedCloudCatalog():Promise<CloudBook[]|undefined>{
     if(!raw||raw.length>100000)return undefined;
     const books=raw.map(cloudBook);
     if(new Set(books.map(book=>book.id)).size!==books.length)return undefined;
-    const deleted=await db.settings.bulkGet(books.map(book=>`${DELETED}${location.origin}:${book.id}`));
+    const deleted=await db.settings.bulkGet(books.map(book=>`${DELETED}${syncOrigin()}:${book.id}`));
     return books.filter((_,index)=>!deleted[index]);
   }catch{return undefined;}
 }
@@ -120,7 +138,8 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void,onDeletionsErro
   }
   try{
     const cached=await readCachedCatalogEntry();
-    let catalog=await observe(readCloudCatalog(context,cached?.revision));
+    const formatMode=cached?.books.some(book=>book.format===undefined)?'refresh':'1';
+    let catalog=await observe(readCloudCatalog(context,cached?.revision,formatMode));
     await checkDevice(context);
 
     if(cached&&catalog.publicAccess!==cached.publicAccess){
@@ -129,7 +148,7 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void,onDeletionsErro
         await db.settings.delete(catalogCacheKey());
       });
       if(!catalog.publicAccess)onAccessLoss?.();
-      catalog=await observe(readCloudCatalog(context));
+      catalog=await observe(readCloudCatalog(context,undefined,'1'));
       await checkDevice(context);
     }
 
@@ -174,8 +193,8 @@ export async function refreshCloudCatalog(onAccessLoss?:()=>void,onDeletionsErro
   }
 }
 export async function syncLocalBooksReport(
-  onStatus:(message:string)=>void=()=>{},
-  options:{retry?:boolean;skip?:ReadonlySet<string>;only?:ReadonlySet<string>}={},
+  onStatus:CloudTransferStatus=()=>{},
+  options:{retry?:boolean;skip?:ReadonlySet<string>;only?:ReadonlySet<string>;onBatchProgress?:(processed:number,total:number)=>void}={},
 ):Promise<CloudSyncReport>{
   const context={token:await getCloudDeviceToken()};
   return exclusive(async()=>{
@@ -190,13 +209,21 @@ export async function syncLocalBooksReport(
   if(books.length&&await db.sources.count()){
     originalsSupported=capabilities?.features?.originalsV1===true;
   }
-  const pendingOriginals=originalsSupported?await pendingOriginalBooks(new Set(books.map(book=>book.id)),location.origin):new Set<string>();
-  const receipts=await db.settings.bulkGet(books.flatMap(book=>[`${ACK}${location.origin}:${book.id}`,`${DELETED}${location.origin}:${book.id}`]));
-  for(const [index,book]of books.entries()){
-    if(options.skip?.has(book.id)||(options.only&&!options.only.has(book.id)))continue;
-    const key=`${ACK}${location.origin}:${book.id}`;if(receipts[index*2+1])continue;
-    const alreadyUploaded=!!receipts[index*2];if(alreadyUploaded&&!pendingOriginals.has(book.id))continue;
-    await checkDevice(context);if(await db.settings.get(`${DELETED}${location.origin}:${book.id}`))continue;
+  const pendingOriginals=originalsSupported?await pendingOriginalBooks(new Set(books.map(book=>book.id)),syncOrigin()):new Set<string>();
+  const receipts=await db.settings.bulkGet(books.flatMap(book=>[`${ACK}${syncOrigin()}:${book.id}`,`${DELETED}${syncOrigin()}:${book.id}`]));
+  const pending=books.flatMap((book,index)=>{
+    const alreadyUploaded=!!receipts[index*2];
+    if(options.skip?.has(book.id)||(options.only&&!options.only.has(book.id))||receipts[index*2+1]||alreadyUploaded&&!pendingOriginals.has(book.id))return [];
+    return [{book,alreadyUploaded}];
+  });
+  if(pending.length)options.onBatchProgress?.(0,pending.length);
+  for(const [index,{book,alreadyUploaded}] of pending.entries()){
+    const key=`${ACK}${syncOrigin()}:${book.id}`;
+    await checkDevice(context);
+    if(await db.settings.get(`${DELETED}${syncOrigin()}:${book.id}`)){
+      options.onBatchProgress?.(index+1,pending.length);
+      continue;
+    }
     let stage:CloudSyncIssue['stage']='snapshot';
     let local:CloudSyncIssue['local'];
     try{
@@ -210,7 +237,7 @@ export async function syncLocalBooksReport(
     const body=new Blob([new Uint8Array(bytes)],{type:'application/json'});
     const result=await run(async()=>{
       await checkDevice(context);
-      if(await db.settings.get(`${DELETED}${location.origin}:${book.id}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');
+      if(await db.settings.get(`${DELETED}${syncOrigin()}:${book.id}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');
       const response=await request(`books/${book.id}`,{method:'PUT',headers,body},context);
       try{return await response.json();}catch(error){
         if(error instanceof SyntaxError)throw new Error('Xác nhận upload cloud không hợp lệ.');
@@ -220,12 +247,15 @@ export async function syncLocalBooksReport(
     await acknowledge(key,{sha256:hash,uploadedAt:Date.now()},context,book.id);report.snapshots++;
     }
     stage='original';
-    if(pendingOriginals.has(book.id))await run(()=>syncBookOriginals(book.id,onStatus,true,()=>{report.originals++;},context));
+    if(pendingOriginals.has(book.id)){
+      onStatus(`Đang kiểm tra tệp gốc: ${book.displayTitle||book.title}`);
+      await run(()=>syncBookOriginals(book.id,onStatus,true,()=>{report.originals++;},{...context,multipart:capabilities?.features?.originalsMultipart===true}));
+    }
     }catch(error){
-      if(error instanceof CloudDeletedError){await acknowledge(`${DELETED}${location.origin}:${book.id}`,true,context);continue;}
+      if(error instanceof CloudDeletedError){await acknowledge(`${DELETED}${syncOrigin()}:${book.id}`,true,context);continue;}
       const known=error instanceof CloudRequestError?error:undefined;
       report.issues.push({bookId:book.id,title:book.title,stage,kind:known?.kind??'blocked',retryAfterMs:known?.retryAfterMs??0,message:error instanceof Error?error.message:String(error),...(stage==='snapshot'&&known?.kind==='conflict'&&local?{local}:{})});
-    }
+    }finally{options.onBatchProgress?.(index+1,pending.length);}
   }
   await checkDevice(context);return report;
   });
@@ -250,7 +280,7 @@ async function readDeletedCloudBooks(context:DeviceContext):Promise<Set<string>>
     if(next&&(!UUID.test(next)||next===cursor||!result.ids.length||ids.length>100000))throw new Error('Phân trang xóa trên kho không hợp lệ.');
     cursor=next;
   }while(cursor);
-  await db.transaction('rw',db.settings,async()=>{await checkDevice(context);for(const id of ids)await db.settings.put({key:`${DELETED}${location.origin}:${id}`,value:true});});
+  await db.transaction('rw',db.settings,async()=>{await checkDevice(context);for(const id of ids)await db.settings.put({key:`${DELETED}${syncOrigin()}:${id}`,value:true});});
   return seen;
 }
 
@@ -259,21 +289,37 @@ export async function deleteCloudBook(id:string,expected?:CloudBook|null):Promis
   const context={token:await getCloudDeviceToken()};
   // Keep a durable local copy if the reviewed deletion cannot finish locally.
   // The manager clears this after guarded local deletion; background purge skips it.
-  if(expected!==undefined)await db.settings.put({key:`cloud-delete-review:${location.origin}:${id}`,value:true});
+  if(expected!==undefined)await db.settings.put({key:`cloud-delete-review:${syncOrigin()}:${id}`,value:true});
   const result=await (await request(`books/${id}`,{method:'DELETE',...(expected===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify({expected:expected===null?null:{title:expected.title,album:expected.album,sha256:expected.sha256,bytes:expected.bytes,updatedAt:expected.updatedAt,metadataRevision:expected.metadataRevision}})})},context)).json();
   if(result.id!==id||result.deleted!==true)throw new Error('Chưa xác nhận xóa truyện khỏi kho.');
-  try{await db.transaction('rw',db.settings,async()=>{await checkDevice(context);await db.settings.put({key:`${DELETED}${location.origin}:${id}`,value:true});await db.settings.delete(`${ACK}${location.origin}:${id}`);});}
+  try{await db.transaction('rw',db.settings,async()=>{await checkDevice(context);await db.settings.put({key:`${DELETED}${syncOrigin()}:${id}`,value:true});await db.settings.delete(`${ACK}${syncOrigin()}:${id}`);});}
   catch(error){throw Object.assign(new Error(`Kho đã xác nhận xóa nhưng chưa lưu được trạng thái thiết bị: ${error instanceof Error?error.message:String(error)}`),{cloudDeleted:true,bookId:id,cause:error});}
 }
 export function downloadCloudBook(book:CloudBook):Promise<'added'|'existing'>{return exclusive(async()=>{
   book=cloudBook(book);
   const context={token:await getCloudDeviceToken()};
   if(await db.books.get(book.id))return 'existing';
-  const response=await request(`books/${book.id}`,undefined,context);if(!response.body)throw new Error('Bản cloud thiếu nội dung.');
-  const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
-  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>MAX_CLOUD_BYTES||size>book.bytes)throw new Error('Bản cloud vượt kích thước khai báo.');chunks.push(part.value);}}finally{await reader.cancel();reader.releaseLock();}
-  if(size!==book.bytes)throw new Error('Bản cloud thiếu dữ liệu.');const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-  await checkDevice(context);const result=await restoreCloudSnapshot(bytes,book.id,book.sha256,async()=>{await checkDevice(context);if(await db.settings.get(`${DELETED}${location.origin}:${book.id}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');});
-  if(result==='added')await acknowledge(`${ACK}${location.origin}:${book.id}`,{sha256:book.sha256,uploadedAt:Date.now()},context,book.id);
+  const response=await request(`books/${book.id}`,undefined,context);
+  if(!response.body)throw new Error('Bản cloud thiếu nội dung.');
+  const reader=response.body.getReader(),chunks:Uint8Array[]=[];
+  let size=0;
+  try{
+    while(true){
+      const part=await reader.read();
+      if(part.done)break;
+      size+=part.value.length;
+      if(size>MAX_CLOUD_BYTES||size>book.bytes)throw new Error('Bản cloud vượt kích thước khai báo.');
+      chunks.push(part.value);
+    }
+  }finally{await reader.cancel();reader.releaseLock();}
+  if(size!==book.bytes)throw new Error('Bản cloud thiếu dữ liệu.');
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+  await checkDevice(context);
+  const result=await restoreCloudSnapshot(bytes,book.id,book.sha256,async()=>{
+    await checkDevice(context);
+    if(await db.settings.get(`${DELETED}${syncOrigin()}:${book.id}`))throw new CloudDeletedError('Truyện đã bị xóa khỏi kho chung.');
+  });
+  if(result==='added')await acknowledge(`${ACK}${syncOrigin()}:${book.id}`,{sha256:book.sha256,uploadedAt:Date.now()},context,book.id);
   return result;
 });}

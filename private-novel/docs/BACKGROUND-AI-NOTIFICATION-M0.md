@@ -1,0 +1,40 @@
+# Chạy nền & thông báo tiến độ Dịch AI / Tải offline — M0 · 25/11/2026
+
+## Mục tiêu & phạm vi
+
+- **Khi đang dịch AI một chương trong Reader** hoặc **đang chạy Tải trước offline (tối đa 100 chương + Audio TTS)**:
+  1. **Thoát khỏi màn hình hiện tại trong app** (về Tủ sách, Phòng tối, Thông tin truyện hoặc Cài đặt): tác vụ tiếp tục chạy bình thường, lưu kết quả hoàn chỉnh vào IndexedDB (`ai-reading-cache` / `thu-phong-offline-v1`), hiển thị thanh trạng thái tiến độ trực tiếp trong app (có nút mở lại đúng chương/truyện và nút **Dừng**). Nếu quay lại đúng chương đang dịch, Reader tự nối tiếp luồng đang chạy mà không gửi trùng request AI.
+  2. **Thoát app Android ra màn hình chính / chuyển sang ứng dụng khác / tắt màn hình**: Android Foreground Service (`BackgroundWorkService`, loại `dataSync`) giữ tiến trình và kết nối mạng tiếp tục chạy ổn định, hiển thị thông báo tiến độ liên tục trên thanh trạng thái Android (có thanh tiến độ, tên truyện/chương, bước dịch AI hoặc tải Audio, nút **Dừng** ngay trên thông báo, chạm vào thông báo quay lại app). Khi hoàn tất hoặc gặp lỗi lúc đang ở nền, hiện thông báo kết quả một lần và tự tắt Foreground Service + giải phóng `WakeLock`.
+
+## Kiến trúc & ràng buộc
+
+- **Quản lý tác vụ dùng chung ([background-ai-manager.ts](../src/features/ai/services/background-ai-manager.ts)):**
+  - Nâng `AiReadingSession`, `EpubAiSession` và `sharedAiControl` của Reader lên singleton mức module để lượt dịch chương hiện tại không bị hủy khi component `Reader` unmount.
+  - Giữ nghiêm ngặt trần tối đa 1 chương đang dịch nền (tối đa 2 key đồng thời chia phần theo lease/cooldown hiện hành): rời Reader sang màn hình khác hoặc đọc truyện khác ở bản gốc/Convert thì giữ chương đang dịch; chuyển sang dịch AI chương khác hoặc bấm **Dừng** (trong Reader, thanh thông báo app hoặc nút Dừng trên thông báo Android) sẽ hủy ngay lượt cũ.
+  - Theo dõi đồng thời `offlinePreloadManager` (Giai đoạn 1 Dịch AI → Giai đoạn 2 Tải Audio) và đồng bộ trạng thái sang Android native (`BackgroundWorkPlugin`) + thanh tiến độ [BackgroundActivityBanner](../src/features/ai/components/BackgroundActivityBanner.tsx) trong `App.tsx`.
+- **Android Native Foreground Service (API 23–35, không thêm dependency ngoài):**
+  - Khai báo `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `WAKE_LOCK` và `<service android:name=".BackgroundWorkService" android:exported="false" android:foregroundServiceType="dataSync" />` trong `AndroidManifest.xml`.
+  - Hai kênh thông báo riêng: `thu_phong_bg_progress` (`IMPORTANCE_LOW`, im lặng cho tiến độ liên tục) và `thu_phong_bg_done` (`IMPORTANCE_DEFAULT`, báo khi xong/lỗi lúc app ở nền).
+  - Tuân thủ Android 14/15 (`targetSdkVersion = 35`): truyền `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC` cho `startForeground()`, xử lý `onTimeout(startId, fgsType)` bắt buộc trên Android 15 (dừng gọn, giải phóng `WakeLock`, báo lại JS), bắt `ForegroundServiceStartNotAllowedException` để không crash, dùng `PARTIAL_WAKE_LOCK` có thời hạn tự nhả và luôn giải phóng trong `onDestroy()`.
+  - Xin quyền `POST_NOTIFICATIONS` (Android 13+) lười một lần khi người dùng bắt đầu dịch AI hoặc tải offline (không hiện popup lúc mở app).
+  - Vì bổ sung mã native Java + Manifest, tăng `android/app/version.properties` lên `versionCode=3`, `versionName=0.3.0`, `bundleId=0.3.0-r3` để phát hành APK release cài đè (cùng khóa ký RSA cố định).
+
+## Nguồn tham khảo mã mở
+
+- [Android Developers — Foreground service types (`dataSync`) & Android 15 `onTimeout`](https://developer.android.com/develop/background-work/services/fgs/service-types): yêu cầu bắt buộc `foregroundServiceType="dataSync"`, quyền `FOREGROUND_SERVICE_DATA_SYNC`, hạn mức 6 giờ/24 giờ trên Android 15 và xử lý `onTimeout()`.
+- [ionic-team/capacitor 7.6.10](https://github.com/ionic-team/capacitor) (`BridgeActivity.java`, `Bridge.java` cài trong repo): đối chiếu vòng đời `onPause()` / `onStop()` (`shouldKeepRunning()`) để giữ WebView JS timers/mạng hoạt động cùng Foreground Service khi app xuống nền.
+
+## Kết quả kiểm chứng (25/11/2026)
+
+- **Web & dùng chung:**
+  - Unit (`tests/background-ai-manager.test.ts` 4/4, `tests/offline-preload.test.ts` 9/9, `tests/app-release.test.ts` 6/6, `tests/ai-reading-cache.test.ts` 29/29, `tests/ai-reading-progress.test.ts` 23/23): đạt toàn bộ (**71/71**).
+  - Build web (`VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`): đạt (`dist/assets/index-D7YiGYGW.js`, `sw.js` có `notificationclick`).
+  - E2E (`e2e/background-ai-continue.spec.ts`, `e2e/offline-preload.spec.ts`, `e2e/ai-reading-progress.spec.ts`): `chromium` **11/11**, `android-layout` **2/2**, `--repeat-each=3` cho ca rời Reader giữa chừng **3/3** (3 theme Trắng/Giấy/Tối, không tràn ngang).
+  - Deploy Pages **`1fbf45ed`** (rollback `498b34c0`): `https://thu-phong-private.pages.dev/` HTTP 200, SHA-256 `index-D7YiGYGW.js` khớp `b3327e17...f41862`; smoke production cô lập cloud đạt **2/2** (`prod-bg-desktop-edge` + `prod-bg-pixel7-emulated`, `ch1Calls=1`, overflow `0px`).
+- **Android APK release `v0.3.0` (`versionCode=3`, `bundleId=0.3.0-r3`):**
+  - Build & ký `Thu-Phong-0.3.0-release.apk` (`38.925.547` byte, RSA 4096-bit, `apksigner verify` đạt), SHA-256 `3bb0c1451b7a94248935cbd4471b5f109f6156908c9660b4af3b9a9bd3275305`.
+  - Đẩy lên R2 `thu-phong-library` (`app-releases/v1/apk/3bb0c145...apk` + `manifest.json`), xác minh `GET /api/app/update` HTTP 200 + CORS `https://app.thu-phong.local` và `HEAD /api/app/update/apk/3bb0c145...` khớp dung lượng + `X-Content-SHA256`.
+- **Giới hạn thực tế:**
+  - Chưa thử chạy Foreground Service `BackgroundWorkService` và thao tác bấm nút **Dừng** trên thanh thông báo Android trên điện thoại thật / máy ảo trong lượt này (đã biên dịch, ký và xác minh APK `targetSdk=35`).
+  - Trên Web (kể cả khi đặt Chrome Không hạn chế pin), trình duyệt vẫn không mở được Android Foreground Service và có thể đóng băng tab ẩn sau vài phút tắt màn hình; thông báo Web chỉ hiển thị khi người dùng bấm **Bật thông báo nền** và cấp quyền `Notification`.
+

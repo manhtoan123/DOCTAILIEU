@@ -1,7 +1,7 @@
 /** `/keys` API for the editable Gemini key pool. Secrets are never echoed; callers only see masked values. */
 import {keyHealthId,readKeyHealth,readKeyModelBlocks,keyHealthView,updateKeyHealth} from './ai-key-health';
 import { secure } from './auth';
-import { AI_KEYS_MAX, d1KeyStore, type KeyStore, type StoredKey } from './ai-key-store';
+import { AI_KEYS_MAX, d1KeyStore, type KeyStore } from './ai-key-store';
 import { readAiKeyPool, type AiTranslateEnv } from './ai-translate';
 
 /** Only Gemini-shaped keys are accepted, so a pasted Groq/OpenAI key can never enter the pool. */

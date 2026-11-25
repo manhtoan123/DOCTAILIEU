@@ -1,0 +1,6 @@
+.ptr-indicator{position:fixed;top:0;left:50%;z-index:40;display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border:1px solid var(--ui-border,#d5ded2);border-radius:999px;background:var(--ui-surface,#fff);color:var(--ui-text,#26392e);box-shadow:0 4px 14px rgba(0,0,0,.14);font-size:12px;font-weight:500;pointer-events:none;white-space:nowrap;transition:opacity .15s}
+.ptr-indicator[data-ready=true]{background:var(--ui-selected,#e3eee1);border-color:var(--ui-accent,#396249);color:var(--ui-accent,#396249)}
+.ptr-icon{display:inline-block;font-size:14px;line-height:1;transition:transform .15s}
+.ptr-indicator[data-ready=true] .ptr-icon{transform:rotate(180deg)}
+.ptr-indicator[data-refreshing=true] .ptr-icon{animation:ptr-spin .8s linear infinite}
+@keyframes ptr-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}

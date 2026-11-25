@@ -2,7 +2,7 @@ import {sanitizeSourceFilename} from '../src/features/library/services/title-res
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {unzipSync,strFromU8} from 'fflate';
 import {packageDocument,prepareDocument,importDocument} from '../src/features/import-export/services/document-convert';
-import {parseOriginalDescriptor,MAX_ORIGINAL_BYTES} from '../src/features/sync-cloud/services/cloud-original-schema';
+import {parseOriginalDescriptor,MAX_EPUB_ORIGINAL_BYTES} from '../src/features/sync-cloud/services/cloud-original-schema';
 
 const mocks=vi.hoisted(()=>({importEpub:vi.fn(),hash:vi.fn(),count:vi.fn(),add:vi.fn(),deleteBook:vi.fn(),transaction:vi.fn()}));
 vi.mock('../src/features/import-export/services/epub-import',()=>({importEpub:mocks.importEpub}));
@@ -39,10 +39,10 @@ describe('document EPUB packaging',()=>{
  it.each(['../image1.png','https://example.test/image1.png','image1.svg','section0.xhtml'])('rejects an unsafe or unsupported asset key %s',path=>{
   expect(()=>packageDocument({sections:[section],assets:{[path]:new Uint8Array([1])}},'Title')).toThrow(/Ảnh/);
  });
- it('rejects per-image and combined asset limits before compression',()=>{
+ it('keeps the per-image check and packages documents with more than 24 MiB of images',()=>{
   expect(()=>packageDocument({sections:[section],assets:{'image1.png':new Uint8Array(8*1048576+1)}},'Title')).toThrow(/Ảnh/);
   const image=new Uint8Array(8*1048576),assets=Object.fromEntries(Array.from({length:9},(_,i)=>[`image${i}.png`,image]));
-  expect(()=>packageDocument({sections:[section],assets},'Title')).toThrow(/24 MiB/);
+  expect(packageDocument({sections:[section],assets},'Title').size).toBeGreaterThan(24*1048576);
  });
  it('rejects empty documents, excessive sections and an oversized section',()=>{
   expect(()=>packageDocument({sections:[],assets:{}},'Title')).toThrow();
@@ -52,16 +52,16 @@ describe('document EPUB packaging',()=>{
 });
 
 describe('PDF and DOCX original descriptor contract',()=>{
- const descriptor=(encoding:string,name:string,bytes=MAX_ORIGINAL_BYTES)=>({version:1,sourceId:'00000000-0000-4000-8000-000000000001',name,relativePath:`author/${name}`,encoding,sha256:'a'.repeat(64),bytes});
- it.each(['pdf','docx'])('accepts %s originals through the exact 40 MiB boundary and rejects extension/size mismatch',encoding=>{
+ const descriptor=(encoding:string,name:string,bytes=MAX_EPUB_ORIGINAL_BYTES)=>({version:1,sourceId:'00000000-0000-4000-8000-000000000001',name,relativePath:`author/${name}`,encoding,sha256:'a'.repeat(64),bytes});
+ it.each(['pdf','docx'])('accepts %s originals through the ZIP32 byte boundary used in production and rejects extension/size mismatch',encoding=>{
   expect(parseOriginalDescriptor(descriptor(encoding,`Book.${encoding.toUpperCase()}`)).encoding).toBe(encoding);
-  expect(()=>parseOriginalDescriptor(descriptor(encoding,`Book.${encoding}`,MAX_ORIGINAL_BYTES+1))).toThrow('invalid_original_descriptor');
+  expect(()=>parseOriginalDescriptor(descriptor(encoding,`Book.${encoding}`,MAX_EPUB_ORIGINAL_BYTES+1))).toThrow('invalid_original_descriptor');
   expect(()=>parseOriginalDescriptor(descriptor(encoding,'Book.epub'))).toThrow('invalid_original_descriptor');
   expect(()=>parseOriginalDescriptor(descriptor(encoding,`Book.${encoding}`,0))).toThrow('invalid_original_descriptor');
  });
- it('rejects unsupported, empty and oversized input before loading converters',async()=>{
+ it('rejects unsupported and empty input before loading converters',async()=>{
   const signal=new AbortController().signal;
-  for(const file of [new File(['x'],'book.txt'),new File([],'book.pdf'),new File([new Uint8Array(40*1048576+1)],'book.docx')])await expect(prepareDocument(file,signal)).rejects.toThrow(/40 MiB/);
+  for(const file of [new File(['x'],'book.txt'),new File([],'book.pdf')])await expect(prepareDocument(file,signal)).rejects.toThrow(/Chọn PDF hoặc DOCX hợp lệ/);
  });
 });
 

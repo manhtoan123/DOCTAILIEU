@@ -1,3 +1,4 @@
+import {syncOrigin,apiUrl} from '../../../core/runtime-origin';
 import {publishSharedImages} from './shared-images';
 import {CHAPTER_STATE_PENDING,validateChapterState} from './chapter-state-schema';
 import {applyChapterVisibility} from './chapter-state-local';
@@ -5,7 +6,7 @@ import {db} from '../../../core/db';
 import {publishSharedDictionary,initializeSharedDictionaries} from './shared-dictionaries';
 import {initializeSharedChapters,type SharedChapterPatch} from './shared-chapters';
 import {applyPendingCommonNames} from './shared-common-names';
-import {chooseAiReadingProgress} from '../../reader/services/reading-progress';
+import {chooseReadingProgress} from '../../reader/services/reading-progress';
 import {nameAlbumRoot,parseAlbumNameKey} from '../../names-convert/services/album-name-schema';
 import {validateAlbumNameCapacity} from '../../names-convert/services/scoped-names';
 import type {Progress} from '../../../core/domain';
@@ -29,14 +30,14 @@ const normalized=(current:SharedRecord|undefined,d:Descriptor)=>current??{...d,v
 const immutableAppend=(r:Descriptor)=>r.kind==='chapter-append'||r.kind==='chapter-append-packet';
 const ignoredAppendKey=(id:string)=>'shared-append-ignored:'+id;
 async function ignoredAppend(id:string,hash:string,revision:number|undefined){const ignored=(await db.settings.get(ignoredAppendKey(id)))?.value as {hash?:string;revision?:number}|undefined;return ignored?.hash===hash&&ignored?.revision===revision;}
-function recordHash(record:SharedRecord){let value=record.value;if(value&&['progress','tts-cursor'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}return ttsHash(JSON.stringify({...record,value}));}
+function recordHash(record:SharedRecord){let value=record.value;if(value&&['progress','tts-cursor','name-pack'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}return ttsHash(JSON.stringify({...record,value}));}
 function publish(next:SharedSyncStatus){status=next;if(typeof window!=='undefined')window.dispatchEvent(new Event(SHARED_STATE_EVENT));}
 export function sharedSyncStatus(){return status;}
 interface PendingChapterState {record:SharedRecord;id:string;baseRevision:number;operationId:string;ack?:SharedStateRow}
 /** Fixed CAS journal: an ambiguous response is retried without overwriting a newer decision. */
 export async function retryChapterState(bookId:string){
  const key=CHAPTER_STATE_PENDING+bookId,pending=(await db.settings.get(key))?.value as PendingChapterState|undefined;if(!pending)return;
- if((await db.books.get(bookId))?.status!=='ready'||await db.settings.get(`cloud-deleted:${location.origin}:${bookId}`)){await db.settings.delete(key);return;}
+ if((await db.books.get(bookId))?.status!=='ready'||await db.settings.get(`cloud-deleted:${syncOrigin()}:${bookId}`)){await db.settings.delete(key);return;}
  let row=pending.ack;
  if(!row){
   const {response,data}=await request('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:pending.id,baseRevision:pending.baseRevision,record:pending.record})});
@@ -71,11 +72,11 @@ export async function changeChapterVisibility(bookId:string,ids:string[],hide:bo
   if(!ids.length||ids.length>10000)throw Error('Hãy chọn chương.');
   for(const chapter of await db.chapters.bulkGet(ids))if(!chapter||chapter.bookId!==bookId)throw Error('Chương không còn khả dụng.');
   const hidden=new Set(book.hiddenChapterIds??[]);for(const id of ids)if(hide)hidden.add(id);else hidden.delete(id);
-  const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${bookId}`))?.value as {sha256:string}|undefined;
+  const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${bookId}`))?.value as {sha256:string}|undefined;
   return validateSharedRecord({kind:'chapter-state',bookId,key:'',value:{version:1,baseSha256:ack?.sha256??'0'.repeat(64),hiddenIds:[...hidden]}});
  });
  if(validateChapterState(record.value).baseSha256==='0'.repeat(64)){
-  await db.transaction('rw',[db.settings,db.books,db.chapters,db.progress],async()=>{const current=await db.books.get(bookId);const expected=validateChapterState(record.value).hiddenIds;const hidden=new Set(current?.hiddenChapterIds??[]);for(const id of ids)if(hide)hidden.add(id);else hidden.delete(id);if(JSON.stringify([...hidden].sort())!==JSON.stringify(expected))throw Error('Danh sách chương đã thay đổi. Hãy thử lại.');if(await db.settings.get(`cloud-uploaded:${location.origin}:${bookId}`))throw Error('Truyện vừa được đồng bộ. Hãy thử lại.');await applyChapterVisibility(record);});await applied(record);return;
+  await db.transaction('rw',[db.settings,db.books,db.chapters,db.progress],async()=>{const current=await db.books.get(bookId);const expected=validateChapterState(record.value).hiddenIds;const hidden=new Set(current?.hiddenChapterIds??[]);for(const id of ids)if(hide)hidden.add(id);else hidden.delete(id);if(JSON.stringify([...hidden].sort())!==JSON.stringify(expected))throw Error('Danh sách chương đã thay đổi. Hãy thử lại.');if(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${bookId}`))throw Error('Truyện vừa được đồng bộ. Hãy thử lại.');await applyChapterVisibility(record);});await applied(record);return;
  }
  const id=await sharedRecordId(record),replica=await readSharedReplica();if(replica.conflicts[id])throw Error('Hãy giải quyết xung đột đồng bộ trước khi xóa chương.');
  await db.settings.add({key:CHAPTER_STATE_PENDING+bookId,value:{record,id,baseRevision:replica.base[id]?.revision??0,operationId:crypto.randomUUID()} satisfies PendingChapterState});
@@ -95,13 +96,13 @@ function parseRow(value:unknown,id?:string):SharedStateRow{
 async function validateRow(value:unknown,id?:string):Promise<SharedStateRow>{
  const row=parseRow(value,id);if(await sharedRecordId(row.record)!==row.id)throw new Error('Phản hồi đồng bộ sai định danh.');return row;
 }
-async function request(url:string,init?:RequestInit){
- const response=await fetch(url,{...init,credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(30000)});
+async function request(url:string,init?:RequestInit,timeoutMs=30000){
+ const response=await fetch(apiUrl(url),{...init,credentials:'same-origin',redirect:'error',signal:init?.signal??AbortSignal.timeout(timeoutMs)});
  const reader=response.body?.getReader();if(!reader)throw new Error('Kho đồng bộ trả phản hồi rỗng.');let size=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>2*1024*1024)throw new Error('Phản hồi đồng bộ quá lớn.');text+=decoder.decode(part.value,{stream:true});}text+=decoder.decode();}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
  let data;try{data=JSON.parse(text);}catch{throw new Error('Kho đồng bộ chưa sẵn sàng.');}return {response,data};
 }
 function locked<T>(operation:()=>Promise<T>):Promise<T>{return queueAiSettings(SHARED_STATE_KEY,operation);}
-function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
+function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='ai-fallback'?'ai-fallback-settings':record.kind==='name-pack'?'name-packs:v1':record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
 async function collectNameAlbums(record:SharedRecord,before:SharedRecord|undefined,roots:Set<string>){
  if(record.kind==='album-name')roots.add(parseAlbumNameKey(record.key)[0]);
  if(record.kind==='name'||record.kind==='book'){
@@ -129,7 +130,7 @@ async function receiveRows(rows:SharedStateRow[]){
   const downloaded=(await db.settings.get('shared-download-baseline:'+row.record.bookId))?.value as {book:unknown;names:Record<string,string>}|undefined;const initial=row.record.kind==='book'?downloaded?.book:row.record.kind==='name'&&downloaded&&Object.hasOwn(downloaded.names,row.record.key)?downloaded.names[row.record.key]:undefined;
   const knownInitial=initial!==undefined&&JSON.stringify(before?.value)===JSON.stringify(initial);
   const dirty=changed||currentHash!==remoteHash&&(base?currentHash!==base.hash:before!==undefined&&!knownInitial);
-  const progressChoice=row.record.kind==='progress'&&latest?.value&&row.record.value?await chooseAiReadingProgress(latest.value as Progress,row.record.value as Progress):undefined;
+  const progressChoice=row.record.kind==='progress'&&latest?.value&&row.record.value?await chooseReadingProgress(latest.value as Progress,row.record.value as Progress):undefined;
   let conflict=progressChoice===undefined?dirty||prepareFailed:prepareFailed;
   if(!conflict&&progressChoice!=='local'&&(currentHash!==remoteHash||changed))try{
    await applyLocalSharedRecord(row.record,progressChoice===undefined?expected:sharedJson(latest),prepared);appliedRows.push(row.record);
@@ -176,6 +177,40 @@ async function discoverScopes(scopes:string[]):Promise<{scopes:string[];checkpoi
  }
  return {scopes:scopes.filter(scope=>selected.has(scope)),checkpoint:head};
 }
+const bookSyncFlights=new Map<string,Promise<boolean>>();
+const bookSyncedAt=new Map<string,number>();
+/** Auto-heal previously stuck progress conflicts when recency rules resolve them safely. */
+async function reconcileProgressConflicts(bookId?:string){
+ const replica=await readSharedReplica();
+ const entries=Object.entries(replica.conflicts).filter(([,row])=>row.record.kind==='progress'&&row.record.value!==null&&(!bookId||row.record.bookId===bookId));
+ if(!entries.length)return;
+ const appliedRows:SharedRecord[]=[];
+ for(const [id,row] of entries){
+  try{
+   await recordLock(row.record,()=>locked(()=>db.transaction('rw',[db.settings,db.books,db.chapters,db.progress],async()=>{
+    const current=await readSharedReplica();
+    if(current.conflicts[id]?.revision!==row.revision)return;
+    const latest=await readLocalSharedRecord(row.record);
+    if(!latest?.value){
+     await applyLocalSharedRecord(row.record,undefined);
+     delete current.conflicts[id];
+     await db.settings.put({key:SHARED_STATE_KEY,value:current});
+     appliedRows.push(row.record);
+     return;
+    }
+    const choice=await chooseReadingProgress(latest.value as Progress,row.record.value as Progress);
+    if(!choice)return;
+    if(choice==='remote'){
+     await applyLocalSharedRecord(row.record,sharedJson(latest));
+     appliedRows.push(row.record);
+    }
+    delete current.conflicts[id];
+    await db.settings.put({key:SHARED_STATE_KEY,value:current});
+   })));
+  }catch(error){if(!(error instanceof LocalSharedConflict))throw error;}
+ }
+ for(const record of appliedRows)await applied(record);
+}
 async function perform(allowDictionaryWork:()=>boolean){
  publish({state:'syncing',message:'Đang đồng bộ chỉnh sửa…',pending:0});
  try{
@@ -190,7 +225,9 @@ async function perform(allowDictionaryWork:()=>boolean){
     await locked(()=>db.transaction('rw',db.settings,async()=>{const latest=await readSharedReplica();latest.cursors[scope]=Math.max(latest.cursors[scope]??0,data.cursor);await db.settings.put({key:SHARED_STATE_KEY,value:latest});}));
     if(!data.more)break;if(++pages>1000)throw new Error('Kho còn cập nhật; sẽ tiếp tục đồng bộ lượt sau.');
   }}
+  for(const scope of discovery.scopes)if(scope)bookSyncedAt.set(scope,Date.now());
   if(discovery.checkpoint!==undefined)await locked(()=>db.transaction('rw',db.settings,async()=>{const latest=await readSharedReplica();if((latest.changeCursor??-1)<discovery.checkpoint!){latest.changeCursor=discovery.checkpoint;await db.settings.put({key:SHARED_STATE_KEY,value:latest});}}));
+  await reconcileProgressConflicts();
   for(const pending of await db.settings.where('key').startsWith(CHAPTER_STATE_PENDING).toArray())await retryChapterState(pending.key.slice(CHAPTER_STATE_PENDING.length));
   const records=await captureSharedRecords(),replica=await readSharedReplica(),local=new Map<string,SharedRecord>();
   for(const record of records)local.set(await sharedRecordId(record),record);
@@ -201,17 +238,31 @@ async function perform(allowDictionaryWork:()=>boolean){
    const existing=await readLocalSharedRecord(base.descriptor);local.set(id,normalized(existing,base.descriptor));
   }
   let waiting=dictionariesInitialized?0:1;
+  const pushedBases=new Map<string,Base>();
+  const flushPushed=async()=>{
+   if(!pushedBases.size)return;
+   const batch=[...pushedBases];pushedBases.clear();
+   await locked(()=>db.transaction('rw',db.settings,async()=>{
+    const latest=await readSharedReplica();
+    for(const [entryId,entryBase] of batch){latest.base[entryId]=entryBase;delete latest.conflicts[entryId];}
+    await db.settings.put({key:SHARED_STATE_KEY,value:latest});
+   }));
+  };
+  try{
   for(const [id,record] of local){const base=replica.base[id],hash=await recordHash(record);if(replica.conflicts[id]||hash===base?.hash||immutableAppend(record)&&await ignoredAppend(id,hash,base?.revision))continue;
    if(record.bookId&&(await db.books.get(record.bookId))?.status!=='ready')continue;
    if(record.kind==='dictionary'&&record.value!==null&&!allowDictionaryWork())continue;
    await publishSharedImages(record);if(record.kind==='dictionary')await publishSharedDictionary(record); // Verify immutable blob before publishing metadata.
    const {response,data}=await request('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,baseRevision:base?.revision??0,record})});
    if(response.status===410||response.status===425)continue;
-   if(response.status===409&&data.row){await receive(await validateRow(data.row,id));continue;}
+   if(response.status===409&&data.row){await flushPushed();await receive(await validateRow(data.row,id));continue;}
    if(!response.ok)throw new Error(response.status===413?'Kho đồng bộ đạt giới hạn; thay đổi vẫn giữ trên máy.':'Chưa gửi được chỉnh sửa; bản trên máy được giữ.');
    const row=await validateRow(data.row,id);if(row.revision<=(base?.revision??0)||JSON.stringify(row.record)!==JSON.stringify(record))throw new Error('Xác nhận đồng bộ không khớp.');
-   await locked(()=>db.transaction('rw',db.settings,async()=>{const latest=await readSharedReplica();latest.base[id]={descriptor:descriptor(record),revision:row.revision,hash};delete latest.conflicts[id];await db.settings.put({key:SHARED_STATE_KEY,value:latest});}));
+   const nextBase:Base={descriptor:descriptor(record),revision:row.revision,hash};
+   replica.base[id]=nextBase;delete replica.conflicts[id];pushedBases.set(id,nextBase);
+   if(pushedBases.size>=25)await flushPushed();
   }
+  }finally{await flushPushed();}
   if(allowDictionaryWork())await applyPendingCommonNames();
   const latest=await readSharedReplica(),conflicts=Object.keys(latest.conflicts).length;
   const final=await captureSharedRecords(),finalIds=new Set<string>(),finalBooks=new Set(final.filter(r=>r.kind==='book').map(r=>r.bookId!));
@@ -222,6 +273,100 @@ async function perform(allowDictionaryWork:()=>boolean){
  }catch(error){publish({state:'local',message:error instanceof Error?error.message:'Chưa đồng bộ được; giữ chỉnh sửa trên máy.',pending:status.pending});}
 }
 export function syncSharedState(allowDictionaryWork:()=>boolean=()=>true):Promise<void>{return flight??=(perform(allowDictionaryWork).finally(()=>{flight=undefined;}));}
+/** Fast single-book pull before opening Reader/StoryDetail; never advances global changeCursor or blocks offline. */
+export async function syncBookSharedState(bookId:string,options?:{timeoutMs?:number;force?:boolean}):Promise<boolean>{
+ if(!bookId||(typeof navigator!=='undefined'&&navigator.onLine===false))return false;
+ const existing=bookSyncFlights.get(bookId);
+ if(existing)return existing;
+ const run=(async()=>{
+  try{
+   const book=await db.books.get(bookId);
+   if(book?.status!=='ready')return false;
+   const initialReplica=await readSharedReplica();
+   const hasCursor=initialReplica.cursors[bookId]!==undefined;
+   if(!options?.force&&hasCursor&&Date.now()-(bookSyncedAt.get(bookId)??0)<1500)return true;
+   const timeoutMs=options?.timeoutMs??(hasCursor?2500:5000);
+   const deadline=Date.now()+timeoutMs;
+   let pages=0;
+   for(;;){
+    const remaining=deadline-Date.now();
+    if(remaining<=0)return false;
+    const replica=await readSharedReplica(),after=replica.cursors[bookId]??0;
+    const {response,data}=await request(`/api/state?book=${encodeURIComponent(bookId)}&after=${after}`,undefined,remaining);
+    if(response.status===410)return true;
+    if(!response.ok)return false;
+    if(!Number.isSafeInteger(data.cursor)||data.cursor<after||typeof data.more!=='boolean'||!Array.isArray(data.rows)||data.rows.length>99||data.more&&data.cursor<=after)return false;
+    const rows=await Promise.all(data.rows.map((r:unknown)=>validateRow(r)));
+    if(rows.some(r=>(r.record.bookId??'')!==bookId))return false;
+    await receivePage(rows);
+    await locked(()=>db.transaction('rw',db.settings,async()=>{
+     const latest=await readSharedReplica();
+     latest.cursors[bookId]=Math.max(latest.cursors[bookId]??0,data.cursor);
+     await db.settings.put({key:SHARED_STATE_KEY,value:latest});
+    }));
+    if(!data.more)break;
+    if(++pages>1000)break;
+   }
+   await reconcileProgressConflicts(bookId);
+   bookSyncedAt.set(bookId,Date.now());
+   return true;
+  }catch{return false;}
+ })().finally(()=>{bookSyncFlights.delete(bookId);});
+ bookSyncFlights.set(bookId,run);
+ return run;
+}
+/** Lightweight keepalive PUT for reading bookmarks on hide/pagehide/exit without scanning the library. */
+export async function flushBookProgress(bookId:string,progress:Progress):Promise<boolean>{
+ if(!bookId||(typeof navigator!=='undefined'&&navigator.onLine===false))return false;
+ try{
+  const [book,uploaded,deleted,replica]=await Promise.all([
+   db.books.get(bookId),
+   db.settings.get(`cloud-uploaded:${syncOrigin()}:${bookId}`),
+   db.settings.get(`cloud-deleted:${syncOrigin()}:${bookId}`),
+   readSharedReplica(),
+  ]);
+  if(book?.status!=='ready'||!uploaded||deleted)return false;
+  const record=validateSharedRecord({kind:'progress',bookId,key:'',value:progress});
+  const id=await sharedRecordId(record),hash=await recordHash(record),base=replica.base[id];
+  if(replica.conflicts[id]||hash===base?.hash)return true;
+  const send=async(baseRevision:number)=>{
+   const response=await fetch(apiUrl('/api/state'),{
+    method:'PUT',
+    headers:{'Content-Type':'application/json'},
+    credentials:'same-origin',
+    redirect:'error',
+    keepalive:true,
+    body:JSON.stringify({id,baseRevision,record}),
+   });
+   let data:{row?:unknown}|undefined;
+   try{data=await response.json();}catch{/* Page may already be closing. */}
+   return {response,data};
+  };
+  let {response,data}=await send(base?.revision??0);
+  if(response.status===409&&data?.row){
+   const remoteRow=await validateRow(data.row,id);
+   await receive(remoteRow);
+   const [current,latestReplica]=await Promise.all([db.progress.get(bookId),readSharedReplica()]);
+   if(!latestReplica.conflicts[id]&&current&&current.updatedAt===progress.updatedAt&&current.chapterId===progress.chapterId&&current.paragraph===progress.paragraph&&current.mode===progress.mode){
+    ({response,data}=await send(latestReplica.base[id]?.revision??remoteRow.revision));
+   }else{
+    return true;
+   }
+  }
+  if(!response.ok||!data?.row)return false;
+  const row=await validateRow(data.row,id);
+  if(JSON.stringify(row.record)!==JSON.stringify(record))return false;
+  await locked(()=>db.transaction('rw',db.settings,async()=>{
+   const latest=await readSharedReplica();
+   if((latest.base[id]?.revision??0)<=row.revision){
+    latest.base[id]={descriptor:descriptor(record),revision:row.revision,hash};
+    delete latest.conflicts[id];
+    await db.settings.put({key:SHARED_STATE_KEY,value:latest});
+   }
+  }));
+  return true;
+ }catch{return false;}
+}
 export async function resolveSharedState(id:string,choice:'local'|'shared'){
  if(flight)await flight;const replica=await readSharedReplica(),row=replica.conflicts[id];if(!row)return;
  const before=await readLocalSharedRecord(row.record),expected=sharedJson(before);let selected=row.record;

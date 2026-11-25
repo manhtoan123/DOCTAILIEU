@@ -18,7 +18,7 @@ function stable(value:unknown):unknown{
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,stable(item)]));
   return value;
 }
-function identity(source:AiReadingSource,settings:ReadingAiSettings,names:Names):string{
+export function completedAiIdentity(source:AiReadingSource,settings:ReadingAiSettings,names:Names):string{
   const {model:_model,modelMode:_mode,fallbackModels:_fallback,fallbackOrder:_fallbackOrder,autoModels:_autoModels,...contentSettings}=settings;
   return JSON.stringify(stable([source.bookId,source.id,source.revision,source.text,contentSettings,filterNamesForText(source.text,names)]));
 }
@@ -27,12 +27,15 @@ function identity(source:AiReadingSource,settings:ReadingAiSettings,names:Names)
 export class AiCompletedMemory<T extends AiTranslateClientResponse>{
   private values=new Map<string,T>();
   get(source:AiReadingSource,settings:ReadingAiSettings,names:Names):T|undefined{
-    return mayReuseCompletedAi(settings)?this.values.get(identity(source,settings,names)):undefined;
+    return mayReuseCompletedAi(settings)?this.values.get(completedAiIdentity(source,settings,names)):undefined;
   }
   set(source:AiReadingSource,settings:ReadingAiSettings,names:Names,result:T){
     if(!mayReuseCompletedAi(settings)||!validCompletedAi(result))return;
-    const key=identity(source,settings,names);this.values.delete(key);this.values.set(key,result);
-    while(this.values.size>2)this.values.delete(this.values.keys().next().value!);
+    const key=completedAiIdentity(source,settings,names);this.values.delete(key);this.values.set(key,result);
+    while(this.values.size>4)this.values.delete(this.values.keys().next().value!);
+  }
+  delete(source:AiReadingSource,settings:ReadingAiSettings,names:Names){
+    if(mayReuseCompletedAi(settings))this.values.delete(completedAiIdentity(source,settings,names));
   }
   clear(){this.values.clear();}
 }

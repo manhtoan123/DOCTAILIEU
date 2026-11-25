@@ -1,7 +1,8 @@
+import {apiUrl} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
 import {queueAiSettings} from '../services/ai-reading';
 import {getPromptStock,applySharedPromptStock} from './prompt-stock';
-import {PROMPT_STOCK_KEY,DEFAULT_PROMPT_PROFILE_ID,validatePromptProfile,validatePromptStock,type PromptStock,type PromptProfile} from './prompt-schema';
+import {PROMPT_STOCK_KEY,DEFAULT_PROMPT_PROFILE_ID,validatePromptProfile,validatePromptStock,type PromptProfile} from './prompt-schema';
 export const PROMPT_SYNC_KEY='prompt-sync-v1';
 export interface SharedPromptRow{id:string;revision:number;profile:PromptProfile|null}
 interface Meta{version:1;cursor:number;base:Record<string,SharedPromptRow>;conflicts:Record<string,SharedPromptRow>}
@@ -46,14 +47,14 @@ async function run(){
  publish({state:'syncing',message:'Đang đồng bộ prompt…'});
  try{
   await getPromptStock();const before=await meta();
-  const received=await fetch(`/api/prompts?after=${before.cursor}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!received.ok)throw Error('Chưa kết nối được kho prompt chung.');
+  const received=await fetch(apiUrl(`/api/prompts?after=${before.cursor}`),{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!received.ok)throw Error('Chưa kết nối được kho prompt chung.');
   const data=await response(received);if(!Number.isSafeInteger(data.revision)||data.revision<before.cursor||!Array.isArray(data.rows)||data.rows.length>2000)throw Error('Kho prompt chung không hợp lệ.');
   const rows=data.rows.map(row);if(new Set(rows.map((r:SharedPromptRow)=>r.id)).size!==rows.length||rows.some((r:SharedPromptRow)=>r.revision>data.revision))throw Error('Phiên bản kho prompt không hợp lệ.');
   await receive(rows,data.revision);
   const stock=await getPromptStock(),m=await meta(),profiles=new Map(stock.profiles.filter(p=>p.id!==DEFAULT_PROMPT_PROFILE_ID).map(p=>[p.id,p]));
   for(const id of new Set([...profiles.keys(),...Object.keys(m.base)])){
    if(m.conflicts[id])continue;const profile=profiles.get(id)??null,base=m.base[id];if(equal(profile,base?.profile??null))continue;
-   const sent=await fetch('/api/prompts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,baseRevision:base?.revision??0,profile}),signal:AbortSignal.timeout(15000)});
+   const sent=await fetch(apiUrl('/api/prompts'),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,baseRevision:base?.revision??0,profile}),signal:AbortSignal.timeout(15000)});
    const result=await response(sent);if(sent.status===409){await receive([row(result.row)],data.revision);continue;}if(!sent.ok)throw Error('Chưa gửi được thay đổi prompt; bản trên máy vẫn được giữ.');
    const acknowledged=row(result.row);if(acknowledged.id!==id||acknowledged.revision<=(base?.revision??0)||!equal(acknowledged.profile,profile))throw Error('Máy chủ chưa xác nhận đúng prompt.');
    await localOperation(async()=>{const latest=await meta();if(!latest.base[id]||latest.base[id].revision<=acknowledged.revision){latest.base[id]=acknowledged;delete latest.conflicts[id];await db.settings.put({key:PROMPT_SYNC_KEY,value:latest});}});

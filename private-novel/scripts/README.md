@@ -33,6 +33,13 @@ npm.cmd run test:e2e -- e2e/tts-resume.spec.ts --workers=4 --reporter=line
 
 Chọn lệnh theo mức rủi ro; không bắt buộc chạy cả bốn. `build` tạo `dist/`, không deploy. CI hiện được định nghĩa ở [ci.yml](../../.github/workflows/ci.yml).
 
+### Tránh treo E2E và lỗi Temp trên Windows/OneDrive
+
+- **Build**: nếu `vite build` báo `Access is denied` trong `AppData\Local\Temp\esbuild-*`, đặt `$env:TEMP = (Resolve-Path ".dsh-tmp\t").Path; $env:TMP = $env:TEMP` trước khi chạy `npm.cmd run build`.
+- **E2E nhanh (15–30 giây)**: `vite dev` mặc định có thể bị treo `page.goto('/')` do `pdfAssets()` và file watcher trên OneDrive. Khi chạy E2E cục bộ:
+  1. Dùng config Vite tạm trong `.dsh-tmp/` với `cacheDir: '.dsh-tmp/e2e-vite-cache'`, `server: { host: '127.0.0.1', port: 5189, strictPort: true, watch: { ignored: ['**/*'] } }` (bỏ `pdfAssets()` nếu ca test không dùng PDF), hoặc dùng `vite preview` khi test không gọi `import('/src/...')`.
+  2. Khi sửa giao diện/locator, chạy thử đúng ca bị ảnh hưởng với `-g "<tên ca>" --project=chromium` trước; khi xanh mới chạy đủ file trên cả `chromium` và `android-layout`.
+
 Production nghe sách dùng cờ **không phải secret** `VITE_TTS_GATEWAY=capcut-v2` lúc build. Build mặc định giữ gateway cũ để tương thích regression; không dùng nhầm artifact mặc định để triển khai CapCut. Hướng dẫn phiên, build và smoke: [CAPCUT-TTS-SETUP.md](../docs/CAPCUT-TTS-SETUP.md). Chỉ lưu Git không cần build lại hoặc deploy server.
 
 ## Lưu output

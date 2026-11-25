@@ -3,7 +3,8 @@ import {uid} from '../../../core/domain';
 import {convertBackend} from './convert-server-client';
 import {meanings} from './language';
 
-const settingKey='local-vietphrase-overrides';
+export const LOCAL_VIETPHRASE_KEY='local-vietphrase-overrides';
+const settingKey=LOCAL_VIETPHRASE_KEY;
 const entryLimit=4096;
 const sizeLimit=64000;
 type Entry={key:string;value:string};
@@ -20,21 +21,27 @@ function withinLimit(entries:Entry[]) {
   return entries.reduce((size,{key,value})=>size+key.length+value.length+2,-1)<=sizeLimit;
 }
 
+export function validateLocalVietphraseEntries(entries:unknown):Entry[] {
+  const error='Vietphrase đã lưu trên thiết bị không hợp lệ.';
+  if(!Array.isArray(entries)||!entries.length||entries.length>entryLimit)throw new Error(error);
+  const keys=new Set<string>(),result:Entry[]=[];
+  for(const entry of entries){
+    if(typeof entry?.key!=='string'||typeof entry?.value!=='string'||entry.value!==entry.value.trim()||!validEntry(entry.key,entry.value)||keys.has(entry.key))
+      throw new Error(error);
+    keys.add(entry.key);
+    result.push({key:entry.key,value:entry.value});
+  }
+  if(!withinLimit(result))throw new Error(error);
+  return result;
+}
+
 export async function readLocalVietphrase():Promise<Overrides> {
   const row=await db.settings.get(settingKey);
   if(!row)return emptyOverrides;
   const stored=row.value as Partial<Overrides>|null;
   const error='Vietphrase đã lưu trên thiết bị không hợp lệ.';
-  if(typeof stored?.revision!=='string'||!stored.revision||!Array.isArray(stored.entries)||!stored.entries.length||stored.entries.length>entryLimit)
-    throw new Error(error);
-  const keys=new Set<string>();
-  for(const entry of stored.entries){
-    if(typeof entry?.key!=='string'||typeof entry?.value!=='string'||entry.value!==entry.value.trim()||!validEntry(entry.key,entry.value)||keys.has(entry.key))
-      throw new Error(error);
-    keys.add(entry.key);
-  }
-  if(!withinLimit(stored.entries))throw new Error(error);
-  return {revision:stored.revision,entries:stored.entries};
+  if(typeof stored?.revision!=='string'||!stored.revision)throw new Error(error);
+  return {revision:stored.revision,entries:validateLocalVietphraseEntries(stored.entries)};
 }
 
 export async function saveLocalVietphrases(selected:readonly Entry[]):Promise<void> {

@@ -73,7 +73,8 @@ it('uses the revised Vietphrase in real worker conversion and lookup while prese
   expect(tokens[0]).toMatchObject({source,sourceStart:0,sourceEnd:2,targetText:'giới võ lâm',type:'vp'});
   expect((await convertLocal(source,[{key:source,value:'Tên riêng'}],options))[0]).toMatchObject({targetText:'Tên riêng',type:'name'});
   expect((await convertLocal('武功',[],options))[0].targetText).toBe('võ công');
-  expect(messages.filter(type=>type==='load')).toHaveLength(2);
+  expect(messages.filter(type=>type==='load')).toHaveLength(1);
+  expect(messages.filter(type=>type==='setOverrides')).toHaveLength(1);
   expect((await convertLocal(source,[],options,false))[0].targetText).toBe('nghĩa gốc');
   expect((await convertLocal(source,[],options))[0].targetText).toBe('giới võ lâm');
   expect(lookup.baseMeanings).toEqual(['nghĩa gốc','giang hồ']);

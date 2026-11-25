@@ -28,7 +28,7 @@ export default function EpubFrame({bookId,sourceKey='',layout,nodes,sentence,hig
   const message=(event:MessageEvent)=>{
    if(event.source!==frame.current?.contentWindow||event.data?.epub!==nonce)return;
    const current=interaction.current;
-   if(event.data.ready&&!sent){sent=true;ready.current=true;frame.current!.contentWindow!.postMessage({epub:nonce,resources,appearance:current.appearance,range:current.sentence??null,highlightColor:current.highlightColor,selectedRange:current.selectedRange},'*',resources.map(asset=>asset.bytes));resources=[];pushContent.current();}
+   if(event.data.ready&&!sent){sent=true;ready.current=true;frame.current!.contentWindow!.postMessage({epub:nonce,resources,documentImageHeight:documentImageHeight(),appearance:current.appearance,range:current.sentence??null,highlightColor:current.highlightColor,selectedRange:current.selectedRange},'*',resources.map(asset=>asset.bytes));resources=[];pushContent.current();}
    if(event.data.contentReady===pending.current?.id&&pending.current)current.onReady?.(pending.current.key);
    if(event.data.contentError===pending.current?.id&&pending.current)setError('Không cập nhật được nội dung tại chỗ. Hãy thử mở lại EPUB.');
    if([' ','PageUp','PageDown','Home','End'].includes(event.data.navigation?.key)&&typeof event.data.navigation.shift==='boolean')current.onNavigate?.(event.data.navigation.key,event.data.navigation.shift);
@@ -37,10 +37,14 @@ export default function EpubFrame({bookId,sourceKey='',layout,nodes,sentence,hig
     setHeight(Math.ceil(event.data.height));setMeasuredFrame(nonce);
    }
   };
+  const documentImageHeight=()=>Math.max(1,Math.floor((window.visualViewport?.height??window.innerHeight)-80));
+  const resizeImages=()=>{if(ready.current)frame.current?.contentWindow?.postMessage({epub:nonce,documentImageHeight:documentImageHeight()},'*');};
+  const viewport=window.visualViewport;
+  (viewport??window).addEventListener('resize',resizeImages);
   window.addEventListener('message',message);
   const initial=interaction.current;
   void loadEpubArchive(bookId,controller.signal).then(pkg=>buildEpubFrame(pkg,initial.layout,initial.nodes,nonce,controller.signal,initial.words,initial.nameImages)).then(result=>{if(controller.signal.aborted){result.dispose();return;}dispose=result.dispose;resources=result.resources;setFrameDocument({html:result.html,frameKey:nonce});}).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Không mở được EPUB.');});
-  return()=>{controller.abort();ready.current=false;dispose();window.removeEventListener('message',message);};
+  return()=>{controller.abort();ready.current=false;dispose();(viewport??window).removeEventListener('resize',resizeImages);window.removeEventListener('message',message);};
  },[bookId,sourceKey,layoutSignature,retry]);
  useEffect(()=>{
   if(!frameKey||measuredFrame===frameKey||error)return;

@@ -30,6 +30,11 @@ STV-NOVEL-INVENTORY.json
 **/*.db-shm
 **/*.pem
 **/*.key
+**/*.jks
+**/*.keystore
+**/signing.properties
+**/*.apk
+**/*.aab
 **/credentials*.json
 **/*.har
 **/capcut-session*.json

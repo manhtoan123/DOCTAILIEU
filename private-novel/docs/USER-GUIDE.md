@@ -58,7 +58,7 @@ Chương đang đọc được đánh dấu. Xem thông tin không thay đổi T
 | Nghe sách | Mở bảng giọng/tốc độ/câu | Ẩn bảng; **âm thanh vẫn tiếp tục** | Nút ■ hoặc ■ nổi mới dừng |
 | Chạm từ Convert | Luôn bật trong bản Convert mặc định | Chuyển sang **Xem bản gốc** trong Công cụ | Sửa tạm theo phiên; nút đĩa lưu cố định |
 
-Trong **Cài đặt → Giao diện → Màu giao diện**, chọn **Trắng**, **Giấy** hoặc **Tối**. Màu áp dụng cho tủ sách, trang thông tin truyện, cài đặt, hộp thoại và trang đọc; tự lưu sau khi chọn và giữ khi tải lại. Trang đọc cũng có ba lựa chọn này trong mục **Nền**. Thiết bị chưa có lựa chọn dùng màu Giấy; lựa chọn đã lưu được giữ.
+Trong **Cài đặt → Giao diện → Màu giao diện**, chọn **Trắng**, **Giấy** hoặc **Tối**. Dấu tích cho biết màu đang dùng. Giao diện Giấy có nền nâu ấm và vân giấy nhẹ khi chưa có ảnh nền tủ truyện. Màu áp dụng cho tủ sách, trang thông tin truyện, cài đặt, hộp thoại và trang đọc. App tự lưu sau khi chọn và giữ khi tải lại. Trang đọc cũng có ba lựa chọn này trong mục **Nền**. Khi đọc với màu Giấy, chỉnh **Độ ấm giấy** và **Độ vân giấy** ngay dưới mục **Nền**. Độ vân 0% cho nền trơn. Hai mức chỉ lưu trên trình duyệt hiện tại. Nếu đang dùng màu nền tùy chỉnh, bấm **Dùng nền giấy** để hiện hai thanh. Thiết bị chưa có lựa chọn dùng màu Giấy.
 
 Bảng màu và color picker trong phần hiển thị nâng cao vẫn cho đổi nền/chữ riêng của trang đọc; chọn một màu giao diện xóa hai màu tùy chọn này để bộ màu có hiệu lực. Ảnh nền tủ truyện, font và giọng đọc được giữ. Font dùng font hệ thống có sẵn; không tải font từ nguồn tham khảo.
 

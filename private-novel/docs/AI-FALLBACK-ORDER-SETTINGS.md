@@ -6,7 +6,7 @@
 - Mỗi hàng có nút cầm kéo ghi rõ “Kéo” và hướng dẫn giữ nút rồi thả vào vị trí mới. Trong lúc kéo, hàng đích có vạch accent phía trước/sau; vùng kéo và nút lên/xuống tối thiểu 44px. Nút lên/xuống vẫn hỗ trợ thao tác không dùng kéo. Thứ tự tự lưu vào cài đặt AI chung.
 - **Dùng dãy ưu tiên Hydrogen** lưu Gemini 4 Hydrogen → Gemini 3.8 Flash → Gemini 3.7 Flash → Gemini 3.5 Flash → Gemma 4 31B → Gemma 4 26B A4B → Gemini 2.5 Flash → Qwen 3.8 27B, đồng thời tắt các model ngoài dãy. Người đọc có thể điều chỉnh dãy sau đó.
 - Sau khi lưu danh sách lần đầu, chế độ tự động dùng các model đang bật từ trên xuống. Trước lần lưu đó, app dùng cài đặt ưu tiên cũ. Chế độ cố định tiếp tục dùng model đã chọn. Dịch kết hợp áp dụng dãy cho nửa đầu và dùng model Lite riêng cho nửa sau.
-- Cài đặt danh sách nằm trong IndexedDB tại `ai-fallback-settings`. Việc đổi thứ tự hoặc công tắc giữ lại các bản dịch chương đã hoàn tất đủ điều kiện dùng lại.
+- Cài đặt danh sách nằm trong IndexedDB tại `ai-fallback-settings` và đồng bộ giữa các thiết bị qua `/api/state` (`kind: 'ai-fallback'`). Việc đổi thứ tự hoặc công tắc giữ lại các bản dịch chương đã hoàn tất đủ điều kiện dùng lại.
 
 ## Tham khảo và áp dụng
 

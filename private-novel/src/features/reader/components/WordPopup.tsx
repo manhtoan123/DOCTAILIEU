@@ -28,6 +28,7 @@ export interface WordPopupProps {
   onCopy:()=>void;
   onTranslate:()=>void;
   onSearch:()=>void;
+  searchTitle?:string;
 }
 
 function titleCase(value:string){
@@ -135,7 +136,7 @@ export default function WordPopup(props:WordPopupProps){
         <span className="stv-word-actions">
           <button type="button" aria-label="Translate" title="Dịch cụm từ bằng Google" disabled={busy||!source.trim()} onClick={props.onTranslate}>T</button>
           <button type="button" aria-label="Sao chép Chữ Trung" title="Sao chép Chữ Trung" disabled={busy||!source} onClick={props.onCopy}>⧉</button>
-          <button type="button" aria-label="Tìm kiếm Chữ Trung" title="Hỏi nghĩa bằng Google chế độ AI" disabled={busy||!source.trim()} onClick={props.onSearch}>⌕</button>
+          <button type="button" aria-label="Tìm kiếm Chữ Trung" title={props.searchTitle??"Hỏi nghĩa bằng Google chế độ AI"} disabled={busy||!source.trim()} onClick={props.onSearch}>⌕</button>
         </span>
       </div>
       <div className="stv-word-row">

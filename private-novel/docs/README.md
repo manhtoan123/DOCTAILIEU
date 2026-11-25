@@ -14,7 +14,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 - [Hướng dẫn sử dụng](USER-GUIDE.md), [hướng dẫn học dự án](PROJECT-LEARNING-GUIDE.md).
 - [Bản đồ mã dùng chung cho nhập, chia và xuất chương](DOCUMENT-CHAPTER-REUSE.md).
 - [Bản đồ thao tác thêm, sửa và xóa truyện ở Tủ sách và Phòng tối](LIBRARY-ACTION-REUSE.md).
-- [Quy tắc làm việc](../../AGENTS.md), [chỉ mục phạm vi](../../WEB-READER-IMPLEMENTATION-PLAN.md).
+- [Quy tắc làm việc](../../AGENTS.md), [chỉ mục phạm vi](../../WEB-READER-IMPLEMENTATION-PLAN.md), [nguồn skill tham khảo](SKILLS-REFERENCE.md).
 
 ## Tra cứu theo tính năng
 
@@ -46,6 +46,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 | Nhập nhiều file và thư mục | [Kho truyện lớn](BULK-LIBRARY-PLAN.md) | [Bộ chia chương](CHAPTER-REPAIR-M0.md) |
 | Một TXT chứa nhiều truyện | [Nhập tuyển tập](ANTHOLOGY-IMPORT-1.md) | Xem/sửa mốc truyện rồi chia chương trong từng truyện |
 | EPUB | [Nhập EPUB](EPUB-IMPORT-2.md) | [Reader EPUB](EPUB-READER-3.md), [file lớn](EPUB-LARGE-1.md), [bìa](EPUB-COVER-1.md) |
+| EPUB lớn kẹt khi tải lên | [Khảo sát hướng khôi phục và Multipart Upload](EPUB-LARGE-UPLOAD-OPTIONS.md) | Đối soát quota, tái dùng các phần đã tải và so sánh hướng xuất từng EPUB |
 | Sửa Name không tải lại tài liệu | [Cập nhật tại chỗ](EPUB-LIVE-NAME-UPDATE-2026-11-01.md) | Dùng chung EPUB và PDF/DOCX đã nhập; giữ iframe, CSS và tài nguyên gốc |
 | PDF / DOCX có ảnh | [Nhập tài liệu thành truyện](PDF-DOCX-IMPORT.md) | Chọn nhiều file, mỗi file một truyện; chia theo tiêu đề chương, giữ ảnh/gốc; xem trước và trạng thái deploy trong tài liệu |
 | Convert và Name | [Name STV](NAME-STV-2.md) | [Đồng bộ Name](NAME-SYNC-1.md), [hình ảnh Name](NAME-IMAGE-1.md), [Convert → AI](CONVERT-AI-NEXT-1.md) |
@@ -60,6 +61,8 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 | Hiệu suất dịch AI | [Chia theo output và đọc/nghe sớm 26/10](AI-LATENCY-RESEARCH-2026-10-26.md) | Plan mới theo output; giữ checkpoint cũ; lease mở slot2 khi an toàn; prefix child hoàn chỉnh và nối audio không lặp; số đo API thật chưa xác minh |
 | Lỗi dịch, streaming và key | [Retry UX](AI-RETRY-UX-PLAN.md) | [Stream](AI-ACTIVITY-STREAM-1.md), [phục hồi](AI-RECOVERY-3.md), [pool key](AI-KEY-POOL-PLAN.md) |
 | Tiến độ đọc và dịch sẵn | [Tiến độ AI](AI-READING-PROGRESS-1.md) | [Dịch sẵn](AI-READING-PRELOAD.md), [capacity/fallback29/10](PREWARM-CAPACITY-FALLBACK-2026-10-29.md) |
+| Tải trước offline (tối đa 100 chương) | [Tải trước AI & Audio TTS](OFFLINE-PRELOAD-M0.md) | Chọn model trước khi tải, 2 giai đoạn tuần tự (hết AI mới tải Audio tùy chọn), IndexedDB `thu-phong-offline-v1`, sửa Name offline không mất bản đã tải |
+| Chạy nền & thông báo tiến độ | [Dịch AI / Tải offline chạy nền](BACKGROUND-AI-NOTIFICATION-M0.md) | Giữ phiên dịch AI khi thoát Reader, thanh tiến độ trong app, Web Notification (`sw.js`) và Android Foreground Service `dataSync` (`v0.3.0`) |
 | Nghe sách | [Hoàn thiện TTS](TTS-COMPLETION-PLAN.md) | [Gateway](TIKTOK-TTS-GATEWAY.md), [giữ phiên nền](TTS-MEDIA-KEEPALIVE-M0.md), [mất mạng](TTS-NETWORK-RESUME-1.md), [phục hồi phát](TTS-PLAYBACK-RECOVERY-1.md) |
 | CapCut v2 và phục hồi nghe sách | [Kết nối phiên](CAPCUT-TTS-SETUP.md), [cache/bộ đệm/phục hồi](TTS-AUTONOMY-M0.md) | Đã bật 10 giọng Việt, cache audio riêng, tối đa 3 request, giữ mốc và Dừng; chưa có cầu nối đăng nhập lại từ điện thoại, chưa xác minh Android nền |
 | Reader và điều hướng | [Kế hoạch Reader/AI 24/10](UI-READER-UX-PLAN.md#ke-hoach-reader-ai-2026-10-24), [URL số](NUMERIC-READER-URL-M0.md) | D1–D2 và phần tách UI của D6 đã làm; D3–D5/controller chưa làm. URL theo vị trí mục lục, link cũ còn dùng; đề xuất UX0 trong cùng tài liệu là việc tiếp theo |
@@ -74,11 +77,9 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 - **Lịch sử:** [STATUS.md](STATUS.md), [ưu tiên STV cũ](../../STV-FEATURE-PARITY-PLAN.md), audit/validation có ngày và các bản trong `archive/`. Chỉ đọc khi cần truy nguyên.
 - **Nhật ký chuẩn:** [HANDOFF-LOG ở gốc](../../HANDOFF-LOG.md), [DECISIONS ở gốc](../../DECISIONS.md). Các file cùng tên trong `docs/` giữ lịch sử cũ.
 
-## Chuẩn bị bản Android
+## Bản Android
 
-- Giữ React/Vite làm phần giao diện chung. Khi làm APK, đóng gói thư mục build vào app để Reader có thể mở ngay khi mất mạng. Thử nhập TXT/EPUB, mở Reader và Convert trên Android thật trước khi mở rộng. [Quy trình Capacitor](https://capacitorjs.com/docs/basics/workflow)
-- Dùng lại engine Convert local. Có thể chuẩn bị bộ từ điển được phép đóng gói để bỏ thao tác nhập thủ công. Đo lần Convert đầu và RAM trước khi quyết định biên dịch trước chỉ mục. Dịch AI và tạo audio mới gọi gateway hiện có khi có mạng, với cấu hình API riêng cho APK. Khóa vẫn ở server.
-- Lưu bản chữ và audio đã tải theo chương, phiên bản nội dung và giọng trong kho ngoại tuyến riêng. Chuyển dữ liệu Chrome sang APK qua xuất/nhập có chọn lọc. Nghiệm thu bằng chế độ máy bay, mở lại sau khi đóng app và nghe qua chương đã tải.
+- [APK Capacitor](ANDROID-APK.md) dùng chung giao diện React/Vite và engine Convert. Bản Android kèm đủ 7 từ điển chuẩn, trong đó 4 loại có PackedIndex v2 biên dịch sẵn. Kho chung và đồng bộ chỉnh sửa dùng cùng địa chỉ với bản web. Xem hướng dẫn build và phạm vi kiểm tra trong tài liệu Android.
 
 ## Đặt tài liệu mới
 

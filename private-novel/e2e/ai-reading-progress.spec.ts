@@ -84,3 +84,81 @@ test('reading a completed TXT prefix saves that position and tail completion doe
  await expect.poll(async()=>{const box=await page.locator('[data-paragraph="15"]').boundingBox();return !!box&&box.y>=-50&&box.y<300;}).toBe(true);
  expect((await progress(page))?.chapterId).toBe(ids[1]);expect((await progress(page))?.reading).toBe(true);
 });
+
+test('opening a book pulls the latest remote bookmark first and an open Reader prompts without overwriting',async({page,browser})=>{
+ const server=store(),otherContext=await browser.newContext({viewport:page.viewportSize()!});
+ try{
+  await connect(page.context(),server);await connect(otherContext,server);
+  await seed(page,false);
+  // Device A reads chapter 3 in RAW mode and syncs to server.
+  await page.evaluate(async({book,id})=>{const {db}=await import('/src/core/db.ts');await db.progress.put({bookId:book,chapterId:id,paragraph:0,offset:0,revision:1,reading:true,updatedAt:Date.now()+1000});},{book,id:ids[2]});
+  await sync(page);
+  // Device B has stale local chapter 1 (without having synced yet) and opens /read/{book} directly.
+  const other=await otherContext.newPage();
+  await seed(other,false);
+  await other.evaluate(async({book,id})=>{const {db}=await import('/src/core/db.ts');await db.progress.put({bookId:book,chapterId:id,paragraph:0,offset:0,revision:1,reading:true,updatedAt:10});},{book,id:ids[0]});
+  await other.goto(`/read/${book}`,{waitUntil:'domcontentloaded'});
+  await expect(other).toHaveURL(new RegExp(readerRoutePath({kind:'read',bookId:book,chapterId:ids[2]})+'$'));
+  await expect(other.locator('.prose')).toContainText('丙');
+  // Now Device A moves to chapter 2 with a newer timestamp while Device B stays open on chapter 3.
+  await page.evaluate(async({book,id})=>{const {db}=await import('/src/core/db.ts');await db.progress.put({bookId:book,chapterId:id,paragraph:0,offset:0,revision:1,reading:true,updatedAt:Date.now()+5000});},{book,id:ids[1]});
+  await sync(page);
+  await sync(other);
+  // Device B does not auto-jump, shows the prompt banner, and jumps cleanly when clicked.
+  await expect(other.locator('.prose')).toContainText('丙');
+  const banner=other.getByText(/Mốc đọc mới từ thiết bị khác: Chương 2/);
+  await expect(banner).toBeVisible();
+  await other.getByRole('button',{name:'Chuyển đến',exact:true}).click();
+  await expect(other).toHaveURL(new RegExp(readerRoutePath({kind:'read',bookId:book,chapterId:ids[1]})+'$'));
+  await expect(other.locator('.prose')).toContainText('乙');
+  await expect(banner).toBeHidden();
+ }finally{await otherContext.close();}
+});
+
+test('first open of a cloud-only book pulls synced bookmark before Reader mounts and never overwrites with chapter 1',async({page})=>{
+ const server=store(),puts:any[]=[];
+ const bookData={id:book,title:'Truyện Kho chung',author:'',status:'ready',createdAt:1,updatedAt:1,chapterCount:3,charCount:240};
+ const chaptersData=ids.map((id,i)=>({bookId:book,id,order:i,title:'Chương '+(i+1),text:texts[i],revision:1,sourceId:''}));
+ const snapshot=JSON.stringify({format:'thu-phong-cloud',version:1,book:bookData,chapters:chaptersData,names:[]});
+ const snapshotBytes=Buffer.from(snapshot,'utf-8');
+ const {createHash}=await import('node:crypto');
+ const sha=createHash('sha256').update(snapshotBytes).digest('hex');
+ const remoteProgress={bookId:book,chapterId:ids[2],paragraph:0,offset:0,revision:1,reading:true,updatedAt:Date.now()-60000};
+ const progressId=createHash('sha256').update(JSON.stringify(['progress',book,''])).digest('hex');
+ server.revision=1;
+ server.rows.set(progressId,{id:progressId,revision:1,record:{kind:'progress',bookId:book,key:'',value:remoteProgress}});
+
+ await page.context().route('**/api/**',r=>r.fulfill({status:503}));
+ await page.context().route('**/api/prompts**',r=>r.fulfill({json:{revision:0,rows:[]}}));
+ await page.context().route(/\/api\/cloud\/deletions/,r=>r.fulfill({json:{ids:[],cursor:null}}));
+ await page.context().route(/\/api\/cloud\/books\/[^/?]+$/,r=>r.fulfill({body:snapshotBytes,headers:{'Content-Type':'application/json'}}));
+ await page.context().route(/\/api\/cloud\/books(?:\?|$)/,r=>r.fulfill({json:{books:[{id:book,title:bookData.title,sha256:sha,bytes:snapshotBytes.byteLength,updatedAt:1}],cursor:null,public:true}}));
+ await page.context().route(/\/api\/state(?:\?|$)/,r=>{
+  const req=r.request(),url=new URL(req.url());
+  if(req.method()==='GET'){
+   if(url.searchParams.has('head'))return r.fulfill({json:{changesV1:true,revision:server.revision}});
+   const scope=url.searchParams.get('book')??'',after=Number(url.searchParams.get('after')??0);
+   const rows=[...server.rows.values()].filter(row=>(row.record.bookId??'')===scope&&row.revision>after);
+   return r.fulfill({json:{rows,cursor:server.revision,more:false}});
+  }
+  const input=req.postDataJSON();puts.push(input.record);
+  const old=server.rows.get(input.id);if((old?.revision??0)!==input.baseRevision)return r.fulfill({status:409,json:{row:old}});
+  const row={id:input.id,record:input.record,revision:++server.revision};server.rows.set(input.id,row);return r.fulfill({json:{row}});
+ });
+
+ await page.goto('/',{waitUntil:'domcontentloaded'});
+ await expect(page.getByRole('heading',{name:'Truyện Kho chung'})).toBeVisible();
+ await page.getByRole('link',{name:'Mở sách →',exact:true}).click();
+ await expect(page).toHaveURL(new RegExp(readerRoutePath({kind:'read',bookId:book,chapterId:ids[2]})+'$'));
+ await expect(page.locator('.prose')).toContainText('丙');
+ // Wait past the 80ms restore delay and verify no spurious overwrite to chapter 1 occurred.
+ await page.waitForTimeout(300);
+ expect((await progress(page))?.chapterId).toBe(ids[2]);
+ expect(puts.filter(r=>r.kind==='progress')).toEqual([]);
+ // Clicking back flushes if user advances to another chapter (chapter 2) right before leaving.
+ await page.getByRole('link',{name:'← Chương trước'}).first().click();
+ await expect(page.locator('.prose')).toContainText('乙');
+ await page.waitForTimeout(150);
+ await page.getByRole('link',{name:'← Tủ sách'}).click();
+ await expect.poll(()=>puts.some(r=>r.kind==='progress'&&r.value?.chapterId===ids[1])).toBe(true);
+});

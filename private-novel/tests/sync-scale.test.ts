@@ -40,7 +40,10 @@ it('only the changed source is checked, acknowledged again, and skipped on the n
   expect(await pendingOriginalBooks(new Set([bookId(7),bookId(8)]),origin)).toEqual(new Set([bookId(7)]));
   expect(await syncLocalBooks(status)).toBe(0);
   expect(fetch.mock.calls.filter(call=>call[0].endsWith('/originals')).map(call=>call[0])).toEqual([`/api/cloud/books/${bookId(7)}/originals`]);
-  expect(status).not.toHaveBeenCalled();fetch.mockClear();await syncLocalBooks(status);expect(fetch).toHaveBeenCalledTimes(1);
+  expect(status.mock.calls).toEqual([['Đang kiểm tra tệp gốc: Truyện 7']]);
+  status.mockClear();fetch.mockClear();
+  await syncLocalBooks(status);
+  expect(fetch).toHaveBeenCalledTimes(1);expect(status).not.toHaveBeenCalled();
 });
 it('same-size Blob replacement invalidates cached revision even when put carries the old stamp',async()=>{
   await seed(1);const source=(await db.sources.get(sourceId(0)))!;

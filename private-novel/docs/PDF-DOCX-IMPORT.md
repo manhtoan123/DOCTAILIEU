@@ -4,9 +4,9 @@
 
 Mỗi PDF có lớp chữ hoặc DOCX thành một truyện riêng; có thể chọn nhiều file cùng lúc. Chuyển đổi chạy trên trình duyệt; không OCR, không gửi tài liệu sang dịch vụ chuyển đổi. Một file: Chọn file → Xem trước tài liệu → kiểm tra từng chương → Nhập truyện. Nhiều file: chọn cả lô → Xem trước các tài liệu → chọn tài liệu/chương để kiểm tra → Nhập nhiều truyện. Không dùng regex chia thành nhiều truyện. Nhập nhiều file cho phép chọn lẫn TXT/EPUB/PDF/DOCX; nhập folder vẫn chỉ nhận TXT/EPUB.
 
-M0: tái sử dụng bố cục, ảnh, Convert/AI và TTS của EPUB. Bản EPUB dẫn xuất có sourceId/SHA riêng; PDF/DOCX gốc lưu nguyên bytes/name/path/SHA trong nguồn riêng cùng bookId. Truyện chỉ được công bố sau khi cả hai nguồn đã lưu; lỗi/cancel dọn staging. Không đổi nguồn hoặc dữ liệu truyện cũ. Giới hạn PDF/DOCX gốc 40 MiB, 2.000 chương (PDF tối đa 2.000 trang), ảnh 8 MiB/ảnh và tổng 24 MiB (dưới trần tài nguyên 32 MiB/phần của reader); ảnh raster tối đa 16 triệu pixel/cạnh 16.384. DOCX ZIP giải nén tối đa 128 MiB và entry 16 MiB, kiểm CRC trước chuyển đổi. Dẫn xuất tối đa 128 MiB, vẫn qua validator/sanitizer EPUB.
+M0: tái sử dụng bố cục, ảnh, Convert/AI và TTS của EPUB. Bản EPUB dẫn xuất có sourceId/SHA riêng; PDF/DOCX gốc lưu nguyên bytes/name/path/SHA trong nguồn riêng cùng bookId. Truyện chỉ được công bố sau khi cả hai nguồn đã lưu; lỗi/cancel dọn staging. Không đổi nguồn hoặc dữ liệu truyện cũ. Giới hạn xử lý gồm 2.000 chương (PDF tối đa 2.000 trang), ảnh 8 MiB/ảnh; ảnh raster tối đa 16 triệu pixel/cạnh 16.384. DOCX ZIP giải nén tối đa 128 MiB và entry 16 MiB, kiểm CRC trước chuyển đổi. Dẫn xuất tối đa 128 MiB, vẫn qua validator/sanitizer EPUB.
 
-Schema nguồn chấp nhận thêm encoding `pdf`/`docx`, kiểm đuôi tương ứng, trần 40 MiB. Backup/restore/cloud sử dụng cùng descriptor; cần triển khai cả frontend và Pages functions sử dụng schema mới trước khi xác nhận sync online. Không có migration dữ liệu cũ.
+Schema nguồn chấp nhận thêm encoding `pdf`/`docx`, kiểm đuôi tương ứng, dùng ngưỡng 32-bit như descriptor đang chạy trên production. Backup/restore/cloud sử dụng cùng descriptor; cần triển khai cả frontend và Pages functions sử dụng schema mới trước khi xác nhận sync online. Không có migration dữ liệu cũ.
 
 ## Tham khảo và điều chỉnh
 
@@ -29,7 +29,7 @@ M0: mở rộng đúng batch service/atomic Album publication hiện có, không
 
 PDF/DOCX được chuyển đổi tuần tự, không tăng fan-out. Toàn bộ tài liệu được chuẩn bị vào Map<File,File> chỉ đọc trong RAM, chưa ghi IndexedDB. Bộ chọn cho xem từng tài liệu và tiêu đề chương, dùng đúng EPUB dẫn xuất đã xem khi nhập, không chuyển đổi lại sau xác nhận. Chỉ tạo staging sau khi đủ preview hợp lệ và trong trần. Lỗi/hủy không công bố một phần lô; dọn đúng ID mới của lô, không xóa theo SHA hoặc chạm truyện cũ. Lưu đủ file gốc bytes/SHA/path và dẫn xuất riêng; công bố tất cả cùng transaction Album hiện có.
 
-Giữ100 file; TXT/PDF/DOCX40MiB mỗi file, EPUB256MiB. Lô không EPUB256MiB, có EPUB4GiB theo giới hạn có sẵn; tổng nguồn PDF/DOCX vẫn≤256MiB và tổng dẫn xuất preview≤128MiB, kể cả lô có EPUB. Kiểm lại map đầy đủ theo đúng File identity và tổng byte tại ranh giới import; vượt trần báo chọn lô nhỏ hơn trước ghi dữ liệu. Folder chưa nhận PDF/DOCX; không tự nhập lại file/truyện cũ.
+Giữ 100 file; TXT tối đa 40 MiB mỗi file, EPUB dưới 4 GiB. Nhập cục bộ PDF/DOCX bỏ ngưỡng 40 MiB mỗi file. Lô không EPUB256MiB, có EPUB4GiB theo giới hạn có sẵn; tổng nguồn PDF/DOCX vẫn≤256MiB và tổng dẫn xuất preview≤128MiB, kể cả lô có EPUB. Kiểm lại map đầy đủ theo đúng File identity và tổng byte tại ranh giới import; vượt trần báo chọn lô nhỏ hơn trước ghi dữ liệu. Folder chưa nhận PDF/DOCX; không tự nhập lại file/truyện cũ.
 
 Nguồn tham khảo: [Mammoth per-document ArrayBuffer/browser](https://github.com/mwilliamson/mammoth.js#usage), [PDF.js learning example](https://github.com/mozilla/pdf.js/blob/master/examples/learning/helloworld.html). Áp dụng các converter có sẵn theo từng file vào vòng tuần tự và transaction lô local; không thêm dependency/provider. Unit real Dexie kiểm chuẩn bị không ghiDB, file trùng độc lập, lỗi nguồn/chương muộn, hủy, rollback, giữ truyện cũ và các trần; reader/converter được mock trong unit. E2E synthetic riêng kiểm PDF+DOCX+TXT, ảnh preview/reader, SHA nguồn, Album, reload, file PDF trùng và file lỗi/hủy. Kết quả cuối/deploy được ghi ở HANDOFF-LOG.
 
@@ -53,3 +53,26 @@ Kiểm thử dùng PDF/DOCX tổng hợp có chữ trước ảnh và sau ảnh;
 Bộ CMap CJK, font dự phòng, WASM và decoder JS fallback được đóng gói từ chính dependency PDF.js, phục vụ theo allowlist ở dev và emit vào bản build; không CDN. Chưa có fixture riêng kiểm mọi CMap/JBIG2/JPX. Review độc lập đã bao phủ diff cuối của luồng lưu/ảnh/sandbox/schema và tài nguyên PDF; các thay đổi copy App cuối chỉ thay nhãn định dạng, đã build/E2E lại.
 
 01/11/2026 — Sửa Name tại chỗ dùng chung layout EPUB: giữ iframe/tài nguyên khi Convert cập nhật, không chuyển đổi lại PDF/DOCX gốc. Chưa deploy; bằng chứng/giới hạn tại [EPUB live Name](EPUB-LIVE-NAME-UPDATE-2026-11-01.md).
+
+
+## Kiểm chứng bỏ ngưỡng nhập ngày 18/11/2026
+
+Nhập cục bộ PDF/DOCX bỏ chặn 40 MiB mỗi file ở nhập đơn, nhập lô và bộ chuyển DOCX. Giữ kiểm ZIP/CRC, SHA và các trần xử lý, gồm tổng nguồn PDF/DOCX 256 MiB mỗi lô. Bản production aa2fe15f đã có bản sửa nhập, xác minh 4/4 bằng PDF 41 MiB và DOCX 42 MiB qua xem trước, lưu, đối chiếu bytes/SHA và reload trên Edge desktop và Android mô phỏng. Build đạt, unit 38/38, preview 10/10 gồm nhập lô. API giả lập; chưa xác minh đồng bộ file lớn. Không phát hành lại. Log .dsh-tmp/document-size-{build,preview,production}.log.
+
+
+## Tài liệu nhiều ảnh ngày 18/11/2026
+
+Bỏ trần tổng ảnh 24/64 MiB khi chuyển PDF/DOCX và bỏ các ngưỡng hiển thị 16/32 MiB cho bản EPUB dẫn xuất được nhận diện từ manifest và ZIP lưu không nén có kích thước hữu hạn. Giữ bytes ảnh, CRC, điều kiện mỗi ảnh và giới hạn kỹ thuật gói. Đồng bộ descriptor PDF/DOCX trong source với production trước đó; không migration. Unit 101/101, build đạt, preview 8/8, production 2/2 với DOCX tổng hợp 32 ảnh/48 MiB, desktop và Android mô phỏng, API giả lập. Pages 701bb5d9, rollback aa2fe15f; canonical index-CnOnMf8x.js. Giữ thay đổi CSS ngoài bản dựng phát hành. File người dùng chỉ đo ZIP tại chỗ; chưa nhập file thật hoặc ghi cloud. Log .dsh-tmp/document-images-{preview,production}.log và .dsh-tmp/doc-image-rel2/.
+
+
+## Tiến độ xem trước DOCX
+
+ImportDialog và batch-import chuyển tiến độ từ prepareDocument; convertDocx báo số byte đã kiểm CRC và số ảnh đã giải mã. Tái hiện trên production 701bb5d9: đúng file DOCX mở 32 ảnh sau khoảng 18 giây nhưng tiến độ giữ 0%. Build mã 0, unit 38/38, preview 12/12, production dcf6f9be mã 0, canonical index-BtzrdQA8.js, rollback 701bb5d9. Xem trước chỉ đọc trên Edge với đúng file: tiến độ 51% khi đang đọc ảnh, đủ 32 ảnh sau 19,1 giây. Bản build kiểm thêm Android mô phỏng và lưu với fixture tổng hợp. Không bấm nhập file thật và chặn API. Log .dsh-tmp/document-progress-{preview,production}.log.
+
+
+## Ảnh vừa khung xem trước và Reader
+
+DocumentPreview chặn chiều cao ảnh theo iframe xem trước. Reader giới hạn ảnh tài liệu theo chiều cao viewport ngoài iframe và cập nhật qua bridge khi cửa sổ đổi kích thước. Ảnh giữ tỷ lệ và bytes. Build đạt, E2E preview 6/6, production 2/2 với ảnh dọc 320×1800 trên Edge desktop và Android mô phỏng, đo kích thước trước/sau đổi viewport và giữ SHA gốc. Production hiện hành 36e26b6a khớp build đã gồm cập nhật Album chạy đồng thời; không deploy lại. Log .dsh-tmp/document-fit-{preview,final-production}.log.
+
+
+Căn giữa ảnh PDF/DOCX theo chiều ngang trong DocumentPreview và buildEpubFrame, giữ tỷ lệ và giới hạn hiển thị theo khung. Build đạt, preview 4/4, production 4/4 trên desktop và Android mô phỏng; đo tâm ảnh và kiểm SHA nguồn bằng fixture tổng hợp, chặn API. Pages baaec7ea, rollback aa299d0e, canonical index-MzJCyyBU.js. Bản dựng giữ cập nhật Album đã có trên production. Log .dsh-tmp/document-center-{preview,production}.log.

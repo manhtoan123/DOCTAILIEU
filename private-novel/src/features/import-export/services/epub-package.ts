@@ -3,7 +3,7 @@ import type {EpubBodyRange} from './epub-model';
 import {openEpubZip,readEpubEntry,epubPath,resolveEpubPath,type EpubZipEntry} from './epub-zip';
 import {epubXml,epubDoc,epubElements,sanitizeEpubChapterParts,type EpubLayout} from './epub-model';
 const decode=(bytes:Uint8Array)=>new TextDecoder(bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8',{fatal:true}).decode(bytes);
-export interface EpubPackage {blob:Blob;entries:Map<string,EpubZipEntry>;title:string;author:string;spine:{path:string;title:string}[];navigation?:EpubNavigationEntry[];coverPath?:string}
+export interface EpubPackage {blob:Blob;entries:Map<string,EpubZipEntry>;title:string;author:string;spine:{path:string;title:string}[];navigation?:EpubNavigationEntry[];coverPath?:string;documentArchive?:boolean}
 export async function epubText(pkg:Pick<EpubPackage,'blob'|'entries'>,path:string,limit=1048576,signal?:AbortSignal){const entry=pkg.entries.get(path);if(!entry)throw Error('EPUB thiếu tài nguyên: '+path);return decode(await readEpubEntry(pkg.blob,entry,limit,signal));}
 function optionalEpubNavigation(doc:Document,path:string,format:'ncx'|'nav'){
  try{return readEpubNavigation(doc,path,format);}catch{return [];}
@@ -16,7 +16,8 @@ export async function openEpubPackage(blob:Blob,signal?:AbortSignal):Promise<Epu
  const ncxId=epubElements(opf,'spine')[0]?.getAttribute('toc'),ncx=ncxId?manifest.get(ncxId):undefined;if(ncx){const doc=epubXml(await epubText(base,ncx.path,524288,signal));navigation=optionalEpubNavigation(doc,ncx.path,'ncx');for(const point of epubElements(doc,'navPoint')){const href=epubElements(point,'content')[0]?.getAttribute('src'),label=epubElements(epubElements(point,'navLabel')[0]??point,'text')[0]?.textContent?.trim();if(!href||!label)continue;const path=resolveEpubPath(ncx.path,href),target=spine.find(s=>s.path===path);if(target)target.title=label.slice(0,1000);}}
  const nav=Array.from(manifest.values()).find(item=>item.properties.split(/\s+/).includes('nav'));if(nav){const doc=epubDoc(await epubText(base,nav.path,524288,signal));const toc=optionalEpubNavigation(doc,nav.path,'nav');if(toc.length)navigation=toc;for(const a of epubElements(doc,'a')){const href=a.getAttribute('href');if(!href)continue;try{const target=spine.find(s=>s.path===resolveEpubPath(nav.path,href));if(target&&a.textContent?.trim())target.title=a.textContent.trim().slice(0,1000);}catch{}}}
  const coverId=epubElements(opf,'meta').find(m=>m.getAttribute('name')==='cover')?.getAttribute('content'),cover=coverId?manifest.get(coverId):Array.from(manifest.values()).find(item=>item.properties.split(/\s+/).includes('cover-image'));
- return {...base,title:(epubElements(opf,'title')[0]?.textContent?.trim()??'').slice(0,300),author:(epubElements(opf,'creator')[0]?.textContent?.trim()??'').slice(0,300),spine,...(navigation.length?{navigation}:{}),...(cover?{coverPath:cover.path}:{})};
+ const documentArchive=blob.size<=129*1048576&&Array.from(entries.values()).every(entry=>entry.method===0)&&epubElements(opf,'meta').some(meta=>meta.getAttribute('name')==='private-novel-document'&&meta.getAttribute('content')==='1');
+ return {...base,...(documentArchive?{documentArchive}:{}),title:(epubElements(opf,'title')[0]?.textContent?.trim()??'').slice(0,300),author:(epubElements(opf,'creator')[0]?.textContent?.trim()??'').slice(0,300),spine,...(navigation.length?{navigation}:{}),...(cover?{coverPath:cover.path}:{})};
 }
 export async function readEpubChapterParts(pkg:EpubPackage,path:string,signal?:AbortSignal,removeAdvertising=false,section?:EpubBodyRange):Promise<EpubLayout[]>{
  const text=await epubText(pkg,path,16*1048576,signal),doc=epubDoc(text),layouts=sanitizeEpubChapterParts(text,path,removeAdvertising,section),links=epubElements(doc,'link').filter(link=>link.getAttribute('rel')?.split(/\s+/).includes('stylesheet'));
@@ -34,3 +35,17 @@ export async function readEpubChapterParts(pkg:EpubPackage,path:string,signal?:A
  return layouts.map(layout=>({...layout,styles:[...layout.styles,...linkedStyles]}));
 }
 export async function readEpubChapter(pkg:EpubPackage,path:string,signal?:AbortSignal,removeAdvertising=false):Promise<EpubLayout>{const layouts=await readEpubChapterParts(pkg,path,signal,removeAdvertising);if(layouts.length!==1)throw Error('Chương EPUB đã được chia thành nhiều phần.');return layouts[0];}
+
+export function firstEpubImagePath(pkg:EpubPackage,layouts:readonly EpubLayout[]):string|undefined {
+ for(const layout of layouts){
+  const doc=epubXml(layout.body);
+  for(const image of epubElements(doc,'img')){
+   const href=image.getAttribute('data-epub-src');
+   if(!href)continue;
+   try{
+    const path=resolveEpubPath(layout.path,href);
+    if(pkg.entries.has(path))return path;
+   }catch{continue;}
+  }
+ }
+}

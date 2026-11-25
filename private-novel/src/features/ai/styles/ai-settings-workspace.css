@@ -1,0 +1,76 @@
+.ai-settings-workspace{max-width:1180px;margin:auto}
+.ai-settings-workspace [hidden]{display:none!important}
+.ai-settings-nav{position:sticky;top:0;z-index:5;display:flex;gap:4px;padding:6px 0;margin:0 0 24px;background:var(--ui-page);border-bottom:1px solid var(--ui-border)}
+.ai-settings-nav button{flex:1;border:0;border-radius:6px;font-size:14px}
+.ai-settings-nav button[aria-pressed=true]{box-shadow:inset 0 -2px var(--ui-accent);font-weight:700}
+.ai-settings-workspace .prompt-layout{grid-template-columns:minmax(240px,32fr) minmax(0,68fr);gap:24px}
+.ai-settings-workspace .prompt-header h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ai-settings-workspace .prompt-header p{font-size:13px;margin:6px 0 0}
+.ai-settings-workspace .prompt-sync-bar{font-size:12px;margin:4px 0 12px}
+.ai-settings-workspace .prompt-library{padding:16px;border-radius:8px}
+.ai-settings-workspace .prompt-library>label{margin:0}
+.ai-settings-workspace .prompt-cards{display:flex;flex-direction:column;gap:2px;max-height:65vh}
+.ai-settings-workspace .prompt-card{min-height:48px;padding:10px 12px;border:0;border-left:2px solid transparent;border-radius:0;gap:2px;font-size:13px}
+.ai-settings-workspace .prompt-card[aria-pressed=true]{border:0;border-left:2px solid var(--ui-accent)}
+.ai-settings-workspace .prompt-card span{font-size:11px}
+.ai-settings-workspace .prompt-filters{gap:4px}
+.ai-settings-workspace .prompt-filters button{padding:6px 10px;min-height:36px;border:0;font-size:12px}
+.ai-settings-workspace .prompt-editor{padding:24px;border-radius:8px;min-width:0}
+.ai-settings-workspace .prompt-editor h3{font-size:20px;letter-spacing:-.4px;margin:0}
+.ai-settings-workspace .prompt-editor>header{margin-bottom:12px}
+.ai-settings-workspace .prompt-editor>fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.ai-settings-workspace .prompt-editor>fieldset>:not(label){grid-column:1/-1}
+.ai-settings-workspace .prompt-model-details{border-block:1px solid var(--ui-border-soft);padding:8px 0;margin-top:12px}
+.ai-settings-workspace .prompt-model-details>summary{cursor:pointer;font-size:13px;min-height:36px;display:flex;align-items:center}
+.ai-settings-workspace .prompt-editor .ai-prompt-tabs{margin-top:16px}
+.ai-settings-workspace .prompt-editor label{margin:10px 0}
+.ai-settings-workspace .prompt-editor textarea{font-size:14px}
+.ai-settings-workspace .prompt-editor .ai-prompt-editor textarea{min-height:180px}
+.ai-settings-workspace .prompt-editor-actions{position:sticky;bottom:0;z-index:2;padding:12px 0;background:var(--ui-surface)}
+.ai-settings-workspace .prompt-back{display:none}
+.ai-settings-workspace .ai-editor-actions button{border-radius:5px;font-size:12px;min-height:32px;padding:5px 8px}
+.ai-settings-workspace .ai-editor-actions button[title^="Chèn"]{font-family:monospace}
+.ai-settings-workspace .prompt-conflicts{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;margin:0 0 20px;border:1px solid var(--ui-border);border-radius:6px}
+.ai-settings-workspace .prompt-conflicts p{margin:4px 0 0;font-size:12px}
+.prompt-conflict-list>div{padding:16px 0;border-bottom:1px solid var(--ui-border)}
+.prompt-conflict-list pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;padding:12px;background:var(--ui-inset)}
+.prompt-conflict-list button{margin:8px 8px 0 0}
+.ai-tool-settings{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+.ai-tool-settings .panel{margin:0;padding:24px;border-radius:8px;min-width:0}
+.ai-tool-settings h2{font-size:20px;margin:0 0 12px}
+.ai-tool-settings p{font-size:13px}
+.ai-tool-settings .panel>button,.ai-tool-settings fieldset>button{display:block;margin:20px 0 0 auto}
+.ai-tool-settings .word-lookup-settings{grid-column:1/-1;min-width:0}
+.ai-tool-settings .word-lookup-settings fieldset{min-width:0;border:0;padding:0;margin:0}
+.ai-tool-settings .word-lookup-settings select{width:100%;min-width:0;max-width:100%}
+.ai-tool-settings .word-lookup-settings .muted{margin:10px 0 0;overflow-wrap:anywhere}
+.ai-tool-settings .word-lookup-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-top:16px}
+:root[data-ui-theme] .shell .ai-settings-workspace button.primary,
+:root[data-ui-theme] .shell .ai-tool-settings .panel>button,
+:root[data-ui-theme] .shell .ai-tool-settings fieldset>button{background:var(--ui-text);color:var(--ui-surface);border-color:var(--ui-text)}
+.ai-settings-workspace .ai-fallback-order{margin:0 0 20px}
+.ai-settings-workspace .ai-fallback-order li{min-height:48px;padding:2px 6px;gap:6px;border:0;border-bottom:1px solid var(--ui-border-soft);border-radius:0;background:transparent}
+.ai-settings-workspace .ai-fallback-order-grip{order:-2;width:28px;border:0;padding:0;background:transparent;min-height:44px}
+.ai-settings-workspace .ai-fallback-order-grip>span:last-child{display:none}
+.ai-settings-workspace .ai-fallback-order-index{order:-1;width:20px}
+.ai-settings-workspace .ai-fallback-order-switch{flex-direction:row;margin:0;gap:4px;order:2;font-size:11px}
+.ai-settings-workspace .ai-fallback-order-controls{gap:0}
+.ai-settings-workspace .ai-fallback-order-controls button{width:32px;min-height:44px;border:0;background:transparent}
+:root[data-ui-theme] .shell .ai-settings-workspace :is(.ai-fallback-order-grip,.ai-fallback-order-controls button){background:transparent}
+@media(max-width:1023px){
+ .ai-settings-workspace .prompt-layout{grid-template-columns:minmax(0,1fr)}
+ .ai-settings-workspace .prompt-editor{display:none}
+ .ai-settings-workspace .prompt-detail-open .prompt-library{display:none}
+ .ai-settings-workspace .prompt-detail-open .prompt-editor{display:block}
+ .ai-settings-workspace .prompt-back{display:block;margin-bottom:16px;border:0;padding-left:0}
+ .ai-tool-settings{grid-template-columns:minmax(0,1fr)}
+ .ai-settings-workspace .prompt-cards{max-height:none}
+ .ai-settings-nav{gap:0;margin-bottom:16px}
+ .ai-settings-nav button{font-size:12px;padding:8px 6px;min-height:44px}
+ .ai-settings-workspace .prompt-editor{padding:16px}
+ .ai-settings-workspace .prompt-conflicts{align-items:start;flex-direction:column;gap:8px}
+ .ai-settings-workspace .ai-fallback-order{padding:12px}
+ .ai-settings-workspace .ai-fallback-order li{gap:2px;padding-inline:0}
+ .ai-settings-workspace .ai-fallback-order-label{font-size:11px}
+ .ai-settings-workspace .ai-fallback-order-controls button{width:27px}
+}

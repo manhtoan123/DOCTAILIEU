@@ -5,6 +5,7 @@ import {errorText} from '../../../shared/components/common';
 import {AI_MODELS, DEFAULT_AI_MODEL, normalizeAiModel} from '../../ai/types/ai-models';
 import {AiNameDiscoveryRun, AI_NAME_PROMPT_KEY, DEFAULT_AI_NAME_PROMPT, type AiNameCandidate, type NameDiscoveryProgress, type SkippedNamePart} from '../../ai/services/ai-name-discovery';
 import {saveDiscoveredNames} from '../../ai/services/save-discovered-names';
+import {AI_TOOL_REQUEST_LIMIT} from '../../ai/services/ai-scheduler';
 import type {AiPartsControl} from '../../ai/services/ai-parts';
 import {normalizeLibrarySearch} from '../../library/services/library-search';
 import {canonicalNameKey, displayNameKey, formatNameList} from '../../names-convert/services/name-format';
@@ -12,13 +13,32 @@ import {readNameScope} from '../../names-convert/services/scoped-names';
 import './name-discovery.css';
 
 export interface NameDiscoveryInput {bookId:string;chapterId:string;revision:number;source:string;title:string;model:string;album:string|null;names:NameEntry[]}
+export interface NameDiscoveryPanelProps {
+  input: NameDiscoveryInput;
+  control: AiPartsControl;
+  onClose: () => void;
+  maxConcurrency?: 2 | typeof AI_TOOL_REQUEST_LIMIT;
+  actionLabel?: string;
+  destinationLabel?: string;
+  idleHint?: string;
+  onApplySelected?: (selected: AiNameCandidate[]) => Promise<{message?:string;appliedKeys?:string[]}|void> | {message?:string;appliedKeys?:string[]}|void;
+}
 interface Candidate extends AiNameCandidate {id:string;selected:boolean}
 
 function partLabel(id: string) {
   return 'Phần '+id.split('/').map(position => Number(position)+1).join('.');
 }
 
-export default function NameDiscoveryPanel({input, control, onClose}: {input:NameDiscoveryInput;control:AiPartsControl;onClose:()=>void}) {
+export default function NameDiscoveryPanel({
+  input,
+  control,
+  onClose,
+  maxConcurrency = AI_TOOL_REQUEST_LIMIT,
+  actionLabel,
+  destinationLabel,
+  idleHint,
+  onApplySelected,
+}: NameDiscoveryPanelProps) {
   const [rows, setRows] = useState<Candidate[]>([]);
   const [reports, setReports] = useState<Record<string,string>>({});
   const [progress, setProgress] = useState<NameDiscoveryProgress>();
@@ -57,7 +77,7 @@ export default function NameDiscoveryPanel({input, control, onClose}: {input:Nam
         run.current = new AiNameDiscoveryRun({
           bookId:input.bookId, id:input.chapterId, revision:input.revision,
           text:input.source, title:input.title, names:input.names,
-        }, model, prompt, control);
+        }, model, prompt, control, undefined, maxConcurrency);
       }
       const failures = await run.current.run(p => {
         if (alive.current) setProgress(p);
@@ -98,15 +118,29 @@ export default function NameDiscoveryPanel({input, control, onClose}: {input:Nam
     setError('');
     try {
       const selected = rows.filter(row => row.selected);
-      await saveDiscoveredNames({...input,baseline:baseline.current}, selected);
-      if (!alive.current) return;
-      const scope = await readNameScope(input.bookId);
-      if (alive.current) {
-        baseline.current = scope.rows;
-        const existing = new Set(scope.rows.map(row => canonicalNameKey(row.key)));
-        setRows(old => old.filter(row => !existing.has(canonicalNameKey(row.key))));
+      if (onApplySelected) {
+        if (!selected.length) throw Error('Chọn ít nhất một Name trước khi áp dụng.');
+        const outcome = await onApplySelected(selected.map(row => ({key:row.key,value:row.value})));
+        if (!alive.current) return;
+        const applied = new Set((outcome?.appliedKeys ?? selected.map(row => row.key)).map(canonicalNameKey));
+        const additions = selected
+          .filter(row => applied.has(canonicalNameKey(row.key)))
+          .map((row, idx) => ({id:`applied:${idx}:${row.key}`,bookId:input.bookId,key:canonicalNameKey(row.key),value:row.value}));
+        baseline.current = [...baseline.current, ...additions];
+        setRows(old => old.filter(row => !applied.has(canonicalNameKey(row.key))));
         setOnlySelected(false);
-        setStatus('Đã lưu '+selected.length+' Name.');
+        setStatus(outcome?.message ?? 'Đã thêm '+selected.length+' Name.');
+      } else {
+        await saveDiscoveredNames({...input,baseline:baseline.current}, selected);
+        if (!alive.current) return;
+        const scope = await readNameScope(input.bookId);
+        if (alive.current) {
+          baseline.current = scope.rows;
+          const existing = new Set(scope.rows.map(row => canonicalNameKey(row.key)));
+          setRows(old => old.filter(row => !existing.has(canonicalNameKey(row.key))));
+          setOnlySelected(false);
+          setStatus('Đã lưu '+selected.length+' Name.');
+        }
       }
     } catch (error) {
       if (alive.current) setError(errorText(error));
@@ -147,7 +181,7 @@ export default function NameDiscoveryPanel({input, control, onClose}: {input:Nam
       {busy ? <button onClick={() => { stopRequested.current = true; run.current?.cancel(); }}>Dừng tìm Name</button>
         : canStart && <button className="name-discovery-primary" disabled={saving} onClick={() => void start(retrySkipped)}>{startLabel}</button>}
     </div>
-    {!scanned && <small>Tối đa 4 phần song song khi có đủ key.</small>}
+    {!scanned && <small>Tối đa {maxConcurrency} phần song song khi có đủ key.</small>}
     {progress && <div className="name-discovery-progress">
       <progress aria-label="Tiến độ tìm Name" value={progress.done+progress.skipped} max={progress.total}/>
       <small>{progress.done}/{progress.total} phần xong{progress.skipped > 0 && ' · '+progress.skipped+' bỏ qua'}</small>
@@ -182,14 +216,14 @@ export default function NameDiscoveryPanel({input, control, onClose}: {input:Nam
       </div> : <p>{onlySelected && !selectedCount ? 'Chưa chọn Name nào.' : 'Không có Name khớp bộ lọc.'}</p>}
       <div className="name-discovery-save">
         <button className="name-discovery-primary" disabled={busy || saving || !selectedCount} onClick={() => void save()}>
-          {saving ? 'Đang lưu…' : 'Lưu Name đã chọn'}
+          {saving ? 'Đang lưu…' : (actionLabel ?? 'Lưu Name đã chọn')}
         </button>
-        <small>{input.album ? 'Kho Name Album '+input.album : 'Kho Name riêng của truyện'}</small>
+        <small>{destinationLabel ?? (input.album ? 'Kho Name Album '+input.album : 'Kho Name riêng của truyện')}</small>
       </div>
       <details><summary>Danh sách $Name để sao chép</summary>
         <textarea aria-label="Danh sách Name đề xuất" readOnly rows={6} value={formatNameList(rows)}/>
       </details>
-    </div> : <p>{scanned ? 'Chưa có đề xuất Name.' : 'Quét chương đang mở. Bạn duyệt đề xuất trước khi lưu.'}</p>}
+    </div> : <p>{scanned ? 'Chưa có đề xuất Name.' : (idleHint ?? 'Quét chương đang mở. Bạn duyệt đề xuất trước khi lưu.')}</p>}
     {Object.keys(reports).length > 0 && <details>
       <summary>Giải thích của AI</summary>
       {Object.entries(reports).map(([id,report]) => <details key={id}><summary>{partLabel(id)}</summary><pre>{report}</pre></details>)}

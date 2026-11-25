@@ -1,3 +1,4 @@
+import {LibrarySelectionOverlay} from './LibrarySelectionOverlay';
 import {NavigationLink} from '../../../shared/components/NavigationLink';
 import {readerRoutePath} from '../../reader/services/reader-route';
 import {ChapterEditor} from './ChapterEditor';
@@ -6,6 +7,7 @@ import {changeChapterVisibility} from '../../sync-cloud/services/shared-state-sy
 import {ConvertedTitle} from '../../names-convert/components/ConvertedTitle';
 import {OriginalFiles} from '../../sync-cloud/components/OriginalFiles';
 import {UpdateTxt} from '../../import-export/components/UpdateTxt';
+import {OfflinePreloadPanel} from '../../ai/components/OfflinePreloadPanel';
 import { useEffect, useRef, useState } from 'react';
 import Dexie from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -127,6 +129,7 @@ export function StoryDetail({ bookId, backHref='/', backLabel='← Tủ sách', 
     <div className="story-tools">
       <OriginalFiles key={bookId} bookId={bookId} enableTxtDrag={!book.epub}/>
       {!book.epub&&<UpdateTxt key={'update:'+bookId} bookId={bookId}/>}
+      <OfflinePreloadPanel key={'offline:'+bookId} bookId={bookId} chapters={chapters} currentChapterId={current?.id}/>
     </div>
     <section className="story-chapters" aria-labelledby="story-chapters-title">
       <div className="story-chapters-heading">
@@ -142,6 +145,7 @@ export function StoryDetail({ bookId, backHref='/', backLabel='← Tủ sách', 
         <button aria-pressed={!trash} disabled={busy||!!editing} onClick={()=>{setTrash(false);setSelected([]);setPage(0);setConfirmDelete(false);}}>Đang dùng</button>
         <button aria-pressed={trash} disabled={busy||!!editing} onClick={()=>{setTrash(true);setSelected([]);setPage(0);setConfirmDelete(false);}}>Đã xóa ({deleted.length})</button>
         <span>{selected.length} đã chọn</span>
+        {!trash&&selected.length===1&&<button disabled={busy||confirmDelete||!!editing} onClick={async()=>{try{const row=await db.chapters.get(selected[0]);if(row)setEditing(row);}catch(e){setMessage(String(e));}}}>Sửa</button>}
         <button disabled={busy||!!editing||!selected.length} onClick={()=>trash?void applySelection():setConfirmDelete(true)}>{trash?'Khôi phục':'Xóa đã chọn'}</button>
       </div>}
       {manage&&confirmDelete&&<section className="panel" aria-label="Xác nhận xóa chương"><p>Xóa {selected.length} chương đã chọn khỏi danh sách đọc? Bạn có thể khôi phục trong Đã xóa.</p><ul className="chapter-delete-preview">{allChapters.filter(c=>selected.includes(c.id)).map(c=><li key={c.id}>{c.displayTitle||c.title}{c.id===current?.id?' · Đang đọc':''}</li>)}</ul><div className="chapter-manage-actions"><button disabled={busy} onClick={()=>void applySelection()}>{busy?'Đang xóa…':'Xác nhận xóa'}</button><button disabled={busy} onClick={()=>setConfirmDelete(false)}>Hủy</button></div></section>}
@@ -152,10 +156,9 @@ export function StoryDetail({ bookId, backHref='/', backLabel='← Tủ sách', 
         : <>
           {(query||pageCount>1)&&<p className="story-chapter-count" role="status">{number.format(filtered.length)} chương{query ? ' phù hợp' : ''}{pageCount>1&&` · ${number.format(activePage * PAGE_SIZE + 1)}–${number.format(Math.min((activePage + 1) * PAGE_SIZE, filtered.length))}`}</p>}
           <ol ref={chapterListRef} className="story-chapter-list" start={activePage * PAGE_SIZE + 1}>
-            {visible.map(chapter => <li key={chapter.id} className={manage?'chapter-manage-row':undefined}>
-              {manage&&<input type="checkbox" aria-label={'Chọn '+chapter.title} checked={selected.includes(chapter.id)} disabled={busy||confirmDelete||!!editing} onChange={e=>setSelected(old=>e.target.checked?[...old,chapter.id]:old.filter(id=>id!==chapter.id))}/>}
-              {manage&&!trash&&<button className="chapter-edit-button" disabled={busy||confirmDelete||!!editing} onClick={async()=>{try{const row=await db.chapters.get(chapter.id);if(row)setEditing(row);}catch(e){setMessage(String(e));}}}>Sửa</button>}
-              <NavigationLink href={readerRoutePath({kind:'read',bookId,chapterId:chapter.id})} data-chapter-id={chapter.id} disabled={trash||!!editing||busy} onNavigate={() => onRead(chapter.id)} aria-label={chapter.title} aria-current={chapter.id === current?.id ? 'true' : undefined}>
+            {visible.map(chapter => <li key={chapter.id} className={manage?'chapter-manage-row library-selectable':undefined}>
+              {manage&&<LibrarySelectionOverlay label={'Chọn '+chapter.title} checked={selected.includes(chapter.id)} disabled={busy||confirmDelete||!!editing} onChange={()=>setSelected(old=>old.includes(chapter.id)?old.filter(id=>id!==chapter.id):[...old,chapter.id])}/>}
+              <NavigationLink href={readerRoutePath({kind:'read',bookId,chapterId:chapter.id})} data-chapter-id={chapter.id} disabled={manage||!!editing||busy} onNavigate={() => onRead(chapter.id)} aria-label={chapter.title} aria-current={chapter.id === current?.id ? 'true' : undefined}>
                 <span className="story-chapter-title"><ConvertedTitle text={chapter.title} bookId={bookId} displayTitle={chapter.displayTitle}/></span>
                 {chapter.id === current?.id && <small>Đang đọc</small>}
               </NavigationLink>

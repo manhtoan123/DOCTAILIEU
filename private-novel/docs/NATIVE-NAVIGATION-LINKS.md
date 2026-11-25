@@ -30,3 +30,7 @@ Với trạng thái chờ mở route, đã thử truy cập repository GitHub c�
 
 Bản đầu chỉ thẻ truyện/Album: Pages77d149e3. Bản đầy đủ đã deploy **Pagesda81181f / index-BptqCclG.js**; root/Album/book/read HTTP200 đúng asset. AI Worker93f96ede không đổi; rollback Pages77d149e3. Không migration/commit/push.
 - Kiểm giao diện cuối:6/6 ca (native Album/chương/locate focus), rồi4/4 ca sau bổ sung padding/contrast cho anchor trên3màu desktop/mobile. Build cuối `presentation-build.log`, `release-render.log`, ảnh `release-render-results/`; deploy `complete-deploy.log`, xác nhận alias `online-smoke.log`. Production E2E **4/4 đạt (16,8s)** trên đúng bundle đã deploy, ba màu desktop/Pixel7 mô phỏng, API/IDB tổng hợp riêng; không ghi cloud thật. Log `production.log` và ảnh `production-results/`.
+
+### Về Album từ Reader
+
+Reader trong App dùng Album hiện tại của truyện làm đích `← Về Album`, kể cả khi mở trực tiếp URL chương. Anchor giữ cả đường dẫn Album con. Truyện không có Album dùng điểm quay về cũ. Build và smoke dữ liệu tổng hợp đạt trên Edge desktop và Pixel 7 mô phỏng, trên build cục bộ và Pages c455c284. Spec chạy qua Vite dừng vì localhost quá thời gian trước khi tới bước kiểm. Log `.dsh-tmp/reader-back-album/`.

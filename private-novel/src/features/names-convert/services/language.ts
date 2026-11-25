@@ -1,7 +1,7 @@
 import {parseEntry,type DictKind} from '../../../core/domain';
-import {referenceConvert,normalizeKey} from './reference-convert';
+import {referenceConvert,normalizeKey,buildStaticNamesCache,buildCompiledRules,type StaticNamesCache,type CompiledRule} from './reference-convert';
 import {nameSourceKey,parseNameValue,NAME_IMAGE_LIMIT,type NameImage} from './name-images';
-import {PackedIndex} from './packed-index';
+import {PackedIndex,type PackedKind} from './packed-index';
 export interface Token {sourceStart:number;sourceEnd:number;source:string;targetText:string;type:string;meanings:string[];hanviet:string;nameImage?:NameImage}
 export interface ConvertOptions {mode?:'vietphrase'|'hanviet';multipleMeanings?:boolean;standardizePunctuation?:boolean;capitalize?:boolean;reference?:boolean}
 export type ConvertBudget=(units:number)=>void;
@@ -17,8 +17,9 @@ export class Index {
   private normalizedOverrides=new Map<string,string>();
   add(k:string,v:string) {if(k.length>256)return;this.values.set(k,v);this.max.set(k[0],Math.max(this.max.get(k[0])||0,k.length));const normalized=normalizeKey(k);if(normalized!==k||this.normalizedOverrides.has(normalized))this.normalizedOverrides.set(normalized,v);this.max.set(normalized[0],Math.max(this.max.get(normalized[0])||0,normalized.length));}
   get(key:string,normalized=false){return normalized?(this.normalizedOverrides.get(key)??this.values.get(key)):this.values.get(key);}
-  match(text:string,at:number,normalized=false):[string,string]|undefined {
-    for(let length=Math.min(this.max.get(text[at])||0,text.length-at);length>0;length--){const k=text.slice(at,at+length);const v=this.get(k,normalized);if(v!==undefined)return[k,v];}
+  match(text:string,at:number,normalized=false,minLength=1):[string,string]|undefined {
+    const start=Math.min(this.max.get(text[at])||0,text.length-at);
+    for(let length=start;length>=minLength;length--){const k=text.slice(at,at+length);const v=this.get(k,normalized);if(v!==undefined)return[k,v];}
   }
 }
 export const meanings=(value:string)=>parseNameValue(value).label.split(/[\/;]/).map(s=>s.trim()).filter(Boolean);
@@ -30,11 +31,42 @@ export function boundedSuggestions(sets:string[][],limit=100):string[] {
 interface RuleItem {key:string;before:string;after:string;value:string}
 export class LanguageEngine {
   indexes:Record<DictKind,Index|PackedIndex>={vp:new Index(),names:new Index(),names2:new Index(),hanviet:new Index(),rules:new Index(),chapter:new Index(),number:new Index(),pronouns:new Index(),blacklist:new Index(),english:new Index()};
-  setPacked(kind:'vp'|'hanviet',index:PackedIndex){this.indexes[kind]=index;}
+  setPacked(kind:PackedKind,index:PackedIndex){this.indexes[kind]=index;}
+  private staticNamesNorm?:StaticNamesCache;
+  private staticNamesRaw?:StaticNamesCache;
+  private compiledRulesNorm?:CompiledRule[];
+  private compiledRulesRaw?:CompiledRule[];
+  private vpSavedBase=new Map<string,string|undefined>();
+  setVpOverrides(overrides:readonly {key:string;value:string}[]):Map<string,string[]> {
+    const vp=this.indexes.vp;
+    if(vp instanceof PackedIndex){
+      vp.clearExtra();
+    }else{
+      for(const [k,prev] of this.vpSavedBase){
+        if(prev===undefined)vp.values.delete(k);
+        else vp.add(k,prev);
+      }
+      this.vpSavedBase.clear();
+    }
+    const base=new Map<string,string[]>();
+    for(const {key,value} of overrides){
+      base.set(key,this.lookup(key).meanings);
+      if(!(vp instanceof PackedIndex)&&!this.vpSavedBase.has(key))this.vpSavedBase.set(key,vp.values.get(key));
+      vp.add(key,value);
+    }
+    return base;
+  }
   referenceRules=new Map<string,string>();
   private normalizedReferenceRules=new Map<string,string>();
   private rulesByPrefix=new Map<string,RuleItem[]>();
   private rulesByAfter=new Map<string,RuleItem[]>();
+  private rulesDirty=false;
+  private ensureRulesSorted(){
+    if(!this.rulesDirty)return;
+    for(const bucket of this.rulesByPrefix.values())bucket.sort((a,b)=>b.key.length-a.key.length);
+    for(const bucket of this.rulesByAfter.values())bucket.sort((a,b)=>b.after.length-a.after.length);
+    this.rulesDirty=false;
+  }
   add(kind:DictKind,line:string):boolean {
     const entry=kind==='blacklist'?[line.trim().split('=')[0],'']:parseEntry(line);if(!entry||!entry[0]||entry[0].startsWith('#'))return false;const[k,v]=entry;
     if(k.length>256||v.length>65536)return false;
@@ -42,23 +74,31 @@ export class LanguageEngine {
       if(!k.includes('{0}'))return false;
       const parts=k.split('{0}');if(parts.length!==2 || (!parts[0] && !parts[1]))return false;
       this.referenceRules.set(k,v);this.normalizedReferenceRules.set(normalizeKey(k),v);
+      this.compiledRulesNorm=undefined;this.compiledRulesRaw=undefined;
       const rule:RuleItem={key:k,before:parts[0],after:parts[1],value:v};
       if(parts[0]) {
         const bucket=this.rulesByPrefix.get(parts[0][0])||[];
         const existing=bucket.find(r=>r.before===parts[0]&&r.after===parts[1]);
-        if(existing)existing.value=v;else {bucket.push(rule);bucket.sort((a,b)=>b.key.length-a.key.length);}
+        if(existing)existing.value=v;else {bucket.push(rule);this.rulesDirty=true;}
         this.rulesByPrefix.set(parts[0][0],bucket);
       } else {
         const bucket=this.rulesByAfter.get(parts[1][0])||[];
         const existing=bucket.find(r=>r.after===parts[1]);
-        if(existing)existing.value=v;else {bucket.push(rule);bucket.sort((a,b)=>b.after.length-a.after.length);}
+        if(existing)existing.value=v;else {bucket.push(rule);this.rulesDirty=true;}
         this.rulesByAfter.set(parts[1][0],bucket);
       }
-    }else this.indexes[kind].add(kind==='names'||kind==='names2'?nameSourceKey(k):k,v);return true;
+    }else{if(kind==='names'||kind==='names2'){this.staticNamesNorm=undefined;this.staticNamesRaw=undefined;}this.indexes[kind].add(kind==='names'||kind==='names2'?nameSourceKey(k):k,v);}return true;
   }
   lookup(source:string) {const english=meanings(this.indexes.english.values.get(source)||''),names=[...new Set([...meanings(this.indexes.names.values.get(source)||''),...meanings(this.indexes.names2.values.get(source)||'')])];return {meanings:meanings(this.indexes.vp.values.get(source)||''),hanviet:[...source].map(c=>meanings(this.indexes.hanviet.values.get(c)||c)[0]).join(' '),...(english.length?{english}:{}),...(names.length?{names}: {})};}
   convert(text:string,names:{key:string;value:string}[],options:ConvertOptions={},budget?:ConvertBudget):Token[] {
-    if(options.reference&&options.mode!=='hanviet')return referenceConvert(text,names,this.indexes,options.standardizePunctuation===false?this.referenceRules:this.normalizedReferenceRules,options,budget);
+    if(options.reference&&options.mode!=='hanviet'){
+      const norm=options.standardizePunctuation!==false;
+      const rules=norm?this.normalizedReferenceRules:this.referenceRules;
+      const staticNames=norm?(this.staticNamesNorm??=buildStaticNamesCache(this.indexes,true)):(this.staticNamesRaw??=buildStaticNamesCache(this.indexes,false));
+      const compiledRules=norm?(this.compiledRulesNorm??=buildCompiledRules(rules)):(this.compiledRulesRaw??=buildCompiledRules(rules));
+      return referenceConvert(text,names,this.indexes,rules,options,budget,{staticNames,compiledRules});
+    }
+    this.ensureRulesSorted();
     const own=new Index();for(const e of names)own.add(nameSourceKey(e.key),e.value);
     const nameLayers:[string,Index][]=[['name',own],['names2',this.indexes.names2 as Index],['names',this.indexes.names as Index]];
     const result:Token[]=[];let at=0,imageCount=0;let capitalizeNext=true;let previous:Token|undefined;

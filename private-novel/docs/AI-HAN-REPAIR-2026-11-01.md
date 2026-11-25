@@ -1,5 +1,7 @@
 # Dịch riêng chữ Hán còn sót — 01/11/2026
 
+19/11/2026. Luồng gọi AI bổ sung mô tả dưới đây đã được gỡ khỏi server. Tín hiệu cũ được bỏ qua. Reader dùng bộ dò cùng từ điển Convert cho bản dịch mới và đã lưu. Client vẫn đọc metadata và sự kiện của phản hồi cũ để tương thích khi đọc lại bản lưu hoặc quay lui phiên bản.
+
 ## Hành vi
 
 Client mới gửi `X-AI-Han-Repair: 1`. Sau khi AI trả kết quả STOP, server nhận diện các cụm Unicode `Script=Han` còn sót, loại trừ nhãn Name và markup. Chỉ gửi cụm đó cùng tối đa 100 ký tự ngữ cảnh mỗi bên để lấy bản thay thế; tiếng Việt và cấu trúc JSON/khóa EPUB giữ nguyên. Không áp dụng Convert máy móc cho cả câu.

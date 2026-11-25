@@ -29,7 +29,7 @@ export async function importFiles(files:File[],title:string,encoding:string,patt
   const report=(stage:string)=>reportImportProgress(onProgress,progress(stage,fraction));
   report('Đang chuẩn bị TXT…');
   const id=uid();let order=0;let chars=0;let inferredHeadings=0;const duplicates:string[]=[];
-  const knownHashes=options.dedupe==='none'?new Set<string>():usableSourceHashes(await db.sources.toArray());
+  const knownHashes=new Set<string>();
   throwIfImportAborted(signal);
   const rawTitle=cleanImportedTitle(title.trim()||cleanTitle(files[0].name));
   const bookDisplayTitle=hasChinese(rawTitle)?await waitForImportStep(()=>convertSingleTitle(rawTitle),signal):undefined;
@@ -91,7 +91,8 @@ export async function importFiles(files:File[],title:string,encoding:string,patt
       if(!isTextEncoding(actualEncoding))throw Error('Worker chưa xác nhận encoding thực của file; chưa lưu nguồn.');
       const inferred=result.inferredHeadings;
       if(typeof inferred==='number'&&Number.isSafeInteger(inferred)&&inferred>0&&inferred<=100000)inferredHeadings+=inferred;
-      if(!acceptSourceHash(knownHashes,result.sha256)) {
+      const isDuplicate=options.dedupe!=='none'&&(knownHashes.has(result.sha256)||usableSourceHashes(await db.sources.where('sha256').equals(result.sha256).toArray()).has(result.sha256));
+      if(isDuplicate||!acceptSourceHash(knownHashes,result.sha256)) {
         duplicates.push(file.name);await db.chapters.where('bookId').equals(id).filter(c=>c.sourceId===sourceId).delete();order=startOrder;
       }else {
         const cleanName=cleanTitle(file.name);

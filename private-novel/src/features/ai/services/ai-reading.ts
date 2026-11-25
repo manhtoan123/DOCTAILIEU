@@ -1,12 +1,12 @@
 import {AiResultFactsStore} from './ai-result-facts';
 import {aiTreeFacts,hasUnknownAiParts} from './ai-leaf-progress';
-import {aiDivisionAt,combineAiDivision,type AiDivision,type AiDivisionReason} from './ai-division';
+import {type AiDivision,type AiDivisionReason} from './ai-division';
 import {AI_TOOL_REQUEST_LIMIT,resetIdleAiCapacity,type AiRequestLimit} from './ai-scheduler';
 import {aiTranslate,filterNamesForText,assertAiTranslationCoverage,type AiLeaseInfo,AiTranslateClientError,type AiTranslateClientResponse,type AiTranslateClientRequest} from './ai-translate';
 import {nameSourceKey} from '../../names-convert/services/name-images';
 import {AiRecovery} from './ai-recovery';
 import {hasHybridFirstModel,readingAiModels,readingPartModels,mayFallbackModel,validReadingResult} from './ai-fallback';
-import {supportsAiTemperature} from '../types/ai-models';
+import {isAiModelId,supportsAiTemperature} from '../types/ai-models';
 import {translateComplete,aiRecoveryCut,type AiCompletionCheckpoint} from './ai-complete';
 import {aiUserPromptPreview,hybridTemplateValid,DEFAULT_SECOND_HALF_PROMPT} from './ai-hybrid-prompt';
 import {runHybridStages,hybridResult,type HybridMemory} from './ai-hybrid';
@@ -23,7 +23,7 @@ import type {ReadingAiSettings} from '../types/ai-settings-type';
 import {AiRunMetrics,aiMetricPartPath,aiFallbackCause} from './ai-metrics';
 export {AI_DEFAULTS,aiBookSettingsKey,queueAiSettings,readReadingAiSettings} from './ai-settings';
 export interface AiReadingSource {bookId:string;id:string;revision:number;text:string;/** Paired editorial data; text and progress offsets remain Convert. */polishPairs?:PolishPair[];polishPreserveLines?:boolean}
-export interface AiReadingRequestOptions {/** Internal parent work correlation, excluded from cache identity. */logMetrics?:AiRunMetrics;logPartPath?:string;automatic?:boolean;renewBudget?:boolean;isPrewarm?:boolean;/** Runtime admission policy, never persisted. */immediate?:boolean;requestLimit?:AiRequestLimit;skipFailedPolishParts?:boolean;/** Shared live role for nested sessions; not part of cache identity. */isForeground?:()=>boolean;onLease?:(lease:AiLeaseInfo)=>void;onRelease?:(leaseIdHash:string)=>void}
+export interface AiReadingRequestOptions {/** Internal parent work correlation, excluded from cache identity. */logMetrics?:AiRunMetrics;logPartPath?:string;automatic?:boolean;renewBudget?:boolean;isPrewarm?:boolean;/** Explicit user retranslate: skip reading cached chapter/parts and replace cache on completion. */bypassCache?:boolean;/** Runtime admission policy, never persisted. */immediate?:boolean;/** Runtime-only model priority order for buffer-based tiering; excluded from cache identity. */preferredModels?:string[];requestLimit?:AiRequestLimit;skipFailedPolishParts?:boolean;/** Shared live role for nested sessions; not part of cache identity. */isForeground?:()=>boolean;onLease?:(lease:AiLeaseInfo)=>void;onRelease?:(leaseIdHash:string)=>void}
 /** Wrapper used by tests/Reader: optional third argument carries safe lease evidence. */
 export type AiReadingTranslate=(input:AiTranslateClientRequest,signal:AbortSignal,onLease?:(lease:AiLeaseInfo)=>void,onText?:(text:string)=>void,immediate?:boolean,avoidKeySlot?:number,logContext?:import('../../../shared/types/ai-log').AiLogRequestContext)=>Promise<AiTranslateClientResponse>;
 export interface AiReadingCache {
@@ -51,6 +51,7 @@ export function aiReadingKey(source:AiReadingSource,settings:ReadingAiSettings,n
 export class AiReadingSession {
   private recovery=new AiRecovery();
   private modelBusyUntil=new Map<string,number>();
+  private tierSoftCooldown=new Map<string,number>();
   private cache=new Map<string,AiTranslateClientResponse>();
   private completed=new AiCompletedMemory<AiTranslateClientResponse>();
   private resultFacts=new AiResultFactsStore();
@@ -59,7 +60,7 @@ export class AiReadingSession {
   private polishRun?:{key:string;identity:string;resume:PolishPartsResume};
   private progress=new Map<string,AiPartsProgress>();
   private listeners=new Map<string,Set<(state:AiPartsProgress)=>void>>();
-  private pending=new Map<string,{controller:AbortController;promise:Promise<AiTranslateClientResponse>;handoff:AiJobHandoff}>();
+  private pending=new Map<string,{controller:AbortController;promise:Promise<AiTranslateClientResponse>;handoff:AiJobHandoff;primaryModel:string}>();
   private capacity?:{model:string;until:number};
   private budgets=new Map<string,AiChapterBudget>();
   private hybridMemory=new Map<string,HybridMemory>();
@@ -96,6 +97,7 @@ export class AiReadingSession {
   visible(key:string,preview:boolean,accepted:boolean){const budget=this.budgets.get(key);if(budget){const metric=AiRunMetrics.existing(budget);metric?.foreground();metric?.visible(preview,accepted);}}
   workId(key:string){return this.budgets.get(key)?.id;}
   retryDeadline(key:string){return this.budgets.get(key)?.deadline;}
+  isModelSoftCooling(model:string){const until=this.tierSoftCooldown.get(model)??0;if(until<=Date.now()){this.tierSoftCooldown.delete(model);return false;}return true;}
   private clearPreview(key:string){const old=this.progress.get(key);if(old?.previewText){const state={...old,previewText:''};this.progress.set(key,state);for(const listener of this.listeners.get(key)||[])listener(state);}}
   cancel(key:string){this.clearPreview(key);const job=this.pending.get(key);job?.handoff.close();job?.controller.abort();this.pending.delete(key);this.listeners.delete(key);}
   request(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],validate?:(result:AiTranslateClientResponse)=>void,onModel?:(model:string)=>void,onProgress?:(state:AiPartsProgress)=>void,options:AiReadingRequestOptions={}){
@@ -106,21 +108,38 @@ export class AiReadingSession {
     // hybrid stage sessions retain their original chapter's execution contract.
     const wholeShort=this.planOutput&&!validate&&!source.polishPairs&&source.text.length<AI_WHOLE_CHAPTER_CHARS;
     if(settings.hybrid&&(!hasHybridFirstModel(settings)||!hybridTemplateValid(settings.userPromptTemplate)))return Promise.reject(new AiTranslateClientError('invalid_prompt','Dịch kết hợp cần model ưu tiên cho nửa đầu và đúng một {{text}}.'));
-    const key=aiReadingKey(source,settings,names),cached=this.cache.get(key);if(cached){validate?.(cached);return Promise.resolve(cached);}
+    const key=aiReadingKey(source,settings,names);
+    if(options.bypassCache){
+      this.cancel(key);this.cache.delete(key);this.parts.delete(key);this.partPlans.delete(key);this.hybridMemory.delete(key);this.completed.delete(source,settings,names);
+    }
+    const cached=this.cache.get(key);if(cached){validate?.(cached);return Promise.resolve(cached);}
     const polishRun=source.polishPairs&&options.skipFailedPolishParts&&!this.persisted&&this.polishRun?.key===key?this.polishRun.resume:undefined;
     const reuseCompleted=!!this.persisted?.readCompleted&&this.planOutput&&!validate&&!source.polishPairs&&mayReuseCompletedAi(settings);
-    const kept=reuseCompleted?this.completed.get(source,settings,names):undefined;
+    const kept=!options.bypassCache&&reuseCompleted?this.completed.get(source,settings,names):undefined;
     if(kept){this.cache.set(key,kept);this.resultFacts.set(key,kept);return Promise.resolve(kept);}
+    const baseModels=readingAiModels(settings);
+    const runtimeModels=settings.modelMode==='auto'&&options.preferredModels?.length?[...new Set(options.preferredModels.filter(isAiModelId))]:[];
+    const models=runtimeModels.length?runtimeModels:baseModels;
+    const primaryModel=models[0]??settings.model;
+    const old=this.pending.get(key);
+    if(old){
+      if(old.primaryModel!==primaryModel){
+        this.cancel(key);this.budgets.delete(key);
+      }else{
+        if(onProgress){let listeners=this.listeners.get(key);if(!listeners)this.listeners.set(key,listeners=new Set());listeners.add(onProgress);const progress=this.progress.get(key);if(progress)onProgress(progress);}
+        if(options.isPrewarm!==true){const budget=this.budgets.get(key);if(budget&&this.observeMetrics)AiRunMetrics.forWork('txt',source.text.length,budget).foreground();}
+        old.handoff.attach(onModel,options.isPrewarm!==true);
+        return validate?old.promise.then(result=>{validate(result);return result;}):old.promise;
+      }
+    }
     if(onProgress){let listeners=this.listeners.get(key);if(!listeners)this.listeners.set(key,listeners=new Set());listeners.add(onProgress);const progress=this.progress.get(key);if(progress)onProgress(progress);}
-    const old=this.pending.get(key);if(old){if(options.isPrewarm!==true){const budget=this.budgets.get(key);if(budget&&this.observeMetrics)AiRunMetrics.forWork('txt',source.text.length,budget).foreground();}old.handoff.attach(onModel,options.isPrewarm!==true);return validate?old.promise.then(result=>{validate(result);return result;}):old.promise;}
     const previousBudget=this.budgets.get(key);
     const limits=!validate&&source.text.length>1800?EPUB_AI_CHAPTER_LIMITS:AI_CHAPTER_LIMITS,budget=selectAiChapterBudget(this.budgets.get(key),limits,options);this.budgets.set(key,budget);
     const job=new AiChapterJob(limits,validate||!this.observeMetrics?undefined:AiRunMetrics.forWork('txt',source.text.length,budget,options.isPrewarm?'prewarm':'foreground',previousBudget?.id!==budget.id?previousBudget?.id:undefined),budget,options.immediate),controller=job.controller;
     const logMetrics=options.logMetrics??job.metrics;
-    const models=readingAiModels(settings);
     const requestLimit=options.requestLimit??(source.polishPairs&&settings.splitParts?AI_TOOL_REQUEST_LIMIT:2);
-    const control:AiPartsControl=this.sharedControl??{throttled:false,waitUntil:0},quota=(delay:number)=>{job.check();this.capacity=undefined;const pause=!!pinned||models.length===1;if(pause)aiQuotaFeedback(control,delay);else{control.throttled=true;control.changed?.();}this.onQuota?.(delay,pause);};
-    if(options.immediate){control.immediate=true;control.waitUntil=0;control.throttledUntil=0;}
+    const control:AiPartsControl=this.sharedControl??{throttled:false,waitUntil:0},quota=(delay:number)=>{job.check();this.capacity=undefined;const pause=!!pinned||models.length===1;if(pause)aiQuotaFeedback(control,delay,Boolean(options.immediate));else{control.throttled=true;control.changed?.();}this.onQuota?.(delay,pause);};
+    if(options.immediate&&!this.sharedControl){control.immediate=true;control.waitUntil=0;control.throttledUntil=0;}
     const handoff=new AiJobHandoff(control,options.isPrewarm===true,onModel);
     let pinned:string|undefined,knownDivision:AiDivision|undefined,leaseCapacity:{model:string;keys:number}|undefined;
     const abortPreview=()=>{if(this.pending.get(key)?.controller===controller)this.clearPreview(key);};controller.signal.addEventListener('abort',abortPreview,{once:true});
@@ -153,11 +172,11 @@ export class AiReadingSession {
                 logMetrics?.result(logPath,response,'unknown');logMetrics?.endAttempt(attemptId);attemptEnded=true;
                 return response;
               }catch(error){if(!attemptEnded)logMetrics?.endAttempt(attemptId,error);throw error;}finally{previewActive=false;if(wholeShort&&!attemptEnded)preview('');if(ownedLease)releaseNotify?.(ownedLease);}
-            },JSON.stringify({...input,requestPart:partId})),()=>isForeground()?0:100,requestLimit),wholeShort||input.text.length<400,wholeShort?(model===finalModel?2:0):roleCount===1||model===finalModel&&input.text.length<text.length?2:0,quota,wholeShort,options.immediate),
+            },JSON.stringify({...input,requestPart:partId})),()=>isForeground()?0:100,requestLimit,Boolean(options.immediate)),wholeShort||input.text.length<400,wholeShort?(model===finalModel?2:0):roleCount===1||model===finalModel&&input.text.length<text.length?2:0,quota,wholeShort,options.immediate),
             validate||wholeShort?'none':model===finalModel?roleCount>1?'timeout':true:false,checkpoint?{...checkpoint,onInvalid:(id,error)=>logMetrics?.rejectAttempt(options.logPartPath?(!id?options.logPartPath:aiMetricPartPath(id,options.logPartPath)):aiMetricPartPath(id||'0'),model,error)}:checkpoint);
-          if(result.parallel===2&&!control.throttled){this.capacity={model:result.model,until:Date.now()+60000};leaseCapacity={model:result.model,keys:2};}return result;
+          this.tierSoftCooldown.delete(result.model);if(result.parallel===2&&!control.throttled){this.capacity={model:result.model,until:Date.now()+60000};leaseCapacity={model:result.model,keys:2};}return result;
         }
-        catch(error){if(this.capacity?.model===model)this.capacity=undefined;if(controller.signal.aborted||!mayFallbackModel(error,options.immediate)||choices.length===1||pinned)throw error;lastError=error;if(!options.immediate)this.modelBusyUntil.set(model,Date.now()+Math.max(15000,error.retryAfterMs??15000));}
+        catch(error){if(this.capacity?.model===model)this.capacity=undefined;if(controller.signal.aborted||!mayFallbackModel(error,options.immediate)||choices.length===1||pinned)throw error;lastError=error;if(runtimeModels.length)this.tierSoftCooldown.set(model,Date.now()+180_000);if(!options.immediate)this.modelBusyUntil.set(model,Date.now()+Math.max(15000,error.retryAfterMs??15000));}
       }
       if(lastError instanceof AiTranslateClientError)throw new AiTranslateClientError(lastError.code,lastError.message,lastError.status,lastError.reason,lastError.requestId,lastError.durationMs,Math.max(1,Math.min(30000,...models.filter(allowedModel).map(model=>(this.modelBusyUntil.get(model)??Date.now())-Date.now()))));
       throw lastError;
@@ -185,8 +204,9 @@ export class AiReadingSession {
       const remembered=this.partPlans.get(key),legacyParts=!this.planOutput?splitAiText(source.text,protectedKeys,settings.splitParts?1800:AI_TEXT_REQUEST_CHARS):undefined;
       const proposed=source.polishPairs?remembered??planPolishText(source.text,source.polishPairs,settings):wholeShort?planAiText(source.text,protectedKeys,false):remembered??(legacyParts?{parts:legacyParts,plan:JSON.stringify([settings.splitParts?'txt-parallel-1':'txt-whole-1',legacyParts.map(p=>[p.start,p.end])])}:planAiText(source.text,protectedKeys,!!settings.splitParts));let parts=proposed.parts,plan=proposed.plan;
       let completed=wholeShort&&remembered?.plan!==plan?undefined:this.parts.get(key);if(!completed)this.parts.set(key,completed=new Map());
+      for(const [id,result] of completed)if(!models.includes(result.model))completed.delete(id);
       const usable=(rows:AiPartRecord[],targets:AiPart[])=>rows.filter(row=>(!wholeShort||row.id==='0'&&(row.response.division?.parts??1)===1)&&/^\d{1,4}(?:\/[01])*$/.test(row.id)&&targets.some(p=>p.id===row.id.split('/')[0])&&row.response.finishReason==='STOP'&&row.response.result.trim()&&models.includes(row.response.model));
-      if(this.persisted?.readParts){
+      if(this.persisted?.readParts&&!options.bypassCache){
         const candidates:{parts:AiPart[];plan:string;rows:AiPartRecord[]}[]=[{parts,plan,rows:[]}];
         if(!remembered&&!wholeShort&&!source.polishPairs){
           for(const [tag,limit]of [[settings.splitParts?'txt-parallel-1':'txt-whole-1',settings.splitParts?1800:AI_TEXT_REQUEST_CHARS],['txt-parts-2',1800]] as const)try{
@@ -265,7 +285,7 @@ export class AiReadingSession {
     };
     let persistedHit=false;
     const promise=job.run(()=>{
-    const work=this.persisted?optionalAiCache(controller.signal,AI_CACHE_READ_MS,undefined,signal=>(reuseCompleted?this.persisted!.readCompleted!:this.persisted!.read)(source,settings,names,signal)).then(cached=>{job.check();const usable=cached??undefined;persistedHit=!!usable;if(usable)job.metrics?.cache();return usable??planned();}):planned();
+    const work=this.persisted&&!options.bypassCache?optionalAiCache(controller.signal,AI_CACHE_READ_MS,undefined,signal=>(reuseCompleted?this.persisted!.readCompleted!:this.persisted!.read)(source,settings,names,signal)).then(cached=>{job.check();const usable=cached??undefined;persistedHit=!!usable;if(usable)job.metrics?.cache();return usable??planned();}):planned();
     return work.then(async result=>{
       job.check();
       if(controller.signal.aborted||this.pending.get(key)?.controller!==controller)throw new DOMException('Cancelled','AbortError');
@@ -274,7 +294,7 @@ export class AiReadingSession {
       const retainedOnly=!!polishRun?.retained.size&&
         this.partPlans.get(key)?.parts.length===polishRun.retained.size+(result.polishSkipped?.length??0)&&
         [...polishRun.retained.values()].some(row=>row.model===result.model);
-      if(result.finishReason!=='STOP'||!result.result.trim()||!(persistedHit&&reuseCompleted?validCompletedAi(result):validReadingResult(result,settings)||retainedOnly))throw new Error('Bản dịch chưa hoàn chỉnh hoặc sai model.');
+      if(result.finishReason!=='STOP'||!result.result.trim()||!(persistedHit&&reuseCompleted?validCompletedAi(result):validReadingResult(result,settings)||(runtimeModels.length&&!result.halves&&models.includes(result.model))||retainedOnly))throw new Error('Bản dịch chưa hoàn chỉnh hoặc sai model.');
       validate?.(result);
       if(this.persisted&&!persistedHit&&!result.polishSkipped?.length)await optionalAiCache(controller.signal,AI_CACHE_WRITE_MS,false,signal=>this.persisted!.write(source,settings,names,knownDivision?{...result,division:knownDivision}:result,signal));
       job.check();
@@ -283,7 +303,7 @@ export class AiReadingSession {
       this.resultFacts.set(key,result,knownDivision);if(!result.polishSkipped?.length&&!polishRun?.retained.size)this.cache.set(key,result);if(reuseCompleted)this.completed.set(source,settings,names,knownDivision?{...result,division:knownDivision}:result);return result;
     });
     }).finally(()=>{controller.signal.removeEventListener('abort',abortPreview);handoff.close();if(this.pending.get(key)?.controller===controller){this.pending.delete(key);this.listeners.delete(key);}});
-    this.pending.set(key,{controller,promise,handoff});return promise;
+    this.pending.set(key,{controller,promise,handoff,primaryModel});return promise;
   }
   clear(){this.retain([]);this.completed.clear();}
 }

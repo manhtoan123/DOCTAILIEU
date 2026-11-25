@@ -1,3 +1,4 @@
+import {apiUrl} from '../../../core/runtime-origin';
 import type {AiLogEvent,AiLogResponse} from '../../../shared/types/ai-log';
 import {getCloudDeviceToken} from '../../sync-cloud/services/cloud-device';
 
@@ -8,7 +9,7 @@ export const supportsAiLogV2=()=>v2;
 export function noteAiLogCapabilities(value:unknown){v2=Array.isArray(value)&&value.includes(2);if(Array.isArray(value)&&value.length>0)probed=true;}
 export function resetAiLogProbedForTesting(){probed=false;initialized=false;capability=undefined;}
 /** A separate best-effort probe never gates translation or the outbox GET. */
-function probe(){if(probed||capability||typeof navigator==='undefined'||navigator.onLine===false)return;capability=(async()=>{const response=await fetch('/api/ai/logs?capabilities=1',{headers:await headers(),credentials:'same-origin',cache:'no-store'});if(response.ok){const data=await response.json();noteAiLogCapabilities(data?.schemaVersions);probed=true;if(v2)void flushAiLogOutbox();}})().catch(()=>{}).finally(()=>{capability=undefined;});}
+function probe(){if(probed||capability||typeof navigator==='undefined'||navigator.onLine===false)return;capability=(async()=>{const response=await fetch(apiUrl('/api/ai/logs?capabilities=1'),{headers:await headers(),credentials:'same-origin',cache:'no-store'});if(response.ok){const data=await response.json();noteAiLogCapabilities(data?.schemaVersions);probed=true;if(v2)void flushAiLogOutbox();}})().catch(()=>{}).finally(()=>{capability=undefined;});}
 function read():AiLogEvent[]{
  try{const value=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(value)?value.filter(row=>row&&typeof row.id==='string'&&/^chapter:[a-f0-9-]{36}$/.test(row.id)&&row.kind==='chapter').slice(-LIMIT):[];}catch{return [];}
 }
@@ -36,7 +37,7 @@ export function flushAiLogOutbox():Promise<void>{
   for(let sent=0;sent<LIMIT;sent++){
    const row=read().find(candidate=>(candidate.schemaVersion!==2||v2)&&!deferred.some(old=>sameSnapshot(old,candidate)));if(!row){if(read().length&&!v2)probe();return;}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
    try{
-    const response=await fetch('/api/ai/logs',{method:'POST',headers:auth,body:JSON.stringify(row),signal:controller.signal,credentials:'same-origin'});
+    const response=await fetch(apiUrl('/api/ai/logs'),{method:'POST',headers:auth,body:JSON.stringify(row),signal:controller.signal,credentials:'same-origin'});
     // Malformed/expired individual records cannot permanently block newer logs.
     if(!response.ok){if(![400,413,422].includes(response.status))return;if(row.schemaVersion===2){deferred.push(row);continue;}}
     write(read().filter(current=>!sameSnapshot(current,row)));
@@ -51,7 +52,7 @@ export async function fetchAiLogs(signal?:AbortSignal,cursor?:string|null,all?:b
  if(cursor)params.set('cursor',cursor);
  if(all)params.set('all','1');
  const query=params.toString()?`?${params.toString()}`:'';
- const response=await fetch(`/api/ai/logs${query}`,{headers:await headers(),signal,credentials:'same-origin',cache:'no-store'});
+ const response=await fetch(apiUrl(`/api/ai/logs${query}`),{headers:await headers(),signal,credentials:'same-origin',cache:'no-store'});
  if(!response.ok)throw Error(response.status===401?'Cần kết nối lại thiết bị để xem nhật ký.':'Chưa tải được nhật ký chung. Bạn có thể thử lại.');
  const data=await response.json() as AiLogResponse;
  if(!data||!Array.isArray(data.rows)||data.rows.length>5000||!Number.isFinite(data.serverNow))throw Error('Nhật ký chưa trả dữ liệu hợp lệ.');

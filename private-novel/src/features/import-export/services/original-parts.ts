@@ -1,5 +1,9 @@
 export const ORIGINAL_SINGLE_REQUEST_BYTES=64*1024*1024;
 export const ORIGINAL_PART_BYTES=16*1024*1024;
+const EPUB_MULTIPART_THRESHOLD_BYTES=32*1024*1024;
+export function prefersOriginalMultipart(bytes:number,encoding:string){
+  return bytes>ORIGINAL_SINGLE_REQUEST_BYTES || (encoding==='epub' && bytes>EPUB_MULTIPART_THRESHOLD_BYTES);
+}
 // Matches the shared staging ledger in the cloud. Every large upload needs
 // room for its parts before the final object can be verified.
 export const ORIGINAL_STAGING_CAPACITY_BYTES=0xffffffff;

@@ -1,8 +1,9 @@
+import {syncOrigin,apiUrl} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
 import {getCloudDeviceToken} from '../../sync-cloud/services/cloud-device';
 interface Alias {bookId:string;code:number}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const prefix=()=>`reader-route:${location.origin}:`;
+const prefix=()=>`reader-route:${syncOrigin()}:`;
 function valid(value:unknown):value is Alias{const row=value as Alias;return !!row&&typeof row.bookId==='string'&&uuid.test(row.bookId)&&Number.isSafeInteger(row.code)&&row.code>=10001&&row.code<=999999999999;}
 async function cached(kind:'book'|'code',id:string|number){
  const value=(await db.settings.get(prefix()+kind+':'+id))?.value;
@@ -16,7 +17,7 @@ async function remember(row:Alias){await db.transaction('rw',db.settings,async()
  await db.settings.bulkPut([{key:prefix()+'book:'+row.bookId,value:row},{key:prefix()+'code:'+row.code,value:row}]);
 });}
 async function request(query:string,method:'GET'|'POST'){
- const token=await getCloudDeviceToken(),response=await fetch('/api/reader-route?'+query,{method,headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(10000)});
+ const token=await getCloudDeviceToken(),response=await fetch(apiUrl('/api/reader-route?'+query),{method,headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error(`Chưa tra được mã truyện (${response.status}).`);
  const row:unknown=await response.json();if(!valid(row))throw Error('Mã truyện máy chủ không hợp lệ.');return row;
 }

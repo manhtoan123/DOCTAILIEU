@@ -61,9 +61,7 @@
 .story-pagination-next{display:flex;align-items:center;gap:8px}
 .story-empty{padding:28px 20px;margin:0;line-height:1.6;color:var(--story-muted)}
 .chapter-manage-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:1rem;}
-.story-chapter-list .chapter-manage-row{display:flex;align-items:center;gap:.5rem;padding:0 .5rem;}
-.story-chapter-list .chapter-manage-row>input{width:auto;flex:none;}
-.story-detail .story-chapter-list .chapter-manage-row>.chapter-edit-button{width:auto;flex:none;padding:.5rem;}
+.story-chapter-list .chapter-manage-row{padding-inline-end:44px}
 .chapter-manage-row>button:last-child{flex:1;min-width:0;}
 .chapter-editor textarea{width:100%;box-sizing:border-box;resize:vertical;}
 .chapter-delete-preview{max-height:14rem;overflow:auto;overflow-wrap:anywhere;}

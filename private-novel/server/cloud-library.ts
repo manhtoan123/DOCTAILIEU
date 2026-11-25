@@ -3,8 +3,9 @@ import type {R2Bucket, R2Object} from '@cloudflare/workers-types';
 import {streamR2Body} from './r2-stream';
 import {handleCloudDeviceAuth, type CloudDeviceEnv} from './cloud-device-auth';
 import {routeCloudOriginals,cleanupCloudOriginals} from './cloud-originals';
+import {multipartInstalled} from './cloud-original-multipart';
 
-export interface CloudLibraryEnv extends CloudDeviceEnv { LIBRARY_BUCKET?: R2Bucket;SHARED_STATE_ENABLED?:string }
+export interface CloudLibraryEnv extends CloudDeviceEnv { LIBRARY_BUCKET?: R2Bucket;SHARED_STATE_ENABLED?:string;ORIGINAL_MULTIPART_ENABLED?:string }
 export const MAX_CLOUD_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 export const CLOUD_STORAGE_BUDGET_BYTES = 9_000_000_000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -12,7 +13,15 @@ const hashPattern = /^[a-f0-9]{64}$/;
 interface CatalogRow {
   id: string; title: string; displayTitle?: string; album: string; author?:string; cover?:string; sha256: string; bytes: number;
   state: 'pending' | 'ready'; object_key: string; updated_at: number;
+  format?:'txt'|'epub'|null;
 }
+const catalogFormatSql=`, CASE
+  WHEN EXISTS (SELECT 1 FROM cloud_epub_original_refs ref WHERE ref.book_id=b.id)
+    OR EXISTS (SELECT 1 FROM cloud_originals src WHERE src.book_id=b.id AND src.state='ready' AND json_extract(src.descriptor_json,'$.encoding')='epub')
+    THEN 'epub'
+  WHEN EXISTS (SELECT 1 FROM cloud_originals src WHERE src.book_id=b.id AND src.state='ready' AND json_extract(src.descriptor_json,'$.encoding') IN ('utf-8','utf-16le','utf-16be','gb18030'))
+    THEN 'txt'
+  END AS format`;
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 const error = (status: number, code: string) => Response.json({error: code}, {status});
 class BodyTooLarge extends Error {}
@@ -128,6 +137,7 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
       const ids = result.results.slice(0, limit).map(row => row.id);
       return Response.json({ids, cursor: result.results.length > limit ? ids[ids.length - 1] : null});
     }
+    const formatMode=request.headers.get('X-Catalog-Format');
     let catalogRevision: number | undefined;
     if (!cursor) {
       try {
@@ -135,20 +145,23 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
         if (meta && Number.isSafeInteger(meta.revision)) catalogRevision = meta.revision;
       } catch { /* missing table falls back to legacy behavior */ }
       const revParam = url.searchParams.get('rev');
-      if (catalogRevision !== undefined && revParam !== null && /^\d{1,15}$/.test(revParam) && Number(revParam) === catalogRevision && url.searchParams.get('features') !== '1') {
+      if (catalogRevision !== undefined && revParam !== null && /^\d{1,15}$/.test(revParam) && Number(revParam) === catalogRevision && url.searchParams.get('features') !== '1' && formatMode!=='refresh') {
         return Response.json({unchanged: true, revision: catalogRevision});
       }
     }
-    const result = await env.DB.prepare(env.SHARED_STATE_ENABLED==='1'?"SELECT b.id,COALESCE(json_extract(s.record,'$.value.title'),b.title) title,json_extract(s.record,'$.value.displayTitle') displayTitle,json_extract(s.record,'$.value.cover') cover,COALESCE(json_extract(s.record,'$.value.author'),'') author,CASE WHEN s.id IS NULL THEN b.album ELSE COALESCE(json_extract(s.record,'$.value.album'),'') END album,b.sha256,b.bytes,b.updated_at FROM cloud_books b LEFT JOIN shared_state s ON s.scope=b.id AND s.kind='book' AND s.deleted=0 WHERE b.state='ready' AND b.id>? AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=b.id) ORDER BY b.id LIMIT ?":"SELECT id, title, album, sha256, bytes, updated_at FROM cloud_books WHERE state='ready' AND id > ? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) ORDER BY id LIMIT ?")
+    const formatSql=formatMode==='1'||formatMode==='refresh'?catalogFormatSql:'';
+    const page=env.SHARED_STATE_ENABLED==='1'?"SELECT b.id,COALESCE(json_extract(s.record,'$.value.title'),b.title) title,json_extract(s.record,'$.value.displayTitle') displayTitle,json_extract(s.record,'$.value.cover') cover,COALESCE(json_extract(s.record,'$.value.author'),'') author,CASE WHEN s.id IS NULL THEN b.album ELSE COALESCE(json_extract(s.record,'$.value.album'),'') END album,b.sha256,b.bytes,b.updated_at FROM cloud_books b LEFT JOIN shared_state s ON s.scope=b.id AND s.kind='book' AND s.deleted=0 WHERE b.state='ready' AND b.id>? AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=b.id) ORDER BY b.id LIMIT ?":"SELECT id, title, album, sha256, bytes, updated_at FROM cloud_books WHERE state='ready' AND id > ? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) ORDER BY id LIMIT ?";
+    const result = await env.DB.prepare(formatSql?`WITH page AS (${page}) SELECT b.*${formatSql} FROM page b ORDER BY b.id`:page)
       .bind(cursor, limit + 1).all<CatalogRow>();
     const rows = result.results.slice(0, limit);
-    let features: {originalsV1:boolean}|undefined;
+    let features: {originalsV1:boolean;originalsMultipart?:true}|undefined;
     if(url.searchParams.get('features')==='1'){
       let originalsV1=false;
       try{originalsV1=!!await env.DB.prepare('SELECT used_bytes FROM cloud_storage_budget WHERE id=1').first()&&!!await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cloud_originals'").first();}catch{/* Old schema still serves v1 catalog. */}
       features={originalsV1};
+      if(originalsV1&&env.ORIGINAL_MULTIPART_ENABLED==='1'&&await multipartInstalled(env))features.originalsMultipart=true;
     }
-    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{}),...(!cursor&&catalogRevision!==undefined?{revision:catalogRevision}:{})});
+    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}),...(formatSql?{format:row.format??null}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{}),...(!cursor&&catalogRevision!==undefined?{revision:catalogRevision}:{})});
   }
   if (!id) return error(404, 'not_found');
   if (request.method === 'DELETE') {

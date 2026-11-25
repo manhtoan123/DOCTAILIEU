@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Thư Phòng</string>
+    <string name="title_activity_main">Thư Phòng</string>
+    <string name="package_name">vn.thuphong.reader</string>
+    <string name="custom_url_scheme">vn.thuphong.reader</string>
+</resources>

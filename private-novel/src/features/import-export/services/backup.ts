@@ -5,9 +5,9 @@ import {validateSharedRecord,type SharedRecord} from '../../sync-cloud/services/
 import {validateHiddenChapterIds} from '../../sync-cloud/services/chapter-state-schema';
 import {validateEpubBook,validateEpubLayout} from './epub-layout-schema';
 import {createSHA256} from 'hash-wasm';
-import {db} from '../../../core/db';
+import {db,releaseSharedEpubs} from '../../../core/db';
 import {removeBookWithLocalData} from '../../library/services/book-removal';
-import {hasUsableSourceData} from './source-data';
+import {hasUsableSourceData,resolveSourceData,storeSharedEpub} from './source-data';
 import {CONVERT_NAMES_KEY,readConvertNames,validateConvertNames,type ConvertName} from '../../names-convert/services/convert-names';
 import {convertTombKey} from '../../sync-cloud/services/shared-name-intents';
 import {
@@ -123,7 +123,7 @@ export async function prepareBackup(bookId:string,options?:BackupOptions){
   const convertNames=await readConvertNames();
   const progress=await db.progress.get(bookId);
   const dictionaryRequirements=(await db.dictionaries.toArray()).map(d=>({kind:d.kind,name:d.name,sha256:d.sha256}));
-  const sourceRows=await db.sources.where('bookId').equals(bookId).toArray();
+  const sourceRows=await Promise.all((await db.sources.where('bookId').equals(bookId).toArray()).map(resolveSourceData));
   if(book.epub&&!sourceRows.some(row=>row.id===book.epub!.source.sourceId)){const source=validateEpubBook(book.epub).source;sourceRows.push({id:source.sourceId,bookId,name:source.name,relativePath:source.relativePath,encoding:source.encoding,sha256:source.sha256,bytes:source.bytes,blob:new Blob([]),dataStatus:'missing'});}
   if(mode==='portable'&&options?.includeSources!==false&&sourceRows.some(row=>row.encoding==='epub'&&row.blob.size>8*1048576))throw Error('EPUB lớn: lưu tệp EPUB gốc riêng cùng bản sao lưu gọn; mỗi phần khôi phục tối đa 16 MiB.');
   const backupId=uid();
@@ -237,8 +237,8 @@ export async function restoreInfo(id:string){
   const bookTitle=body?.book?.title||'Đang chờ phần đầu';
   const currentBooks=await db.books.toArray();
   const existingBook=currentBooks.find(b=>b.title===bookTitle);
-  const currentSources=await db.sources.toArray();
   const backupSources=body?.sources||[];
+  const currentSources=backupSources.length?await Promise.all((await db.sources.where('sha256').anyOf(backupSources.map(source=>source.sha256)).toArray()).map(resolveSourceData)):[];
   const sameHash=backupSources.some(bs=>currentSources.some(cs=>hasUsableSourceData(cs)&&cs.sha256===bs.sha256));
 
   const conflicts:RestoreConflict={
@@ -328,9 +328,14 @@ export async function restoreBackup(id:string,options?:RestoreOptions){
             sourceIds.set(s.id,newSourceId);
             const missing=!hasBackupSourceData(s);
             const blob=missing?new Blob([]):await verifiedBlob(s.dataBase64,s.sha256,s.bytes);
-            await db.sources.add({
+            const sharedEpub=s.id===b.epub?.source.sourceId&&b.epub.source.sharedEpub===true&&s.encoding==='epub';
+            if(sharedEpub&&(s.sha256!==b.epub!.source.sha256||s.bytes!==b.epub!.source.bytes))throw Error('Nguồn sao lưu EPUB không khớp.');
+            const row={
               id:newSourceId,bookId,name:s.name,displayName:s.displayName,relativePath:s.relativePath||s.name,encoding:s.encoding,sha256:s.sha256,bytes:s.bytes,blob,...(missing?{dataStatus:'missing' as const}:{})
-            });
+              ,...(sharedEpub?{sharedEpub:true as const}:{})
+            };
+            if(sharedEpub&&!missing)await db.transaction('rw',[db.sources,db.settings],async()=>{await db.sources.add(await storeSharedEpub(row));});
+            else await db.sources.add(row);
           }
         }
 
@@ -394,27 +399,30 @@ export async function restoreBackup(id:string,options?:RestoreOptions){
         const oldBook=await db.books.get(replaceBookId);
         if(!oldBook||oldBook.status!=='ready')throw new Error('Truyện cần ghi đè không còn sẵn sàng.');
         const oldRoot=nameAlbumRoot(oldBook.album);if(oldRoot)affectedRoots.add(oldRoot);
+        const priorSources=await db.sources.where('bookId').equals(replaceBookId).toArray();
         if(omitsSourceData){
           // Read and carry bytes inside the same transaction that deletes the old
           // book, so staging never holds a stale copy of the user's source files.
           // Nonempty files with inconsistent legacy metadata cannot be used for
           // matching/dedupe, but their bytes still belong to the user and must survive.
-          const oldSources=(await db.sources.where('bookId').equals(replaceBookId).toArray()).filter(source=>source.blob.size>0||hasUsableSourceData(source));
+          const oldSources=(await Promise.all(priorSources.map(resolveSourceData))).filter(source=>source.blob.size>0||hasUsableSourceData(source));
           const bound=new Set<string>();
           for(const source of stagedSources){
             if(source.dataStatus!=='missing')continue;
             const original=oldSources.find(old=>hasUsableSourceData(old)&&old.sha256===source.sha256&&old.bytes===source.bytes);
             if(original){
-              await db.sources.put({...source,blob:original.blob,dataStatus:undefined});
+              const row={...source,blob:original.blob,dataStatus:undefined};
+              await db.sources.put(source.sharedEpub?await storeSharedEpub(row):row);
               bound.add(original.id);
             }
           }
-          for(const original of oldSources){
-            if(!bound.has(original.id))await db.sources.put({...original,bookId});
+          for(const original of priorSources){
+            if(!bound.has(original.id)&&oldSources.some(source=>source.id===original.id))await db.sources.put({...original,bookId});
           }
         }
         await db.chapters.where('bookId').equals(replaceBookId).delete();
         await db.sources.where('bookId').equals(replaceBookId).delete();
+        await releaseSharedEpubs(priorSources.filter(source=>source.sharedEpub).map(source=>source.sha256));
         await db.names.where('bookId').equals(replaceBookId).delete();
         await db.progress.delete(replaceBookId);
         await db.importJobs.where('bookId').equals(replaceBookId).delete();

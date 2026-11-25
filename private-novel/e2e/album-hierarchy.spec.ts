@@ -89,7 +89,7 @@ test('author contains series, series contains books, book retains chapters and p
   const before=await snapshot();
   await expect(page.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3%2FSeries"]')).toHaveCount(0);
   await expect(page.locator('.album-preview-card')).toHaveCount(2);
-  await expect(page.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3"]')).toContainText('2 truyện · 1 Album con');
+  await expect(page.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3"]')).toContainText('2 TXT · 0 EPUB · 1 Album con');
   await page.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3"]').click();
   await expect(page.locator('.album-preview-card')).toHaveCount(1);
   const series=page.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3%2FSeries"]');

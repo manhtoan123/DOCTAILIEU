@@ -2,8 +2,9 @@ import {createSHA256} from 'hash-wasm';
 import {sanitizeDownloadFilename} from '../../library/services/title-resolver';
 import {parseOriginalDescriptor} from '../../sync-cloud/services/cloud-original-schema';
 import {resolveTextEncoding} from './text-encoding';
+import {appendRegexContext, compileCustomRegex, ensureScannerRegex, findLineCustomMatches} from './custom-regex';
 
-export interface AnthologyMarker {offset:number;line:number;title:string;number:string}
+export interface AnthologyMarker {offset:number;line:number;title:string;number:string;midLine?:boolean}
 export interface AnthologyOutline {bytes:number;sha256:string;encoding:string;markers:AnthologyMarker[];starts:number[];warnings:string[]}
 export interface AnthologyGroup {start:number;end:number;title:string;markerIndex:number;headingCount:number}
 const MAX_BYTES=40*1024*1024,CHUNK=262144,MAX_MARKERS=2000;
@@ -23,30 +24,74 @@ function groupTitle(markers:AnthologyMarker[]){
   const title=markers.length>1&&prefix.length>=2?prefix.replace(/[\s0-9０-９·:：第章节節【（(\[]+$/u,''):values[0].replace(/\s*[【（(]?\s*[上中下](?:篇|部)?\s*[】）)]?\s*$/u,'');
   return title.trim()||values[0];
 }
+function utf16OffsetToByteOffset(lineBytes:Uint8Array,decodedLine:string,charIndex:number,encoding:string):number{
+  if(charIndex<=0)return 0;
+  if(encoding==='utf-16le'||encoding==='utf-16be')return charIndex*2;
+  if(encoding==='utf-8')return new TextEncoder().encode(decodedLine.slice(0,charIndex)).byteLength;
+  const prefix=decodedLine.slice(0,charIndex);
+  const stream=new TextDecoder(encoding,{fatal:true});
+  let out='';
+  for(let pos=0;pos<lineBytes.length;pos++){
+    out+=stream.decode(lineBytes.subarray(pos,pos+1),{stream:true});
+    if(out.length===charIndex){
+      out+=stream.decode();
+      if(out===prefix&&new TextDecoder(encoding,{fatal:true}).decode(lineBytes.subarray(0,pos+1))===prefix)return pos+1;
+      break;
+    }
+    if(out.length>charIndex)break;
+  }
+  throw Error('Không xác định được ranh giới byte của mốc tách.');
+}
 export async function scanAnthology(file:Blob,fallbackEncoding:string,pattern='',signal?:AbortSignal):Promise<AnthologyOutline>{
-  checkSize(file);const regex=pattern?new RegExp(pattern,'iu'):undefined;
+  checkSize(file);const regex=compileCustomRegex(pattern),scanner=regex?ensureScannerRegex(regex):undefined;
   const encoding=await resolveTextEncoding(file,fallbackEncoding,signal);
   if(!['utf-8','utf-16le','utf-16be','gb18030'].includes(encoding))throw Error('Encoding tuyển tập không được hỗ trợ.');
   const unit=encoding.startsWith('utf-16')?2:1;
   if(file.size%unit)throw Error('Dữ liệu UTF-16 bị thiếu byte.');
   const decoder=new TextDecoder(encoding,{fatal:true}),hash=await createSHA256();hash.init();
-  let markers:AnthologyMarker[]=[];const storyMarkers:AnthologyMarker[]=[],buffer=new Uint8Array(2048);let markerCount=0,storyCount=0,length=0,lineStart=0,line=1,previousCR=false;
+  let markers:AnthologyMarker[]=[];const storyMarkers:AnthologyMarker[]=[],buffer=new Uint8Array(scanner?8192:2048);let markerCount=0,storyCount=0,length=0,lineStart=0,line=1,previousCR=false,prevContext='',bomBytes=0;
   const finish=(next:number)=>{
     if(length<=buffer.length){
-      const title=decoder.decode(buffer.subarray(0,length)).trim();
-      if(title&&title.length<=300){
-        const match=heading.exec(title),named=storyHeading.test(title);
-        if(regex?regex.test(title):!!match||named){
-          const marker={offset:lineStart,line,title,number:match?.[1].replace(/[０-９]/gu,value=>String(value.charCodeAt(0)-0xff10))||''};
+      const lineBytes=buffer.subarray(0,length);
+      const rawLine=decoder.decode(lineBytes);
+      if(scanner){
+        const matches=findLineCustomMatches(scanner,prevContext,rawLine+'\n');
+        const lineBom=line===1?bomBytes:0;
+        for(const [index,match] of matches.entries()){
+          const byteDelta=match.index===0?0:lineBom+utf16OffsetToByteOffset(lineBytes.subarray(lineBom),rawLine,match.index,encoding);
+          const segEnd=matches[index+1]?.index??rawLine.length;
+          const segText=rawLine.slice(match.index,segEnd).trim();
+          const matchTrimmed=match.text.trim();
+          const title=segText.length<=300?segText:matchTrimmed.length>0&&matchTrimmed.length<=300?matchTrimmed:Array.from(segText).slice(0,300).join('').trim();
+          if(!title)continue;
+          const m=heading.exec(title);
+          const marker:AnthologyMarker={offset:lineStart+byteDelta,line,title,number:m?.[1].replace(/[０-９]/gu,value=>String(value.charCodeAt(0)-0xff10))||'',...(match.index>0?{midLine:true}:{})};
           markerCount++;if(markers.length<MAX_MARKERS)markers.push(marker);
-          if(!regex&&named){storyCount++;if(storyMarkers.length<MAX_MARKERS)storyMarkers.push(marker);}
+        }
+      }else{
+        const title=rawLine.trim();
+        if(title&&title.length<=300){
+          const match=heading.exec(title),named=storyHeading.test(title);
+          if(!!match||named){
+            const marker={offset:lineStart,line,title,number:match?.[1].replace(/[０-９]/gu,value=>String(value.charCodeAt(0)-0xff10))||''};
+            markerCount++;if(markers.length<MAX_MARKERS)markers.push(marker);
+            if(named){storyCount++;if(storyMarkers.length<MAX_MARKERS)storyMarkers.push(marker);}
+          }
         }
       }
+      if(scanner)prevContext=appendRegexContext(prevContext,rawLine+'\n');
+    }else if(scanner){
+      prevContext=appendRegexContext(prevContext,'…\n');
     }
     length=0;lineStart=next;line++;
   };
   for(let offset=0;offset<file.size;offset+=CHUNK){
     signal?.throwIfAborted();const bytes=new Uint8Array(await file.slice(offset,offset+CHUNK).arrayBuffer());hash.update(bytes);
+    if(offset===0){
+      bomBytes=encoding==='utf-8'&&bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf?3
+        :encoding==='utf-16le'&&bytes[0]===0xff&&bytes[1]===0xfe?2
+        :encoding==='utf-16be'&&bytes[0]===0xfe&&bytes[1]===0xff?2:0;
+    }
     for(let index=0;index<bytes.length;index+=unit){
       const value=unit===1?bytes[index]:encoding==='utf-16le'?bytes[index]+bytes[index+1]*256:bytes[index]*256+bytes[index+1];
       if(value===10&&previousCR)lineStart=offset+index+unit;
@@ -86,7 +131,16 @@ export async function deriveAnthologyFiles(file:File,outline:AnthologyOutline,st
   if(!/^[a-f0-9]{64}$/.test(outline.sha256)||file.size!==outline.bytes||encodingOf(new Uint8Array(await file.slice(0,3).arrayBuffer()),outline.encoding)!==outline.encoding||await hashAnthology(file,signal)!==outline.sha256)throw Error('File đã thay đổi từ lúc xem trước. Chọn lại file để phân tích.');
   const unit=outline.encoding.startsWith('utf-16')?2:1;
   for(const group of groups.slice(1)){
-    signal?.throwIfAborted();const previous=new Uint8Array(await file.slice(group.start-unit,group.start).arrayBuffer());
+    signal?.throwIfAborted();
+    const marker=outline.markers[group.markerIndex];
+    if(marker?.midLine){
+      if(outline.encoding==='utf-8'){
+        const first=new Uint8Array(await file.slice(group.start,group.start+1).arrayBuffer())[0];
+        if((first&0xc0)===0x80)throw Error('Mốc tách nằm giữa ký tự UTF-8. Hãy phân tích lại file.');
+      }
+      continue;
+    }
+    const previous=new Uint8Array(await file.slice(group.start-unit,group.start).arrayBuffer());
     const value=unit===1?previous[0]:outline.encoding==='utf-16le'?previous[0]+previous[1]*256:previous[0]*256+previous[1];
     if(value!==10&&value!==13)throw Error('Mốc tách không nằm đầu dòng. Hãy phân tích lại file.');
   }

@@ -42,6 +42,6 @@ it('checks cumulative preview bytes both during preparation and at staging bound
  const huge=archive();Object.defineProperty(huge,'size',{value:65*1048576});mocks.prepare.mockResolvedValue(huge);const files=[file('one.pdf'),file('two.docx')];await expect(prepareBatchDocuments(files,()=>{},new AbortController().signal)).rejects.toThrow(/128 MiB/);await expect(prepare(files,undefined,new Map(files.map(f=>[f,huge])))).rejects.toThrow(/128 MiB/);expect(await counts()).toEqual([0,0,0,0]);
 });
 it('checks file count, unsupported extension, size and document-only quota even with EPUB',()=>{
- expect(()=>validateBatchSelection(Array.from({length:101},()=>file('one.pdf')))).toThrow(/100/);expect(()=>validateBatchSelection([file('bad.zip')])).toThrow(/chỉ hỗ trợ/);const over=file('big.pdf');Object.defineProperty(over,'size',{value:40*1048576+1});expect(()=>validateBatchSelection([over])).toThrow(/40 MiB/);
+ expect(()=>validateBatchSelection(Array.from({length:101},()=>file('one.pdf')))).toThrow(/100/);expect(()=>validateBatchSelection([file('bad.zip')])).toThrow(/chỉ hỗ trợ/);const over=file('big.pdf');Object.defineProperty(over,'size',{value:40*1048576+1});expect(validateBatchSelection([over])).toBe(over.size);
  const docs=Array.from({length:7},(_,i)=>{const f=file(`${i}.docx`);Object.defineProperty(f,'size',{value:40*1048576});return f;});expect(()=>validateBatchSelection([...docs,file('one.epub')])).toThrow(/256 MiB nguồn PDF/);
 });

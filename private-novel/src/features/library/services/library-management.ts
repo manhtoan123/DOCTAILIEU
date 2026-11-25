@@ -1,3 +1,4 @@
+import {syncOrigin} from '../../../core/runtime-origin';
 import {BOOK_METADATA_MAX_CHARS} from '../../../shared/constants/book-metadata';
 import {db} from '../../../core/db';
 import type {Book} from '../../../core/domain';
@@ -43,7 +44,7 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
       try{await withBookLock(target.id,async()=>{
         const current=await db.books.get(target.id);
         if(current&&(!sameSnapshot(current,target)||current.status!=='ready'))throw Error('Truyện đã thay đổi hoặc đang nhập; giữ bản local.');
-        const uploaded=!!await db.settings.get(`cloud-uploaded:${location.origin}:${target.id}`);
+        const uploaded=!!await db.settings.get(`cloud-uploaded:${syncOrigin()}:${target.id}`);
         if(plan.shared||uploaded||cloud.some(b=>b.id===target.id)){
           // The DELETE carries the reviewed snapshot as a server-side conditional;
           // another full catalog fetch per book only serialized extra network waits.
@@ -56,7 +57,7 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
           if(book&&(!target.localPresent||!sameSnapshot(book,target)||book.status!=='ready'))throw Error('Kho đã xác nhận xóa nhưng bản local mới hoặc đã thay đổi; giữ bản local.');
         });
         if(fresh)result.localDeleted.push(target.id);
-        await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);
+        await db.settings.delete(`cloud-delete-review:${syncOrigin()}:${target.id}`);
       });result.completed.push(target.id);}catch(error){
         stopped=true;
         const failure={id:target.id,message:error instanceof Error?error.message:String(error)};
@@ -65,7 +66,7 @@ export async function executeLibraryDeletion(plan:DeletionPlan):Promise<Deletion
         try{
           if(!await db.books.get(target.id)){
             if(target.localPresent&&!result.localDeleted.includes(target.id))result.localDeleted.push(target.id);
-            await db.settings.delete(`cloud-delete-review:${location.origin}:${target.id}`);
+            await db.settings.delete(`cloud-delete-review:${syncOrigin()}:${target.id}`);
           }
         }catch{
           failure.message+=' Không thể kiểm tra lại trạng thái trên thiết bị.';

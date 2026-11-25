@@ -1,6 +1,7 @@
 import {handleAuth, safeEqual, sameOrigin, secure, type Env} from './auth';
+import {isAndroidAppRequest,type AndroidAppApiEnv} from './android-app-api';
 
-export interface CloudDeviceEnv extends Env { CLOUD_ACCESS_TOKEN_HASH?: string; PUBLIC_LIBRARY?: string }
+export interface CloudDeviceEnv extends Env, AndroidAppApiEnv { CLOUD_ACCESS_TOKEN_HASH?: string; PUBLIC_LIBRARY?: string }
 const hex256 = /^[a-f0-9]{64}$/;
 
 function failure(status: number, error: string): Response {
@@ -18,7 +19,7 @@ export async function handleCloudDeviceAuth(request: Request, env: CloudDeviceEn
   if (env.PUBLIC_LIBRARY === '1') {
     try {
       if (!env.DB) return failure(503, 'cloud_auth_unavailable');
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request)) return failure(403, 'invalid_origin');
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request) && !isAndroidAppRequest(request,env)) return failure(403, 'invalid_origin');
       const response=secure(await next());
       response.headers.set('X-Library-Access','public');
       return response;
@@ -38,7 +39,7 @@ export async function handleCloudDeviceAuth(request: Request, env: CloudDeviceEn
     const expected = new Uint8Array(32);
     for (let i = 0; i < expected.length; i++) expected[i] = parseInt(configured.slice(i * 2, i * 2 + 2), 16);
     if (!safeEqual(actual, expected)) return failure(401, 'unauthorized');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request)) return failure(403, 'invalid_origin');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !sameOrigin(request) && !isAndroidAppRequest(request,env)) return failure(403, 'invalid_origin');
     return secure(await next());
   } catch {
     // Do not include binding exceptions, request headers, or capability material.

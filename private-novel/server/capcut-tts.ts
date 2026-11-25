@@ -2,9 +2,10 @@ import type {D1Database} from '@cloudflare/workers-types';
 import {loadCapcutRuntime,mergeCapcutCookies,storeCapcutRuntime,validCapcutCookie,type CapcutRuntime} from './capcut-session';
 import {capcutMd5} from './capcut-md5';
 import {capcutVietnameseVoices} from '../src/shared/constants/capcut-voices';
-import {sha256} from './auth';
+import {sameOrigin,sha256} from './auth';
+import {isAndroidAppRequest,type AndroidAppApiEnv} from './android-app-api';
 
-export interface CapcutTtsEnv {DB?:D1Database;CAPCUT_SESSION_JSON?:string;CAPCUT_SESSION_PERSISTENCE?:string}
+export interface CapcutTtsEnv extends AndroidAppApiEnv {DB?:D1Database;CAPCUT_SESSION_JSON?:string;CAPCUT_SESSION_PERSISTENCE?:string}
 interface Session {cookie:string;deviceId:string;tdid:string;region:string;appVersion:string}
 const upstream='https://edit-api-sg.capcut.com/storyboard/v1/tts/multi_platform';
 const voices:Record<string,{resource:string;name:string}>=Object.fromEntries(capcutVietnameseVoices.map(voice=>[voice.serverId,{resource:voice.resource,name:voice.name}]));
@@ -41,19 +42,28 @@ function json(bytes:Uint8Array):Record<string,unknown>{
   try{const p:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:false}).decode(bytes));if(p&&typeof p==='object'&&!Array.isArray(p))return p as Record<string,unknown>;}catch{/* sanitized below */}
   throw new Failure(502,'capcut_invalid_response');
 }
-async function admit(request:Request,db:D1Database|undefined,signal:AbortSignal){
+let lastCleanupMinute=-1;
+async function admit(request:Request,db:D1Database|undefined,signal:AbortSignal,waitUntil?:(promise:Promise<unknown>)=>void){
   if(!db)throw new Failure(503,'tts_admission_unavailable',30);
   const now=Date.now(),minute=Math.floor(now/60000),day=Math.floor(now/86400000),ip=await sha256(request.headers.get('CF-Connecting-IP')??'local');
+  const buckets=[[`ip:${ip}:${minute}`,30,(minute+1)*60000],[`all:${minute}`,120,(minute+1)*60000],[`day:${day}`,6000,(day+1)*86400000]] as const;
   try{
-    // Atomic per bucket, shared across isolates. Failed admission may consume a
-    // preceding bucket conservatively, but can never admit over any limit.
-    for(const [bucket,limit,end]of [[`ip:${ip}:${minute}`,30,(minute+1)*60000],[`all:${minute}`,120,(minute+1)*60000],[`day:${day}`,6000,(day+1)*86400000]] as const){
-      if(signal.aborted)throw new Failure(504,'tts_timeout');
-      const row=await db.prepare('INSERT INTO login_limits (bucket, attempts, expires_at) VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 WHERE attempts < ? RETURNING attempts').bind('capcut-tts:'+bucket,end+60000,limit).first<{attempts:number}>();
-      if(!row)throw new Failure(429,'tts_rate_limited',Math.max(1,Math.ceil((end-now)/1000)));
-    }
     if(signal.aborted)throw new Failure(504,'tts_timeout');
-    await db.prepare("DELETE FROM login_limits WHERE rowid IN (SELECT rowid FROM login_limits WHERE bucket LIKE 'capcut-tts:%' AND expires_at < ? LIMIT 32)").bind(now).run();
+    const stmts=buckets.map(([bucket,limit,end])=>
+      db.prepare('INSERT INTO login_limits (bucket, attempts, expires_at) VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 WHERE attempts < ? RETURNING attempts').bind('capcut-tts:'+bucket,end+60000,limit)
+    );
+    const results=typeof db.batch==='function'
+      ?await db.batch<{attempts:number}>(stmts)
+      :await Promise.all(stmts.map(stmt=>stmt.first<{attempts:number}>().then(row=>({results:row?[row]:[]}))));
+    for(let i=0;i<buckets.length;i++){
+      if(!results[i]?.results?.length)throw new Failure(429,'tts_rate_limited',Math.max(1,Math.ceil((buckets[i][2]-now)/1000)));
+    }
+    if(!waitUntil||minute!==lastCleanupMinute){
+      lastCleanupMinute=minute;
+      const cleanup=db.prepare("DELETE FROM login_limits WHERE rowid IN (SELECT rowid FROM login_limits WHERE bucket LIKE 'capcut-tts:%' AND expires_at < ? LIMIT 32)").bind(now).run().catch(()=>{});
+      if(waitUntil)waitUntil(cleanup);
+      else{if(signal.aborted)throw new Failure(504,'tts_timeout');await cleanup;}
+    }
   }catch(error){if(error instanceof Failure)throw error;throw new Failure(503,'tts_admission_unavailable',30);}
 }
 function audioUrl(value:unknown):string {
@@ -69,9 +79,9 @@ function isMp3(bytes:Uint8Array){
 }
 /** User-owned CapCut web session. No login/account creation, credential logging,
  * arbitrary upstream, persistence, or automatic provider/voice fallback. */
-export async function handleCapcutTts(request:Request,env:CapcutTtsEnv):Promise<Response>{
+export async function handleCapcutTts(request:Request,env:CapcutTtsEnv,waitUntil?:(promise:Promise<unknown>)=>void):Promise<Response>{
   if(request.method!=='POST')return reply(405,'method_not_allowed');
-  if(request.headers.get('Origin')!==new URL(request.url).origin||request.headers.get('Sec-Fetch-Site')==='cross-site')return reply(403,'invalid_origin');
+  if(!isAndroidAppRequest(request,env)&&(!sameOrigin(request)||request.headers.get('Sec-Fetch-Site')==='cross-site'))return reply(403,'invalid_origin');
   if(request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/json')return reply(415,'json_required');
   const controller=new AbortController(),cancel=()=>controller.abort();
   request.signal.addEventListener('abort',cancel,{once:true});if(request.signal.aborted)cancel();
@@ -97,7 +107,7 @@ export async function handleCapcutTts(request:Request,env:CapcutTtsEnv):Promise<
       conf.cookie=runtime.cookie;if(runtime.blocked)throw new Failure(401,'capcut_session_expired',60);
     }
     const expired=async()=>{if(runtime&&env.DB)await Promise.race([storeCapcutRuntime(env.DB,runtime,conf.cookie,true),canceled]).catch(()=>{});throw new Failure(401,'capcut_session_expired',60);};
-    await Promise.race([admit(request,env.DB,controller.signal),canceled]);
+    await Promise.race([admit(request,env.DB,controller.signal,waitUntil),canceled]);
     const voice=voices[input.voice],time=Math.floor(Date.now()/1000).toString();
     // Protocol recipe from kuwacom/CapCut-TTS (MIT), pinned in M0. These public
     // constants are not account credentials; only conf.cookie grants a session.
@@ -119,6 +129,9 @@ export async function handleCapcutTts(request:Request,env:CapcutTtsEnv):Promise<
     const audio=await call(target,{method:'GET',headers:{Accept:'audio/mpeg'}});
     if(!audio.ok||!/^audio\/(?:mpeg|mp3)(?:;|$)/i.test(audio.headers.get('Content-Type')??'')){void audio.body?.cancel().catch(()=>{});throw new Failure(502,'capcut_invalid_audio');}
     const bytes=await bounded(audio,MAX_AUDIO,controller.signal);if(!isMp3(bytes))throw new Failure(502,'capcut_invalid_audio');
+    if(request.headers.get('Accept')?.toLowerCase().includes('audio/mpeg')){
+      return new Response(new Uint8Array(bytes),{status:200,headers:{'Content-Type':'audio/mpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+    }
     let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return Response.json({success:true,data:btoa(binary)},{headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
   }catch(error){const failure=error instanceof Failure?error:new Failure(controller.signal.aborted?504:502,controller.signal.aborted?'tts_timeout':'capcut_unavailable');return reply(failure.status,failure.code,failure.retryAfter);}

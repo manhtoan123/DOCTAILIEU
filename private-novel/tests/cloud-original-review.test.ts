@@ -75,7 +75,7 @@ it('cloud DELETE can dispatch while a bulk original upload is pending',async()=>
   vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
     if(init?.method==='DELETE'){deleteRequests++;return Response.json({id:book,deleted:true});}
     if(path==='/api/cloud/books')return Response.json({books:[],cursor:null});
-    if(path==='/api/cloud/books?features=1')return Response.json({books:[],cursor:null,features:{originalsV1:true}});
+    if(path==='/api/cloud/books?limit=1&features=1')return Response.json({books:[],cursor:null,features:{originalsV1:true}});
     if(path===`/api/cloud/books/${book}`)return Response.json({id:book,sha256:new Headers(init?.headers).get('X-Content-SHA256')});
     if(path.endsWith('/originals'))return Response.json({originals:[]});
     if(init?.method==='POST')return Response.json({descriptor,state:'pending'});

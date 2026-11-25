@@ -5,7 +5,7 @@ export const MAX_ORIGINAL_BYTES=40*1024*1024; // Existing batch-import MAX_BATCH
 export const MAX_EPUB_ORIGINAL_BYTES=0xffffffff; // Standard ZIP offsets. ZIP64 is not supported.
 const TXT_ORIGINAL_ENCODINGS=['utf-8','gb18030','utf-16le','utf-16be'] as const;
 export const isTxtOriginalEncoding=(encoding:string)=>(TXT_ORIGINAL_ENCODINGS as readonly string[]).includes(encoding);
-export const originalByteLimit=(encoding:string)=>encoding==='epub'?MAX_EPUB_ORIGINAL_BYTES:
+export const originalByteLimit=(encoding:string)=>encoding==='epub'||encoding==='pdf'||encoding==='docx'?MAX_EPUB_ORIGINAL_BYTES:
   isTxtOriginalEncoding(encoding)?ORIGINAL_STAGING_CAPACITY_BYTES:MAX_ORIGINAL_BYTES;
 export const MAX_ORIGINAL_DESCRIPTOR_BYTES=16*1024;
 export const MAX_ORIGINAL_NAME_CHARS=1024;
@@ -14,6 +14,7 @@ export const ORIGINAL_ENCODINGS=[...TXT_ORIGINAL_ENCODINGS,'epub','pdf','docx'] 
 export type OriginalEncoding=typeof ORIGINAL_ENCODINGS[number];
 export interface OriginalDescriptor {
   version:1;sourceId:string;name:string;relativePath:string;encoding:OriginalEncoding;sha256:string;bytes:number;
+  sharedEpub?:true;
 }
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA256=/^[0-9a-f]{64}$/;
@@ -43,15 +44,17 @@ function provenance(fileName:unknown,path:unknown):{name:string;relativePath:str
 export function parseOriginalDescriptor(value:unknown):OriginalDescriptor{
   if(!value||typeof value!=='object'||Array.isArray(value))fail();
   const prototype=Object.getPrototypeOf(value);if(prototype!==Object.prototype&&prototype!==null)fail();
-  const keys=Reflect.ownKeys(value);if(keys.length!==FIELDS.length||keys.some(key=>typeof key!=='string'||!FIELDS.includes(key)))fail();
+  const fields=Object.hasOwn(value,'sharedEpub')?[...FIELDS,'sharedEpub']:FIELDS;
+  const keys=Reflect.ownKeys(value);if(keys.length!==fields.length||keys.some(key=>typeof key!=='string'||!fields.includes(key)))fail();
   const row:Record<string,unknown>={};
-  for(const field of FIELDS){const property=Object.getOwnPropertyDescriptor(value,field);if(!property||!('value'in property))fail();row[field]=property!.value;}
+  for(const field of fields){const property=Object.getOwnPropertyDescriptor(value,field);if(!property||!('value'in property))fail();row[field]=property!.value;}
   if(row.version!==1)fail();
   if(typeof row.sha256!=='string'||!SHA256.test(row.sha256))fail('sha256');
   if(!ORIGINAL_ENCODINGS.includes(row.encoding as OriginalEncoding))fail('encoding');
   if(typeof row.bytes!=='number'||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>originalByteLimit(String(row.encoding)))fail('bytes');
   const encoding=row.encoding as OriginalEncoding;
-  const descriptor:OriginalDescriptor={version:1,sourceId:uuid(row.sourceId),...provenance(row.name,row.relativePath),encoding,sha256:row.sha256 as string,bytes:row.bytes as number};
+  if(fields!==FIELDS&&(encoding!=='epub'||row.sharedEpub!==true))fail();
+  const descriptor:OriginalDescriptor={version:1,sourceId:uuid(row.sourceId),...provenance(row.name,row.relativePath),encoding,sha256:row.sha256 as string,bytes:row.bytes as number,...(row.sharedEpub===true?{sharedEpub:true as const}:{})};
   if((encoding==='epub'||encoding==='pdf'||encoding==='docx')&&!descriptor.name.toLowerCase().endsWith('.'+encoding))fail('name');
   if(new TextEncoder().encode(JSON.stringify(descriptor)).byteLength>MAX_ORIGINAL_DESCRIPTOR_BYTES)fail();
   return descriptor;

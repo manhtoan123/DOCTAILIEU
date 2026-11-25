@@ -7,14 +7,17 @@ export interface AiPartsControl {
  waiters?:Set<()=>void>;queue?:{priority:number;wake:()=>void}[];
  listeners?:Set<()=>void>;
 }
-export function aiQuotaFeedback(control:AiPartsControl,delay:number){
+export function aiQuotaFeedback(control:AiPartsControl,delay:number,immediate=false){
  if(control.immediate){control.throttled=true;control.waitUntil=0;control.throttledUntil=0;control.changed?.();for(const listener of control.listeners??[])listener();return;}
- control.throttled=true;control.waitUntil=Math.max(control.waitUntil,Date.now()+Math.max(0,delay));
- control.throttledUntil=Math.max(control.throttledUntil??0,control.waitUntil,Date.now()+60000);
+ control.throttled=true;
+ if(!immediate){
+  control.waitUntil=Math.max(control.waitUntil,Date.now()+Math.max(0,delay));
+  control.throttledUntil=Math.max(control.throttledUntil??0,control.waitUntil,Date.now()+60000);
+ }
  control.changed?.();for(const listener of control.listeners??[])listener();
 }
 export function wakeAiRequestQueue(control:AiPartsControl){for(const waiting of control.queue??[])waiting.wake();}
-export async function withAiRequestCapacity<T>(control:AiPartsControl,signal:AbortSignal,send:()=>Promise<T>,priority:number|(()=>number)=0,limit:AiRequestLimit=2):Promise<T>{
+export async function withAiRequestCapacity<T>(control:AiPartsControl,signal:AbortSignal,send:()=>Promise<T>,priority:number|(()=>number)=0,limit:AiRequestLimit=2,immediate=false):Promise<T>{
  const entry={get priority(){return typeof priority==='function'?priority():priority;},wake:()=>{}};
  (control.queue??=[]).push(entry);
  const remove=()=>{const index=control.queue!.indexOf(entry);if(index>=0)control.queue!.splice(index,1);};
@@ -22,7 +25,7 @@ export async function withAiRequestCapacity<T>(control:AiPartsControl,signal:Abo
  try{
   for(;;){
    if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-   const delay=control.immediate?0:control.waitUntil-Date.now();if(delay>0){await waitForAiRetry(delay,signal);continue;}
+   const delay=(immediate||control.immediate)?0:control.waitUntil-Date.now();if(delay>0){await waitForAiRetry(delay,signal);continue;}
    const first=control.queue!.reduce((best,item)=>item.priority<best.priority?item:best);
    if(first===entry&&(control.activeRequests??0)<(control.throttled?1:limit)){
     control.activeRequests=(control.activeRequests??0)+1;remove();wakeAll();break;

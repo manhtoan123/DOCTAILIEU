@@ -25,6 +25,13 @@ test('legacy to numeric, TOC position instead of heading, explicit chapter overr
 test('numeric link works on another device without local alias, and duplicate headings use positions and unknown positions do not resume a different chapter',async({page,browser})=>{
  await routes(page.context());await seed(page);await page.goto('/r/31823/1');await expect(page.locator('.prose')).toContainText('Nội dung chương 1429.');
  const context=await browser.newContext({viewport:page.viewportSize()!});try{await routes(context);const fresh=await context.newPage();await seed(fresh);await fresh.goto('/r/31823/1');await expect(fresh.locator('.prose')).toContainText('Nội dung chương 1429.');}finally{await context.close();}
+ const album='Tác giả mẫu/Series mẫu';
+ await page.evaluate(async({book,album})=>{const {db}=await import('/src/core/db.ts');await db.books.update(book,{album});},{book,album});
+ await page.goto('/r/31823/1');
+ const backToAlbum=page.getByRole('link',{name:'← Về Album',exact:true});
+ await expect(backToAlbum).toHaveAttribute('href','/phong-toi?album='+encodeURIComponent(album));
+ await backToAlbum.click();
+ await expect(page).toHaveURL(url=>url.pathname==='/phong-toi'&&url.searchParams.get('album')===album);
  await page.goto('/r/31823/9999');await expect(page.getByText('Không tìm thấy vị trí chương trong mục lục.',{exact:true})).toBeVisible();await expect(page.locator('.prose')).toHaveCount(0);
  await page.goto('/');await page.evaluate(async id=>{const {db}=await import('/src/core/db.ts');await db.chapters.update(id,{title:'Chương 1429: Trùng'});},ids[1]);await page.goto('/r/31823/1');await expect(page.locator('.prose')).toContainText('Nội dung chương 1429.');
  await page.goto(`/read/${book}/${ids[0]}`);await expect(page.locator('.prose')).toContainText('Nội dung chương 1429.');await expect(page).toHaveURL(/\/r\/31823\/1$/);

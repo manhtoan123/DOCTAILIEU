@@ -1,13 +1,44 @@
+import {useEffect,useState} from 'react';
 import type {AiChapterView} from '../../ai/types/ai-chapter-view';
 import type {SpeechState} from '../../tts/services/tts';
 interface Props {
- focusMode:boolean;canPrevious:boolean;canNext:boolean;canListen:boolean;
+ resetKey?:string;focusMode:boolean;canPrevious:boolean;canNext:boolean;canListen:boolean;
  pendingAiListen:string;speech:SpeechState;cursorResumable:boolean;nextAi:AiChapterView;aiOpen:boolean;settingsOpen:boolean;
  onPrevious:()=>void;onNext:()=>void;onStopReading:()=>void;onToggleAi:()=>void;onListen:()=>void;onToggleSettings:()=>void;
 }
 /** Display-only controls: session and player ownership stay in Reader. */
-export function ReaderFloatingTools({focusMode,canPrevious,canNext,canListen,pendingAiListen,speech,cursorResumable,nextAi,aiOpen,settingsOpen,onPrevious,onNext,onStopReading,onToggleAi,onListen,onToggleSettings}:Props){
- return <div className="floating-tools">{focusMode&&<>
+export function ReaderFloatingTools({resetKey,focusMode,canPrevious,canNext,canListen,pendingAiListen,speech,cursorResumable,nextAi,aiOpen,settingsOpen,onPrevious,onNext,onStopReading,onToggleAi,onListen,onToggleSettings}:Props){
+ const [hidden,setHidden]=useState(false);
+ const locked=aiOpen||settingsOpen;
+ useEffect(()=>{setHidden(false);},[resetKey,locked]);
+ useEffect(()=>{
+  if(locked)return;
+  let lastY=Math.max(0,window.scrollY),delta=0;
+  const ignoreUntil=performance.now()+250;
+  const onScroll=()=>{
+   const y=Math.max(0,window.scrollY);
+   const diff=y-lastY;
+   lastY=y;
+   if(performance.now()<ignoreUntil)return;
+   if(y<=40){delta=0;setHidden(false);return;}
+   if((diff>0&&delta<0)||(diff<0&&delta>0))delta=0;
+   delta+=diff;
+   if(delta>24){setHidden(true);delta=0;}
+   else if(delta<-12){setHidden(false);delta=0;}
+  };
+  window.addEventListener('scroll',onScroll,{passive:true});
+  return()=>window.removeEventListener('scroll',onScroll);
+ },[resetKey,locked]);
+ useEffect(()=>{
+  if(!hidden||locked)return;
+  const onPointerMove=(event:PointerEvent)=>{
+   if(event.pointerType!=='mouse')return;
+   if(window.innerWidth-event.clientX<=140&&window.innerHeight-event.clientY<=240)setHidden(false);
+  };
+  window.addEventListener('pointermove',onPointerMove,{passive:true});
+  return()=>window.removeEventListener('pointermove',onPointerMove);
+ },[hidden,locked]);
+ return <div className={hidden&&!locked?'floating-tools floating-tools-hidden':'floating-tools'}>{focusMode&&<>
   <button aria-label="Chương trước nhanh" disabled={!canPrevious} onClick={onPrevious}>‹</button>
   <button aria-label="Chương sau nhanh" disabled={!canNext} onClick={onNext}>›</button>
   </>}

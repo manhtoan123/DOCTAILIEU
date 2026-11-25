@@ -1,4 +1,4 @@
-import type {R2Bucket, R2ObjectBody} from '@cloudflare/workers-types';
+import type {R2Bucket} from '@cloudflare/workers-types';
 import {streamR2Body} from './r2-stream';
 import {dictionaryKinds, type DictKind} from '../src/core/domain';
 import {handleCloudDeviceAuth, type CloudDeviceEnv} from './cloud-device-auth';

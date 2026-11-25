@@ -1,17 +1,21 @@
 import {useEffect,useState} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {syncLocalBooks,listCloudBooks,downloadCloudBook,isPublicCloudLibrary,type CloudBook} from '../services/cloud-client';
-import {getCloudDeviceToken,forgetCloudDevice,buildCloudDeviceLink} from '../services/cloud-device';
+import {getCloudDeviceToken,forgetCloudDevice,buildCloudDeviceLink,connectCloudDeviceFromInput} from '../services/cloud-device';
+import {isAndroidApp} from '../../../core/runtime-origin';
+import {CloudRequestError} from '../services/cloud-sync-status';
 import {errorText} from '../../../shared/components/common';
 export default function CloudPanel({status,onSync,onRead}:{status:string;onSync:()=>Promise<void>;onRead?:(id:string)=>void}){
   const [books,setBooks]=useState<CloudBook[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const[publicMode,setPublicMode]=useState(isPublicCloudLibrary);
+  const [connectionInput,setConnectionInput]=useState('');
+  const [needsConnection,setNeedsConnection]=useState(false);
   const token=useLiveQuery(()=>getCloudDeviceToken(),[]);
   useEffect(()=>{
     let alive=true;
 
     setBusy(true);
-    void listCloudBooks().then(result=>{if(alive){setBooks(result);setPublicMode(isPublicCloudLibrary());setMessage('Đã lấy danh sách truyện trên cloud.');}}).catch(error=>{if(alive)setMessage(errorText(error));}).finally(()=>{if(alive)setBusy(false);});
+    void listCloudBooks().then(result=>{if(alive){setBooks(result);setPublicMode(isPublicCloudLibrary());setNeedsConnection(false);setMessage('Đã lấy danh sách truyện trên cloud.');}}).catch(error=>{if(alive){setNeedsConnection(error instanceof CloudRequestError&&error.kind==='access');setMessage(errorText(error));}}).finally(()=>{if(alive)setBusy(false);});
     return()=>{alive=false;};
   },[token]);
   async function refresh(){setBusy(true);try{setBooks(await listCloudBooks());setPublicMode(isPublicCloudLibrary());setMessage('Đã lấy danh sách truyện trên cloud.');}catch(error){setMessage(errorText(error));}finally{setBusy(false);}}
@@ -24,7 +28,18 @@ export default function CloudPanel({status,onSync,onRead}:{status:string;onSync:
     <p>Giới hạn: 64 MiB mỗi bản truyện và 9 GB cho kho này.</p>
     <div className="center-actions"><button disabled={busy} onClick={async()=>{setMessage('');setBusy(true);try{await onSync();}finally{setBusy(false);}}}>Đồng bộ tất cả truyện</button><button disabled={busy} onClick={()=>void refresh()}>Lấy danh sách cloud</button>
     {token&&!publicMode&&<><button disabled={busy} onClick={()=>void copyLink()}>Kết nối thiết bị khác</button><button disabled={busy} onClick={()=>void disconnect()}>Ngắt kết nối thiết bị</button></>}
-    </div><p role="status">{[message,status].filter(Boolean).join(' ')||'Chưa kết nối kho cloud.'}</p>
+    </div>{isAndroidApp&&!publicMode&&needsConnection&&<form onSubmit={async event=>{
+      event.preventDefault();
+      setBusy(true);
+      try{await connectCloudDeviceFromInput(connectionInput);setConnectionInput('');}
+      catch(error){setMessage(errorText(error));}
+      finally{setBusy(false);}
+    }}>
+      <label>Liên kết kết nối Kho chung
+        <input type="password" autoComplete="off" value={connectionInput} onChange={event=>setConnectionInput(event.target.value)}/>
+      </label>
+      <button disabled={busy||!connectionInput.trim()}>Kết nối</button>
+    </form>}<p role="status">{[message,status].filter(Boolean).join(' ')||'Chưa kết nối kho cloud.'}</p>
   </div><div className="panel">{books.map(book=><div className="restore-row" key={book.id}><span>{book.title} · {(book.bytes/1048576).toFixed(1)} MiB</span><div>{onRead&&<button disabled={busy} onClick={()=>void download(book,true)}>Đọc truyện</button>}<button disabled={busy} onClick={()=>void download(book)}>Tải về thiết bị</button></div></div>)}</div></section>;
 }
 export {syncLocalBooks};

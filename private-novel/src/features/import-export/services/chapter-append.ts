@@ -1,3 +1,4 @@
+import {syncOrigin} from '../../../core/runtime-origin';
 import {db,deleteBook,readyChapters,refreshChapterCounts} from '../../../core/db';
 import {uid,type Book,type Chapter,type SourceFile} from '../../../core/domain';
 import {importFiles,type ImportStatus} from './importer';
@@ -89,10 +90,10 @@ export function selectedAppendChapters(preview:AppendPreview,selectedIds?:readon
 }
 export async function commitTxtAppend(preview:AppendPreview,signal?:AbortSignal,selectedIds?:readonly string[]){
  check(signal);const {book,before,stageId,source}=preview,chapters=selectedAppendChapters(preview,selectedIds).map((c,i)=>({...c,bookId:book.id,order:before.at(-1)!.order+i+1}));
- const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${book.id}`))?.value as {sha256:string}|undefined;
+ const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${book.id}`))?.value as {sha256:string}|undefined;
  const {packets,manifest}=await makeAppendRecords(book.id,before,chapters,source,ack?.sha256??'0'.repeat(64),signal);
  await db.transaction('rw',[db.books,db.chapters,db.sources,db.importJobs,db.settings],async()=>{
-  check(signal);if(!same(await db.books.get(book.id),book)||!same(await readyChapters(book.id),before)||await db.settings.get(`cloud-deleted:${location.origin}:${book.id}`))throw Error('Truyện đã thay đổi; hãy chọn file để kiểm tra lại.');
+  check(signal);if(!same(await db.books.get(book.id),book)||!same(await readyChapters(book.id),before)||await db.settings.get(`cloud-deleted:${syncOrigin()}:${book.id}`))throw Error('Truyện đã thay đổi; hãy chọn file để kiểm tra lại.');
   const stage=await db.books.get(stageId),jobs=await db.importJobs.where('bookId').equals(stageId).toArray(),current=await readyChapters(stageId),currentSource=await db.sources.get(source.id);
   if(stage?.status!=='staging'||jobs.length!==1||jobs[0].phase!=='preview'||jobs[0].processedFiles!==jobs[0].totalFiles||!same(current,preview.staged)||(await db.sources.where('bookId').equals(stageId).count())!==1||!currentSource||!same(sourceIdentity(currentSource),sourceIdentity(source))||currentSource.blob.size!==source.bytes)throw Error('Bản xem trước đã thay đổi; chưa cập nhật.');
   for(const record of [...packets,manifest])await db.settings.add({key:(record.kind==='chapter-append'?APPEND_PREFIX:APPEND_PACKET_PREFIX)+book.id+':'+record.key,value:record});
@@ -129,7 +130,7 @@ const existingAppendChapter=(current:Chapter|undefined,added:Chapter)=>!!current
 /** Inside the caller's sources/books/chapters/settings transaction; all hashing precedes it. */
 export async function applyAppendRecord(record:SharedRecord,prepared:PreparedAppend){
  const value=record.value as AppendManifest,book=await db.books.get(record.bookId!);if(JSON.stringify(record)!==prepared.recordJson||book?.status!=='ready'||book.epub||!same(await readyChapters(record.bookId!),prepared.before)||!same(await db.chapters.get(prepared.anchor.id),prepared.anchor))throw Error('Truyện đã thay đổi trong lúc nối chương.');
- const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${record.bookId}`))?.value as {sha256:string}|undefined;if(ack?.sha256!==value.baseSha256)throw Error('Bản gốc đồng bộ không khớp.');
+ const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${record.bookId}`))?.value as {sha256:string}|undefined;if(ack?.sha256!==value.baseSha256)throw Error('Bản gốc đồng bộ không khớp.');
  if(prepared.anchorEdit&&!same(await db.settings.get(prepared.anchorEdit.key),prepared.anchorEdit))throw Error('Bản sửa mốc cuối đã thay đổi.');
  for(const packet of prepared.packets)if(!same((await db.settings.get(APPEND_PACKET_PREFIX+record.bookId+':'+packet.key))?.value,packet))throw Error('Phần cập nhật đã thay đổi.');
  const present=prepared.before.filter(c=>c.order>prepared.anchor.order),complete=present.length>=prepared.chapters.length&&prepared.chapters.every((c,i)=>existingAppendChapter(present[i],c));

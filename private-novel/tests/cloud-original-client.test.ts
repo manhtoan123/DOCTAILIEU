@@ -6,6 +6,8 @@ import {db,deleteBook} from '../src/core/db';
 import {CLOUD_DEVICE_TOKEN_KEY} from '../src/features/sync-cloud/services/cloud-device';
 import {downloadOriginal,listBookOriginals,syncBookOriginals} from '../src/features/sync-cloud/services/cloud-original-client';
 import type {OriginalDescriptor} from '../src/features/sync-cloud/services/cloud-original-schema';
+import {storeSharedEpub} from '../src/features/import-export/services/source-data';
+import {ORIGINAL_PART_BYTES} from '../src/features/import-export/services/original-parts';
 
 const book='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002',source='00000000-0000-4000-8000-000000000010';
 const bytes=new Uint8Array([255,254,87,0,0x2d,0x4e]);
@@ -23,6 +25,30 @@ beforeEach(async()=>{await db.delete();await db.open();vi.stubGlobal('location',
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe('original cloud standalone client',()=>{
+ it('syncs a shared EPUB owner and a second reference without sending the original twice',async()=>{
+  await seed();await seed(other);
+  const refs=[book,other].map((bookId,index)=>({bookId,id:index?other:source,name:'source.epub',relativePath:'source.epub',encoding:'epub',sha256:sha,bytes:bytes.length,blob:new Blob([bytes]),sharedEpub:true as const}));
+  await db.transaction('rw',[db.sources,db.settings],async()=>{for(const row of refs)await db.sources.add(await storeSharedEpub(row));});
+  let uploads=0;
+  vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
+   const row=path.includes(other)?refs[1]:refs[0];
+   if(init?.method==='POST'){
+    const value=JSON.parse(init.body as string);
+    expect(value).toMatchObject({sourceId:row.id,sha256:sha,sharedEpub:true});
+    return Response.json({descriptor:value,state:row.bookId===book?'pending':'ready'});
+   }
+   if(init?.method==='PUT'){
+    uploads++;expect(row.bookId).toBe(book);
+    expect(new Uint8Array(await (init.body as Blob).arrayBuffer())).toEqual(bytes);
+    return ready();
+   }
+   return empty();
+  }));
+  expect(await syncBookOriginals(book,undefined,true)).toBe(1);
+  expect(await syncBookOriginals(other,undefined,true)).toBe(1);
+  expect(await syncBookOriginals(other,undefined,true)).toBe(0);
+  expect(uploads).toBe(1);
+ });
  it('uploads byte-exact UTF16 and literal percent provenance then ACKs without mutating user rows',async()=>{
   await sourceRow();const originals=await db.sources.toArray(),names=await db.names.toArray(),books=await db.books.toArray();
   const fetch=vi.fn(async(path:string,init?:RequestInit)=>{expect(path).not.toContain('%25');expect(init?.credentials).toBe('same-origin');expect(init?.redirect).toBe('error');expect(init?.signal).toBeInstanceOf(AbortSignal);expect(new Headers(init?.headers).get('Authorization')).toBeNull();
@@ -32,6 +58,31 @@ describe('original cloud standalone client',()=>{
  });
  it('acknowledges exact remote-ready descriptor without uploading or reserving',async()=>{await sourceRow();const fetch=vi.fn(async()=>list('ready'));vi.stubGlobal('fetch',fetch);expect(await syncBookOriginals(book)).toBe(1);expect(fetch).toHaveBeenCalledTimes(1);expect(await db.settings.get(ack)).toBeDefined();});
  it('reservation-ready exact descriptor also skips body upload',async()=>{await sourceRow();const fetch=vi.fn(async(_path:string,init?:RequestInit)=>init?.method?Response.json({descriptor,state:'ready'}):empty());vi.stubGlobal('fetch',fetch);expect(await syncBookOriginals(book)).toBe(1);expect(fetch).toHaveBeenCalledTimes(2);});
+ it('resumes from multipart receipts and only ACKs after the SHA-256 checkpoints finish',async()=>{
+  await sourceRow();
+  const base=new Uint8Array(ORIGINAL_PART_BYTES).fill(37),tail=new Uint8Array([55]);
+  const checksum=createHash('sha256').update(base).update(base).update(base).update(tail).digest('hex');
+  const size=3*base.length+tail.length;
+  await db.sources.update(source,{name:'large.epub',relativePath:'large.epub',encoding:'epub',blob:new Blob([base,base,base,tail]),bytes:size,sha256:checksum});
+  const key=`cloud-original-uploaded:https://example.test:${book}:${source}:${checksum}`;
+  const expiresAt=Date.now()+600_000,status=vi.fn();let verification=0;
+  const etagParts=[base,base,base,tail].map((part,index)=>({part:index+1,bytes:part.length,sha256:createHash('sha256').update(part).digest('hex'),etag:`part-${index+1}`}));
+  const fetch=vi.fn(async(path:string,init?:RequestInit)=>{
+   if(path.endsWith('/multipart/complete')){
+    expect(await db.settings.get(key)).toBeUndefined();
+    if(++verification<=2)return Response.json({verifiedBytes:verification*524288,totalBytes:size},{status:202});
+    return Response.json({sourceId:source,sha256:checksum,state:'ready'});
+   }
+   if(path.endsWith('/multipart'))return Response.json(init?.method?{expiresAt}:{expiresAt,parts:etagParts});
+   if(init?.method==='POST')return Response.json({descriptor:JSON.parse(init.body as string),state:'pending'});
+   expect(init?.method).toBeUndefined();return empty();
+  });
+  vi.stubGlobal('fetch',fetch);
+  expect(await syncBookOriginals(book,status,false,undefined,{token:undefined,multipart:true})).toBe(1);
+  expect(fetch.mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);
+  expect(status).toHaveBeenCalledWith(expect.stringContaining('SHA-256'),{confirmedBytes:1048576,totalBytes:size});
+  expect(await db.settings.get(key)).toBeDefined();
+ });
  it('hashes a source larger than one chunk without reading the whole Blob arrayBuffer',async()=>{
   await sourceRow();const large=new Uint8Array(2*1024*1024+17).fill(97),largeSha=createHash('sha256').update(large).digest('hex');await db.sources.update(source,{blob:new Blob([large]),bytes:large.length,sha256:largeSha});let largest=0;
   const originalArrayBuffer=Blob.prototype.arrayBuffer;vi.spyOn(Blob.prototype,'arrayBuffer').mockImplementation(function(this:Blob){largest=Math.max(largest,this.size);return originalArrayBuffer.call(this);});
@@ -62,6 +113,19 @@ describe('original cloud standalone client',()=>{
   expect(await db.settings.get(ack)).toBeDefined();
  });
  it.each([401,409,410,503,507])('keeps local bytes and exposes sanitized HTTP %i error',async status=>{await sourceRow();vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error:'PRIVATE_SERVER_SECRET'},{status})));await expect(syncBookOriginals(book)).rejects.toThrow();expect(await db.settings.get(ack)).toBeUndefined();expect(new Uint8Array(await (await db.sources.get(source))!.blob.arrayBuffer())).toEqual(bytes);});
+ it('surfaces Retry-After wait hint for 409 original_completing',async()=>{
+  await sourceRow();
+  vi.stubGlobal('fetch',vi.fn(async(_path:string,init?:RequestInit)=>{
+   if(!init?.method)return empty();
+   if(init.method==='POST')return reserve();
+   return Response.json({error:'original_completing'},{status:409,headers:{'Retry-After':'45'}});
+  }));
+  await expect(syncBookOriginals(book)).rejects.toMatchObject({
+   kind:'temporary',
+   retryAfterMs:45_000,
+   message:'Kho đang hoàn tất tệp gốc. Thử lại sau khoảng 45 giây.',
+  });
+ });
  it('retries whole file after HTTP failure without false ACK',async()=>{
   await sourceRow();let calls=0;vi.stubGlobal('fetch',vi.fn(async(_path:string,init?:RequestInit)=>!init?.method?empty():init.method==='POST'?reserve():++calls===1?Response.json({error:'failure'},{status:500}):ready()));await expect(syncBookOriginals(book)).rejects.toThrow();expect(await db.settings.get(ack)).toBeUndefined();expect(await syncBookOriginals(book)).toBe(1);expect(calls).toBe(2);
  });

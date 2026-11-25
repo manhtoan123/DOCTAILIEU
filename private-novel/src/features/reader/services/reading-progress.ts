@@ -1,3 +1,4 @@
+import {syncOrigin} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
 import type {Chapter,Progress} from '../../../core/domain';
 import type {AiReadingSource} from '../../ai/services/ai-reading';
@@ -16,7 +17,7 @@ export async function saveAiReadingProgress(source:AiReadingSource,isCurrent:()=
  return db.transaction('rw',[db.books,db.chapters,db.progress,db.settings],async()=>{
   const book=await db.books.get(source.bookId),chapter=await db.chapters.get(source.id),old=await db.progress.get(source.bookId);
   if(isHiddenChapter(book,source.id)||!isCurrent()||book?.status!=='ready'||!chapter||chapter.bookId!==source.bookId||chapter.revision!==source.revision||chapter.text!==source.text)return false;
-  if(typeof location!=='undefined'&&await db.settings.get(`cloud-deleted:${location.origin}:${source.bookId}`))return false;
+  if(typeof location!=='undefined'&&await db.settings.get(`cloud-deleted:${syncOrigin()}:${source.bookId}`))return false;
   // Keep the saved translated position until the complete render can restore it.
   if(old?.reading&&old.mode==='ai'&&old.chapterId===source.id&&matchesReadingProgress(old,chapter))return false;
   if(!isCurrent())return false;
@@ -29,18 +30,20 @@ export async function saveReadingProgress(progress:Progress,isCurrent:()=>boolea
  return db.transaction('rw',[db.books,db.chapters,db.progress,db.settings],async()=>{
   const book=await db.books.get(progress.bookId),chapter=await db.chapters.get(progress.chapterId),old=await db.progress.get(progress.bookId);
   if(!isCurrent()||isHiddenChapter(book,progress.chapterId)||book?.status!=='ready'||!matchesReadingProgress(actual,chapter)||!Number.isSafeInteger(progress.updatedAt)||progress.updatedAt<0)return false;
-  if(typeof location!=='undefined'&&await db.settings.get(`cloud-deleted:${location.origin}:${progress.bookId}`))return false;
+  if(typeof location!=='undefined'&&await db.settings.get(`cloud-deleted:${syncOrigin()}:${progress.bookId}`))return false;
   if(old?.reading&&old.updatedAt>progress.updatedAt||!isCurrent())return false;
   await db.progress.put(actual);return true;
  });
 }
-/** Legacy AI completions cannot replace actual reading; chapter order is irrelevant. */
-export async function chooseAiReadingProgress(local:Progress,remote:Progress):Promise<'local'|'remote'|undefined>{
- if(local.bookId!==remote.bookId||local.mode!=='ai'&&remote.mode!=='ai')return;
+/** Actual reading bookmarks converge by recency across RAW, Convert, and AI; legacy/invalid/tie remain manual conflicts. */
+export async function chooseReadingProgress(local:Progress,remote:Progress):Promise<'local'|'remote'|undefined>{
+ if(local.bookId!==remote.bookId)return;
  const left=await db.chapters.get(local.chapterId),right=await db.chapters.get(remote.chapterId),book=await db.books.get(local.bookId);
  if(isHiddenChapter(book,local.chapterId)||isHiddenChapter(book,remote.chapterId)||!matchesReadingProgress(local,left)||!matchesReadingProgress(remote,right))return;
- if(local.reading&&remote.mode==='ai'&&!remote.reading)return 'local';
- if(remote.reading&&local.mode==='ai'&&!local.reading)return 'remote';
+ if(local.reading&&!remote.reading)return 'local';
+ if(remote.reading&&!local.reading)return 'remote';
+ if(!local.reading&&!remote.reading&&local.mode!=='ai'&&remote.mode!=='ai')return;
  if(local.updatedAt!==remote.updatedAt)return local.updatedAt>remote.updatedAt?'local':'remote';
  if(local.chapterId===remote.chapterId&&local.paragraph===remote.paragraph&&local.offset===remote.offset&&local.mode===remote.mode)return 'local';
 }
+export const chooseAiReadingProgress=chooseReadingProgress;

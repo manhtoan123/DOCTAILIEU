@@ -3,14 +3,22 @@ import {ttsVoiceIds} from '../../../shared/constants/capcut-voices';
 import {validateSharedImage} from './shared-image-schema';
 import {validateEpubLayout} from '../../import-export/services/epub-layout-schema';
 import {validatePromptSettings} from '../../ai/prompt/prompt-schema';
+import {AI_MODELS} from '../../ai/types/ai-models';
 import {validateAppendValue} from '../../import-export/services/chapter-append-schema';
 import {validateChapterState} from './chapter-state-schema';
 import {parseAlbumNameKey} from '../../names-convert/services/album-name-schema';
+import {formatNameList,parseNameEntry} from '../../names-convert/services/name-format';
+import {validateAlbumAvatar,validateAlbumLinks} from '../../library/services/album-links';
 
 export const SHARED_STATE_MAX_ROW_BYTES=900*1024;
 export const SHARED_STATE_MAX_BYTES=64*1024*1024;
 export const SHARED_STATE_MAX_ROWS=60000;
-export const sharedKinds=['name','album-name','convert-name','common-name','book','ai-settings','reader','reader-options','progress','tts-cursor','albums','chapter','dictionary','chapter-append-packet','chapter-append','chapter-state'] as const;
+export const aiToolSettingKeys=['name-discovery-prompt','convert-polish-prompt','convert-polish-options','word-lookup-settings'] as const;
+export type AiToolSettingKey=typeof aiToolSettingKeys[number];
+const aiQualityOrder=['gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemini-2.5-flash','qwen/qwen3.8-27b','gemini-3.5-flash-lite','gemma-4-26b-a4b-it','gemini-3-flash-preview'] as const;
+const aiAllowedModels=new Set<string>(AI_MODELS.map(({id})=>id));
+const aiDefaultFallbackOrder=[...aiQualityOrder,...AI_MODELS.map(({id})=>id).filter(id=>!(aiQualityOrder as readonly string[]).includes(id))];
+export const sharedKinds=['name','album-name','convert-name','convert-name-ai-keys','common-name','name-pack','local-vietphrase','book','ai-settings','ai-fallback','ai-tool-settings','reader','reader-options','progress','tts-cursor','albums','chapter','dictionary','chapter-append-packet','chapter-append','chapter-state'] as const;
 export type SharedKind=typeof sharedKinds[number];
 export interface SharedRecord {kind:SharedKind;bookId?:string;key:string;value:unknown}
 function invalid():never{throw new Error('Dữ liệu đồng bộ không hợp lệ; bản trên máy được giữ.');}
@@ -29,9 +37,11 @@ function validateRecord(value:unknown,descriptorOnly:boolean):SharedRecord{
  const bookId=input.bookId===undefined?undefined:string(input.bookId,200),key=string(input.key,kind==='album-name'?800:300,true);
  const bookKinds=['name','book','progress','tts-cursor','chapter','chapter-append-packet','chapter-append','chapter-state'];
  if(bookKinds.includes(kind)&&!bookId||!bookKinds.includes(kind)&&kind!=='ai-settings'&&bookId)invalid();
- if(!['name','album-name','convert-name','common-name','chapter','dictionary','chapter-append-packet','chapter-append'].includes(kind)&&key!=='')invalid();
+ if(!['name','album-name','convert-name','common-name','name-pack','ai-tool-settings','chapter','dictionary','chapter-append-packet','chapter-append'].includes(kind)&&key!=='')invalid();
  if(kind==='album-name')parseAlbumNameKey(key);
  if(['name','convert-name','common-name'].includes(kind)&&(!key.trim()||key.length>256||/[\r\n=]/.test(key)))invalid();
+ if(kind==='name-pack'&&(!key.trim()||key.length>200||/[\r\n]/.test(key)))invalid();
+ if(kind==='ai-tool-settings')enumValue(key,aiToolSettingKeys);
  if(kind==='chapter'&&!key.trim())invalid();
  if(kind==='dictionary')enumValue(key,['vp','names','names2','hanviet','rules','chapter','number','pronouns','blacklist','english']);
  const record:SharedRecord={kind,...(bookId?{bookId}:{}),key,value:null};
@@ -41,20 +51,80 @@ function validateRecord(value:unknown,descriptorOnly:boolean):SharedRecord{
  if(kind==='chapter-state')record.value=validateChapterState(input.value);
  else if(kind==='chapter-append'||kind==='chapter-append-packet')record.value=validateAppendValue(kind,bookId!,key,input.value);
  else if(['name','album-name','convert-name','common-name'].includes(kind))record.value=nameValue(input.value,kind!=='common-name');
- else if(kind==='book'){const v=object(input.value);record.value={title:string(v.title,BOOK_METADATA_MAX_CHARS),author:string(v.author,BOOK_METADATA_MAX_CHARS,true),...(v.displayTitle===undefined?{}:{displayTitle:string(v.displayTitle,BOOK_METADATA_MAX_CHARS)}),...(v.cover===undefined?{}:{cover:validateSharedImage(v.cover)}),...(v.album===undefined?{}:{album:album(v.album)})};}
+ else if(kind==='name-pack'){
+  const v=object(input.value),id=string(v.id,200),title=string(v.title,120).trim();
+  if(id!==key||/[\r\n]/.test(id)||!title||title!==v.title||/[\r\n]/.test(title)||typeof v.content!=='string'||v.content.length>2*1048576||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v.content))invalid();
+  const entries=new Map<string,string>();
+  if(v.content){
+   for(const line of v.content.split(/\r?\n/)){
+    const entry=parseNameEntry(line);
+    if(!entry||entry[0].length>256||entry[1].length>4096||/[\r\n=]/.test(entry[0])||/[\r\n]/.test(entry[1]))invalid();
+    entries.set(entry[0],entry[1]);
+   }
+  }
+  const normalized=entries.size?formatNameList([...entries].map(([k,val])=>({key:k,value:val}))):'';
+  if(v.content!==normalized)invalid();
+  record.value={id,title,content:normalized,updatedAt:number(v.updatedAt,0)};
+ }else if(kind==='local-vietphrase'){
+  const v=object(input.value);if(!Array.isArray(v.entries)||!v.entries.length||v.entries.length>4096)invalid();
+  const keys=new Set<string>(),entries:{key:string;value:string}[]=[];let size=-1;
+  for(const item of v.entries){
+   const row=object(item),k=string(row.key,256),val=string(row.value,2048);
+   if(val!==val.trim()||!/^\p{Script=Han}+$/u.test(k)||/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(val)||/^\[i\]/i.test(val)||!/[^\s/;]/u.test(val)||keys.has(k))invalid();
+   keys.add(k);size+=k.length+val.length+2;if(size>64000)invalid();entries.push({key:k,value:val});
+  }
+  record.value={entries};
+ }else if(kind==='convert-name-ai-keys'){
+  if(!Array.isArray(input.value)||input.value.length>4096)invalid();
+  const keys=new Set<string>(),result:string[]=[];
+  for(const item of input.value){
+   const k=string(item,256);if(k!==k.trim()||/[\r\n=]/.test(k)||keys.has(k))invalid();
+   keys.add(k);result.push(k);
+  }
+  record.value=result;
+ }else if(kind==='ai-fallback'){
+  const v=object(input.value);
+  if(!Array.isArray(v.order)||!Array.isArray(v.enabled)||!v.order.length||!v.enabled.length||new Set(v.order).size!==v.order.length||new Set(v.enabled).size!==v.enabled.length)invalid();
+  if(v.order.some(id=>typeof id!=='string'||!aiAllowedModels.has(id))||v.enabled.some(id=>typeof id!=='string'||!aiAllowedModels.has(id)))invalid();
+  const order=[...new Set([...(v.order as string[]),...aiDefaultFallbackOrder])];
+  const enabled=order.filter(id=>(v.enabled as string[]).includes(id));
+  if(!enabled.length||enabled.length!==v.enabled.length)invalid();
+  record.value={order,enabled};
+ }else if(kind==='ai-tool-settings'){
+  if(key==='name-discovery-prompt')record.value=string(input.value,8000);
+  else if(key==='convert-polish-prompt')record.value=string(input.value,16000);
+  else if(key==='word-lookup-settings'){
+   const v=object(input.value);
+   if(typeof v.includeContext!=='boolean')invalid();
+   record.value={target:enumValue(v.target,['google-ai','gemini-web']),googleTemplate:string(v.googleTemplate,8000),geminiTemplate:string(v.geminiTemplate,8000),includeContext:v.includeContext};
+  }else{const v=object(input.value);if(typeof v.splitParts!=='boolean')invalid();record.value={splitParts:v.splitParts};}
+ }else if(kind==='book'){const v=object(input.value);record.value={title:string(v.title,BOOK_METADATA_MAX_CHARS),author:string(v.author,BOOK_METADATA_MAX_CHARS,true),...(v.displayTitle===undefined?{}:{displayTitle:string(v.displayTitle,BOOK_METADATA_MAX_CHARS)}),...(v.cover===undefined?{}:{cover:validateSharedImage(v.cover)}),...(v.album===undefined?{}:{album:album(v.album)})};}
  else if(kind==='ai-settings'){
   const v=object(input.value),settings=validatePromptSettings(v);
   record.value={...settings,...(v.chosenProfileId===undefined?{}:{chosenProfileId:string(v.chosenProfileId,300),chosenProfileSettings:validatePromptSettings(v.chosenProfileSettings)})};
  }else if(kind==='reader'){
-  const v=object(input.value);record.value={...(v.libraryBackground===undefined?{}:{libraryBackground:v.libraryBackground===null?null:validateSharedImage(v.libraryBackground)}),theme:enumValue(v.theme,['light','sepia','dark','gray']),font:enumValue(v.font,['serif','sans','arial','tahoma','times','palatino']),fontSize:number(v.fontSize,8,100),lineHeight:number(v.lineHeight,0.5,5,false),width:number(v.width,200,3000),voiceId:enumValue(v.voiceId,ttsVoiceIds),ttsRate:number(v.ttsRate,0.5,5,false),ttsPitch:number(v.ttsPitch,0.5,2,false),ttsFlex:number(v.ttsFlex,0,1,false),highlightColor:string(v.highlightColor,100),background:string(v.background??'',100,true),textColor:string(v.textColor??'',100,true),align:enumValue(v.align??'left',['left','center','right','justify']),textShadow:v.textShadow===true,...(v.defaultMode===undefined?{}:{defaultMode:enumValue(v.defaultMode,['raw','convert'])})};
+  const v=object(input.value);record.value={...(v.libraryBackground===undefined?{}:{libraryBackground:v.libraryBackground===null?null:validateSharedImage(v.libraryBackground)}),theme:enumValue(v.theme,['light','sepia','dark','gray']),font:enumValue(v.font,['serif','sans','arial','tahoma','times','palatino','literata','lora']),fontSize:number(v.fontSize,8,100),lineHeight:number(v.lineHeight,0.5,5,false),width:number(v.width,200,3000),voiceId:enumValue(v.voiceId,ttsVoiceIds),ttsRate:number(v.ttsRate,0.5,5,false),ttsPitch:number(v.ttsPitch,0.5,2,false),ttsFlex:number(v.ttsFlex,0,1,false),...(v.ttsVolumeBoost===undefined?{}:{ttsVolumeBoost:number(v.ttsVolumeBoost,1,3,false)}),highlightColor:string(v.highlightColor,100),background:string(v.background??'',100,true),textColor:string(v.textColor??'',100,true),align:enumValue(v.align??'left',['left','center','right','justify']),textShadow:v.textShadow===true,...(v.defaultMode===undefined?{}:{defaultMode:enumValue(v.defaultMode,['raw','convert'])})};
  }else if(kind==='reader-options'){
-  const v=object(input.value);if(typeof v.preloadAi!=='boolean'||typeof v.autoNext!=='boolean')invalid();record.value={preloadAi:v.preloadAi,autoNext:v.autoNext};
+  const v=object(input.value);if(typeof v.preloadAi!=='boolean'||typeof v.autoNext!=='boolean')invalid();
+  let aiBufferTier:Record<string,unknown>|undefined;
+  if(v.aiBufferTier!==undefined){
+   const t=object(v.aiBufferTier);
+   if(typeof t.enabled!=='boolean'||typeof t.high!=='string'||!aiAllowedModels.has(t.high)||typeof t.mid!=='string'||!aiAllowedModels.has(t.mid)||typeof t.fast!=='string'||!aiAllowedModels.has(t.fast))invalid();
+   aiBufferTier={enabled:t.enabled,high:t.high,mid:t.mid,fast:t.fast};
+  }
+  record.value={preloadAi:v.preloadAi,autoNext:v.autoNext,...(v.preloadAiCount===undefined?{}:{preloadAiCount:number(v.preloadAiCount,1,3)}),...(aiBufferTier?{aiBufferTier}:{})};
  }else if(kind==='progress'){
   const v=object(input.value);if(v.reading!==undefined&&v.reading!==true||v.mode!==undefined&&(v.mode!=='ai'||v.offset!==0||(!v.reading&&v.paragraph!==0)))invalid();record.value={bookId,chapterId:string(v.chapterId,200),paragraph:number(v.paragraph,0,v.mode==='ai'?512000:Number.MAX_SAFE_INTEGER),offset:number(v.offset,0),revision:number(v.revision,1),updatedAt:number(v.updatedAt,0),...(v.mode==='ai'?{mode:'ai'}:{}),...(v.reading===true?{reading:true}:{})};
  }else if(kind==='tts-cursor'){
   const v=object(input.value);if(v.version!==1)invalid();record.value={version:1,bookId,chapterId:string(v.chapterId,200),mode:enumValue(v.mode,['raw','convert','ai']),revision:number(v.revision,1),sourceHash:hash(v.sourceHash),semanticHash:hash(v.semanticHash),renderedHash:hash(v.renderedHash),voiceId:enumValue(v.voiceId,ttsVoiceIds),rate:number(v.rate,0.5,5,false),offset:number(v.offset,0),audioTime:number(v.audioTime,0,86400,false),...(v.grouping===undefined?{}:{grouping:enumValue(v.grouping,['natural','sentence'])}),updatedAt:number(v.updatedAt,0)};
  }else if(kind==='albums'){
-  const v=object(input.value);if(v.version!==1||!Array.isArray(v.albums)||v.albums.length>1000)invalid();const albums=v.albums.map(a=>{const row=object(a);return {id:string(row.id,200),name:album(string(row.name,120))!,updatedAt:number(row.updatedAt,0)};});if(new Set(albums.map(a=>a.id)).size!==albums.length||new Set(albums.map(a=>a.name)).size!==albums.length)invalid();record.value={version:1,albums};
+  const v=object(input.value);if(v.version!==1||!Array.isArray(v.albums)||v.albums.length>1000)invalid();
+  const albums=v.albums.map(a=>{
+   const row=object(a),links=row.links===undefined?undefined:validateAlbumLinks(row.links);
+   const avatar=row.avatar===undefined?undefined:validateAlbumAvatar(row.avatar,links??[]);
+   return {id:string(row.id,200),name:album(string(row.name,120))!,updatedAt:number(row.updatedAt,0),...(links?{links}:{}),...(avatar?{avatar}:{})};
+  });
+  if(new Set(albums.map(a=>a.id)).size!==albums.length||new Set(albums.map(a=>a.name)).size!==albums.length)invalid();record.value={version:1,albums};
  }else if(kind==='chapter'){
   const v=object(input.value);if(!key.trim()||!Array.isArray(v.chapters)||!v.chapters.length||v.chapters.length>128)invalid();
   const chapters=v.chapters.map(c=>{const row=object(c),epub=row.epub===undefined?undefined:validateEpubLayout(row.epub);if(epub&&row.text!==epub.nodes.join('\n'))invalid();return {id:string(row.id,200),bookId,order:number(row.order,0,Number.MAX_SAFE_INTEGER,false),title:string(row.title,1000,true),text:string(row.text,128000,true),revision:number(row.revision,1),sourceId:'',...(row.displayTitle===undefined?{}:{displayTitle:string(row.displayTitle,1000)}),...(epub?{epub}:{})};});

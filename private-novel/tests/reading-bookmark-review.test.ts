@@ -88,14 +88,17 @@ describe('independent bookmark wire format and merge policy',()=>{
   expect(await chooseAiReadingProgress(actual(0,1,13),legacy(2,999999))).toBe('local');
   expect(await chooseAiReadingProgress(legacy(2,999999),actual(0,1,13))).toBe('remote');
  });
- it('uses recency between actual bookmarks and preserves conflicts for ties, raw/raw and invalid references',async()=>{
+ it('uses recency between actual bookmarks across RAW/Convert/AI and preserves conflicts for ties, legacy raw/raw and invalid references',async()=>{
   expect(await chooseAiReadingProgress(actual(2,10),actual(0,20,9))).toBe('remote');
   expect(await chooseAiReadingProgress(actual(0,20,9),actual(2,10))).toBe('local');
   expect(await chooseAiReadingProgress(actual(0,10),actual(2,20,0,false))).toBe('remote');
   expect(await chooseAiReadingProgress(actual(0,20,0,false),actual(2,10))).toBe('local');
+  expect(await chooseAiReadingProgress(actual(0,10,0,false),actual(2,20,0,false))).toBe('remote');
+  expect(await chooseAiReadingProgress(actual(2,20,0,false),actual(0,10,0,false))).toBe('local');
   expect(await chooseAiReadingProgress(actual(0,20),actual(2,20))).toBeUndefined();
   expect(await chooseAiReadingProgress(actual(0,20),actual(0,20,1))).toBeUndefined();
-  expect(await chooseAiReadingProgress(actual(0,10,0,false),actual(2,20,0,false))).toBeUndefined();
+  const {reading:_l,...legacyRaw1}=actual(0,10,0,false),{reading:_r,...legacyRaw2}=actual(2,20,0,false);
+  expect(await chooseAiReadingProgress(legacyRaw1,legacyRaw2)).toBeUndefined();
   expect(await chooseAiReadingProgress(actual(),{...actual(1),revision:2})).toBeUndefined();
   await db.books.update(bookId,{hiddenChapterIds:[chapters[1].id]});
   expect(await chooseAiReadingProgress(actual(),actual(1))).toBeUndefined();

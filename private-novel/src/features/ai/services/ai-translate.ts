@@ -1,3 +1,4 @@
+import {apiUrl} from '../../../core/runtime-origin';
 import {AI_LOG_CONTEXT_HEADER,AI_LOG_CONTEXT_MAX_BYTES,type AiLogRequestContext} from '../../../shared/types/ai-log';
 import {supportsAiLogV2} from './ai-log-client';
 /**
@@ -7,7 +8,7 @@ import {supportsAiLogV2} from './ai-log-client';
 import { DEFAULT_AI_MODEL, normalizeAiModel } from '../types/ai-models';
 import {nameSourceKey,parseNameValue} from '../../names-convert/services/name-images';
 import {validContinuation,aiUserPromptPreview,hybridTemplateValid,type AiContinuation} from './ai-hybrid-prompt';
-import {AI_STREAM_TYPE,aiFirstAnswerMs,AI_STREAM_IDLE_MS,AI_STREAM_TOTAL_MS,AI_STREAM_CLIENT_GRACE_MS,type AiStreamLease} from './ai-stream-protocol';
+import {AI_STREAM_TYPE,aiFirstAnswerMs,AI_STREAM_IDLE_MS,AI_STREAM_TOTAL_MS,AI_STREAM_CLIENT_GRACE_MS} from './ai-stream-protocol';
 import {readAiStreamResponse} from './ai-stream-client';
 import {readExecutionHeader,readUsageHeader,type AiExecution} from './ai-execution';
 import {readAiHanRepair} from './ai-han-repair';
@@ -199,7 +200,7 @@ async function translateResponse(req: AiTranslateClientRequest, signal: AbortSig
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
   let res: Response;
   const {reportFreeKeys,polishOutput,...body}=req;
-  try { res = await fetch('/api/ai/translate', {
+  try { res = await fetch(apiUrl('/api/ai/translate'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json','Accept':AI_STREAM_TYPE,...aiLogRequestHeaders(logContext),...(reportFreeKeys?{'X-AI-Free-Keys':'1'}:{}),...(onText?{'X-AI-Preview':'1'}:{}),...(immediate?{'X-AI-Immediate':'1'}:{}),...(immediate&&Number.isSafeInteger(avoidKeySlot)&&avoidKeySlot!>=1&&avoidKeySlot!<=32?{'X-AI-Avoid-Key-Slot':String(avoidKeySlot)}:{}) },
     body: JSON.stringify(body),

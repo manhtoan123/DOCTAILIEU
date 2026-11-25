@@ -21,7 +21,7 @@
 
 - Lần theo luồng người dùng tới code và test hiện có. Ưu tiên component, hàm và mẫu đã kiểm chứng. Kiểm nguyên nhân trước khi dùng lại một đoạn vá tạm.
 - Tra [bản đồ nhập, chia và xuất chương](private-novel/docs/DOCUMENT-CHAPTER-REUSE.md) hoặc [bản đồ thao tác thư viện](private-novel/docs/LIBRARY-ACTION-REUSE.md) theo phạm vi. Cập nhật bản đồ khi đổi phần dùng chung hoặc thêm điểm gọi, ghi rõ màn hình, component và hàm.
-- Trước khi làm tính năng hoặc cải tiến, xem nguồn mã mở liên quan, ưu tiên repo chính chủ, tài liệu và mã thật. Chỉ áp dụng phần tương thích với repo và phạm vi đã duyệt. Ghi ngắn khi thiếu nguồn phù hợp hoặc không truy cập được. Nguồn tham khảo không phải bằng chứng nghiệm thu hay quyền thêm dependency, provider hoặc hạ tầng.
+- Trước khi làm tính năng hoặc cải tiến, xem nguồn mã mở liên quan, ưu tiên repo chính chủ, tài liệu và mã thật. Chỉ áp dụng phần tương thích với repo và phạm vi đã duyệt. Ghi ngắn khi thiếu nguồn phù hợp hoặc không truy cập được. Nguồn tham khảo không phải bằng chứng nghiệm thu hay quyền thêm dependency, provider hoặc hạ tầng. Với thiết kế và tinh chỉnh Thư phòng, tra [nguồn skill tham khảo](private-novel/docs/SKILLS-REFERENCE.md) theo ưu tiên Matt Pocock → Impeccable → Vercel (thêm Taste Skill khi cần hướng thiết kế mới).
 - Khi sửa lỗi có nguy cơ lặp lại, ưu tiên sửa ở nguyên nhân và dùng test sẵn có, kiểu dữ liệu hoặc validation hiện có để kiểm chứng trong phạm vi. Chỉ thêm test khi được yêu cầu hoặc cần giữ một ca hồi quy cụ thể chưa có kiểm tra tương đương. Dành file luật cho ràng buộc dùng chung và quyết định đã chốt.
 
 ## Model, agent và review
@@ -44,10 +44,10 @@ Xác định thao tác, kết quả quan sát được và phạm vi trước kh
 
 - Chạy kiểm tra tập trung, typecheck hoặc build trước full suite và xử lý lỗi kiểm tra rẻ trước. Chạy lượt nặng tuần tự. Sau khi sửa, chỉ chạy lại lượt đạt nếu code ảnh hưởng hoặc còn nghi vấn về điều kiện cần bảo toàn. Dùng `--repeat-each=3` riêng cho ca flaky, race hoặc cancellation.
 - HTTP/Worker/gateway cần kiểm request và response qua runtime bị thay đổi. Smoke online dùng dữ liệu tổng hợp, cô lập cloud. Không dùng dữ liệu người dùng làm fixture hay âm thầm ghi dữ liệu thật.
-- Chạy từ `private-novel/` qua npm để mỗi lượt có temp riêng và runner dọn khi kết thúc. Windows dùng đường dẫn ngắn dưới `.dsh-tmp/t`. Xem [cách xử lý lượt bị ngắt](private-novel/scripts/README.md).
+- Chạy từ `private-novel/` qua npm để mỗi lượt có temp riêng và runner dọn khi kết thúc. Windows dùng đường dẫn ngắn dưới `.dsh-tmp/t` (đặt `TEMP`/`TMP` vào `.dsh-tmp/t` khi chạy `build` nếu gặp lỗi quyền esbuild). Xem [cách xử lý lượt bị ngắt và E2E nhanh](private-novel/scripts/README.md).
   - Unit: `npm.cmd test -- tests/<file>.test.ts`. Khi cần watch: `npm.cmd run test:watch`.
   - Build: `npm.cmd run build`.
-  - E2E: `npm.cmd run test:e2e -- e2e/<spec>.spec.ts --workers=4 --reporter=line`.
+  - E2E: `npm.cmd run test:e2e -- e2e/<spec>.spec.ts --workers=4 --reporter=line`. Trên Windows/OneDrive, dùng Vite config tạm trong `.dsh-tmp/` tắt `server.watch` (và bỏ `pdfAssets()` khi không kiểm PDF) hoặc chạy trên `vite preview`; chạy đúng ca `-g "<tên ca>" --project=chromium` trước (~15–30s) để bắt lỗi locator sớm rồi mới chạy đủ spec cùng `android-layout`.
 - Giữ log lỗi. Bug đã biết dùng `it.fails` với điều kiện đúng và đối chiếu điều kiện khi unexpected pass trước khi bỏ `fails`.
 - Thay đổi app mặc định deploy sau khi kiểm tra đạt, rồi xác minh production bằng dữ liệu tổng hợp cô lập cloud. Tuân theo yêu cầu hoãn deploy. Việc chỉ sửa tài liệu dừng ở kiểm tra tài liệu.
 - Báo kết quả theo bằng chứng nghiệm thu. Với UI có thể dùng ảnh đúng luồng khi cần. Nêu rõ phần đã kiểm qua unit, build, runtime hoặc production và giới hạn thực tế, ví dụ Android mô phỏng, upstream AI giả lập hoặc dữ liệu thật chưa được xác minh.

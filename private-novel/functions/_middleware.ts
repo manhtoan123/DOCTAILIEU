@@ -1,6 +1,7 @@
 import {handleAuth,secure,type Env} from '../server/auth';
+import {withAndroidAppCors,type AndroidAppApiEnv} from '../server/android-app-api';
 import type {PagesFunction,Fetcher} from '@cloudflare/workers-types';
-export const onRequest:PagesFunction<Env & {CLOUD_ACCESS_TOKEN_HASH?:string;PUBLIC_LIBRARY?:string;ASSETS?:Fetcher;CONVERT_SERVER_ORIGIN?:string}>=async context=>{
+export const onRequest:PagesFunction<Env & AndroidAppApiEnv & {CLOUD_ACCESS_TOKEN_HASH?:string;PUBLIC_LIBRARY?:string;ASSETS?:Fetcher;CONVERT_SERVER_ORIGIN?:string}>=context=>withAndroidAppCors(context.request,context.env,async()=>{
   const next=async()=>{
     const response=await context.next();
     // Reader URLs are client routes. Pages Functions may otherwise return an
@@ -17,4 +18,4 @@ export const onRequest:PagesFunction<Env & {CLOUD_ACCESS_TOKEN_HASH?:string;PUBL
   }
   const response=await handleAuth(context.request,context.env,next);
   return context.env.CONVERT_SERVER_ORIGIN?secure(response,context.env.CONVERT_SERVER_ORIGIN):response;
-};
+});

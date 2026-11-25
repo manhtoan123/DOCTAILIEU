@@ -53,6 +53,41 @@ async function upload(value:OriginalDescriptor,actual=value.bytes,fixture=''){
 }
 const key=(v:OriginalDescriptor)=>`originals/v1/${book}/${v.sourceId}/${v.sha256}.bin`;
 describe('candidate originals actual workerd R2 and D1',()=>{
+  it('shares one verified EPUB across books and cleans it only after the last reference',async()=>{
+    const db=await runtime.getD1Database('DB'),bucket=await runtime.getR2Bucket('LIBRARY_BUCKET');
+    const books=[source(981),source(982),source(983)];
+    for(const id of books)await db.prepare("INSERT INTO cloud_books(id,title,sha256,bytes,state,object_key,updated_at) VALUES(?,'Synthetic EPUB',?,1,'ready',?,1)").bind(id,'a'.repeat(64),`books/v1/${id}/snapshot.json`).run();
+    const budget=()=>db.prepare('SELECT used_bytes FROM cloud_storage_budget').first<number>('used_bytes');
+    const before=await budget();
+    const values=books.map((_,index):OriginalDescriptor=>({version:1,sourceId:source(984+index),name:'fixture.epub',relativePath:'fixture.epub',encoding:'epub',sha256:hash(512),bytes:512,sharedEpub:true}));
+    const root=(index:number)=>`https://synthetic.test/api/cloud/books/${books[index]}`;
+    const url=(index:number)=>`${root(index)}/originals/${values[index].sourceId}`;
+    const headers={Origin:'https://synthetic.test'};
+    const send=(index:number)=>runtime.dispatchFetch(url(index),{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(values[index])});
+    const attempts=await Promise.all([send(0),send(1)]);
+    expect(attempts.map(r=>r.status).sort()).toEqual([201,503]);
+    const owner=attempts.findIndex(r=>r.status===201),follower=1-owner;
+    const objectKey=`originals/v1/${books[owner]}/${values[owner].sourceId}/${values[owner].sha256}.bin`;
+    const sent=await runtime.dispatchFetch(url(owner)+'/data',{method:'PUT',headers:{...headers,'Content-Type':'application/octet-stream'},body:new Uint8Array(512).fill(97)});
+    expect(sent.status,await sent.text()).toBe(201);
+    expect((await send(follower)).status).toBe(200);
+    expect((await send(follower)).status).toBe(200);
+    expect(await budget()).toBe(before!+512);
+    const list=await runtime.dispatchFetch(root(follower)+'/originals');
+    expect(await list.json()).toMatchObject({originals:[{descriptor:values[follower],state:'ready'}]});
+    const remove=(index:number)=>runtime.dispatchFetch(root(index),{method:'DELETE',headers});
+    expect((await remove(owner)).status).toBe(200);
+    expect((await runtime.dispatchFetch(url(owner)+'/data')).status).toBe(410);
+    expect(await bucket.head(objectKey)).not.toBeNull();
+    expect((await send(2)).status).toBe(200);
+    expect((await remove(follower)).status).toBe(200);
+    const read=await runtime.dispatchFetch(url(2)+'/data');
+    expect(read.status).toBe(200);
+    expect(createHash('sha256').update(Buffer.from(await read.arrayBuffer())).digest('hex')).toBe(values[2].sha256);
+    expect((await remove(2)).status).toBe(200);
+    expect(await bucket.head(objectKey)).toBeNull();
+    expect(await budget()).toBe(before!+512);
+  },30_000);
   it('publishes an exact approved replacement over HTTP while keeping the same route',async()=>{
     const id=source(992),url=`https://synthetic.test/api/cloud/books/${id}`;
     const prior='{"synthetic":"old book"}',next='{"synthetic":"new book"}';

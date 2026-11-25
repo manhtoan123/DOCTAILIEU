@@ -77,13 +77,15 @@ export async function restoreCloudSnapshot(bytes:Uint8Array,bookId:string,sha256
   const decoded=await decodeCloudSnapshot(bytes),data=validateCloudSnapshot(decoded.value);
   if(data.book.id!==bookId)throw new Error('ID bản cloud không khớp truyện yêu cầu.');
   assertStorageBudget(await navigator.storage?.estimate?.(),decoded.decodedBytes*3);
-  return db.transaction('rw',[db.books,db.chapters,db.names,db.settings],async()=>{
+  return db.transaction('rw',[db.books,db.chapters,db.names,db.settings,...(data.book.epub?.source.sharedEpub?[db.sources]:[])],async()=>{
     // Check captured device identity under the same settings lock as the writes.
     // A rejected guard aborts the transaction before any book access or mutation.
     await guard?.();
     if(await db.books.get(bookId))return 'existing';
     if((await db.chapters.bulkGet(data.chapters.map(chapter=>chapter.id))).some(Boolean))throw new Error('Chương cloud trùng ID dữ liệu local; giữ nguyên dữ liệu.');
     await db.books.add(data.book);await db.chapters.bulkAdd(data.chapters);
+    const original=data.book.epub?.source;
+    if(original?.sharedEpub)await db.sources.add({...original,id:original.sourceId,bookId,blob:new Blob([]),dataStatus:'missing'});
     const names:NameEntry[]=data.names.map(name=>({id:uid(),bookId,...name}));await db.names.bulkAdd(names);
     const root=nameAlbumRoot(data.book.album);if(root)await validateAlbumNameCapacity([root]);
     await db.settings.put({key:'shared-download-baseline:'+bookId,value:{book:{title:data.book.title,author:data.book.author,...(data.book.displayTitle?{displayTitle:data.book.displayTitle}:{}),...(data.book.cover?{cover:data.book.cover}:{}),...(data.book.album?{album:data.book.album}:{})},names:Object.fromEntries(data.names.map(n=>[n.key,n.value]))}});return 'added';

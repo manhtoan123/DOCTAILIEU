@@ -123,3 +123,28 @@ it('cancels an in-flight sibling promptly when a global error pauses the scan',a
  expect(siblingSignal?.aborted).toBe(true);
  expect(accepted).not.toHaveBeenCalled();
 });
+
+it('caps temporary Name discovery at 2 concurrent requests even when 8 keys are free',async()=>{
+  let active=0, maximum=0, sequence=0;
+  const run=new AiNameDiscoveryRun(
+    {bookId:'temporary-translation',id:'temporary-session',revision:1,title:'Dịch tạm',text:'林安打开门。'.repeat(1000),names:[]},
+    'gemini-2.5-flash',
+    DEFAULT_AI_NAME_PROMPT,
+    undefined,
+    async(input,signal,onLease)=>{
+      const id=++sequence;
+      maximum=Math.max(maximum,++active);
+      onLease?.({requestId:'temp-'+id,leaseIdHash:String(id),keysAvailable:8,freeKeys:8-active});
+      try{
+        await new Promise(r=>setTimeout(r,1));
+        signal.throwIfAborted();
+        return {model:input.model!,result:report('$林安=Lâm An'),finishReason:'STOP',inputTokens:1,outputTokens:1,parallel:2 as const};
+      }finally{active--;}
+    },
+    2,
+  );
+  const found:any[]=[];
+  await run.run(()=>{},rows=>found.push(...rows));
+  expect(maximum).toBe(2);
+  expect(found.length).toBeGreaterThan(0);
+});

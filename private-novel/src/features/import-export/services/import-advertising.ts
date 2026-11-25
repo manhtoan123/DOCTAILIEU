@@ -1,10 +1,20 @@
-/** Conservative import-only rules. Original files/hashes are never rewritten. */
-const site = String.raw`(?:sxsy(?:\s*\.\s*org)?|尚香书[院苑]|搜书吧|老王论坛|聚友客栈|epubBuilder|cnepub\.com|soushu(?:20\d{2})?\.com|掌上书苑|静读天下)`;
-const domain = String.raw`(?:sxsy\.org|cnepub\.com|soushu(?:20\d{2})?\.com)`;
+/** Conservative filtering rules. Original files/hashes are never rewritten. */
+const sxsy = String.raw`(?:www\s*[.．]\s*)?sxsy(?:\s*[.．]\s*(?:org|pw))?`;
+const site = String.raw`(?:${sxsy}|尚香书[院苑]|搜书吧|老王论坛|聚友客栈|epubBuilder|cnepub\.com|soushu(?:20\d{2})?\.com|掌上书苑|静读天下)`;
+const domain = String.raw`(?:sxsy\.(?:org|pw)|cnepub\.com|soushu(?:20\d{2})?\.com)`;
 const tag = new RegExp(String.raw`^(?:\[|【|\()\s*${site}\s*(?:\]|】|\))\s*|\s*(?:\[|【|\()\s*${site}\s*(?:\]|】|\))$`, 'iu');
 const notice = new RegExp(String.raw`^(?:(?:本文件来自|本书来自|本文来自)\s*${site}[。.!！]?|${site}|(?:发布页|發布頁|备用地址|备用网址|永久地址|防失联地址|最新地址|请收藏本站)\s*[:：]?\s*(?:https?://)?(?:www\.)?${domain}(?:/[\w/?=&%#.+~-]*)?[。.]?|(?:https?://)?(?:www\.)?${domain}/?[。.]?)$`, 'iu');
 function stripTags(value:string){let next=value;do{value=next;next=value.replace(tag,'');}while(next!==value);return next;}
-export function cleanImportedTitle(value:string){return stripTags(value.trim()).trim()||'Truyện mới';}
+const sxsyTitleLabel = String.raw`(?:\[\s*${sxsy}\s*\]|【\s*${sxsy}\s*】|［\s*${sxsy}\s*］|\(\s*${sxsy}\s*\)|（\s*${sxsy}\s*）)`;
+const sxsyTitleLabels = new RegExp(String.raw`\s*(?:${sxsyTitleLabel}\s*)+`, 'giu');
+
+/** Only remove bracketed source labels, including labels repeated inside a title. */
+export function stripSxsyTitleLabels(value:string):string {
+  const cleaned=value.replace(sxsyTitleLabels,' ');
+  return cleaned===value?value:cleaned.trim();
+}
+
+export function cleanImportedTitle(value:string){return stripTags(stripSxsyTitleLabels(value).trim()).trim()||'Truyện mới';}
 export function isAdvertisingLine(value:string){const text=value.trim().normalize('NFKC');return text.length<=512&&notice.test(text);}
 const separator=(value:string)=>/^[\s]*[-─━_=*＊]{5,}[\s]*$/u.test(value);
 /** Separators are removed only immediately around recognized notices, never globally. */

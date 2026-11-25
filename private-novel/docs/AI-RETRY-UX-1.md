@@ -58,3 +58,5 @@ Toàn bộ3pha đã dùng60request client (36+17+7), dữ liệu tổng hợp; p
 Client Dịch AI thôi gửi `X-AI-Han-Repair`. Bản dịch hợp lệ còn chữ Hán được trả nguyên văn để người đọc có thể dùng Convert sau dịch. Client vẫn kiểm tra kết quả rỗng, phản hồi bị cắt và schema. Phản hồi sửa chữ Hán cũ vẫn đọc được.
 
 Kiểm tra: 35 ca `ai-translate-client.test.ts` đạt, gồm bản dịch tổng hợp còn chữ Trung và xác nhận header sửa chữ Hán vắng mặt. Build đạt với thư mục tạm riêng. Chưa xác minh production.
+
+19/11/2026. Reader dùng Convert trên các cụm chữ Hán của bản AI đã hoàn tất, kể cả khi mở lại kết quả đã lưu. Dùng đích Convert đã chọn và giữ thứ tự node EPUB, nhãn Name và tham chiếu ảnh. Kết quả gốc trong cache AI vẫn đọc được. Cụm thiếu nghĩa dùng chữ ban đầu. Bước này dùng từ điển, không yêu cầu thêm lượt AI.

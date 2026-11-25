@@ -1,7 +1,10 @@
+import {apiUrl} from '../../../core/runtime-origin';
 import {ttsAudioCache,ttsAudioCacheKey} from './tts-audio-cache';
+import {offlinePreloadStore} from '../../ai/services/offline-preload-store';
 import {capcutVietnameseVoices} from '../../../shared/constants/capcut-voices';
 import {ContinuousTtsPlayer} from './tts-continuous';
 import {TtsMediaKeepAlive} from './tts-media-keepalive';
+import {TtsVolumeBooster} from './tts-volume-boost';
 import {ttsGateway,usesCapcutTts,capcutSessionFailure} from './tts-gateway';
 export type SpeechState='idle'|'loading'|'playing'|'paused'|'ended'|'error';
 export interface Sentence {text:string;start:number;end:number}
@@ -102,11 +105,15 @@ const TIKTOK_ENDPOINT=ttsGateway(import.meta.env.VITE_TTS_GATEWAY);
 const MAX_RESPONSE_BYTES=2*1024*1024;
 // CapCut has a 20s server deadline; allow 5s for transport without a 30s stall.
 const REQUEST_TIMEOUT_MS=25000;
-class TtsRequestError extends Error {
+export class TtsRequestError extends Error {
   constructor(message:string,readonly retryAfterMs=0){super(message);}
 }
 function ttsRetryAfter(response:Response){const hint=response.headers.get('Retry-After'),delay=hint&&/^\d+$/.test(hint)?Number(hint)*1000:hint?Date.parse(hint)-Date.now():0;return Number.isFinite(delay)?Math.max(0,Math.min(delay,86400000)):0;}
-class TtsSessionError extends Error {constructor(message:string,readonly waiting=false){super(message);}}
+export class TtsSessionError extends Error {constructor(message:string,readonly waiting=false){super(message);}}
+export function ttsVoiceCacheScope(voice:TikTokVoice){
+  const resource=capcutVietnameseVoices.find(v=>v.serverId===voice.serverId)?.resource??'';
+  return `${TIKTOK_ENDPOINT}:${voice.serverId}:${resource}`;
+}
 function canResumeTts(error:Error){
   if(error instanceof TtsSessionError)return error.waiting;
   if(error.name==='AbortError'||error.name==='NotAllowedError')return false;
@@ -120,7 +127,7 @@ export interface TtsTiming {kind:'start'|'chunk'|'chapter';offset:number;waitMs:
 export interface TtsResources {requests:number;pending:number;nextReady:boolean;activeAudio:boolean;activeUrl:boolean}
 interface AudioRequest {controller:AbortController;result:Promise<{blob:Blob;error?:never}|{error:Error;blob?:never}>;ready:boolean;settled:boolean;durationMs:number;started:boolean;start:()=>void;cacheKey?:string;audioSeconds?:number;fromCache?:boolean}
 let mediaOwner:TikTokPlayer|undefined;
-async function fetchTikTokAudio(text:string,voice:TikTokVoice,signal:AbortSignal){
+export async function fetchTikTokAudio(text:string,voice:TikTokVoice,signal:AbortSignal){
   if(!tiktokVoices.some(v=>v.available&&v.id===voice.id&&v.serverId===voice.serverId))throw new Error('Giọng TikTok này chưa được hỗ trợ.');
   const spoken=ttsPauseText(text);
   const controller=new AbortController();
@@ -135,7 +142,7 @@ async function fetchTikTokAudio(text:string,voice:TikTokVoice,signal:AbortSignal
   const request=async()=>{
     let response!:Response;
     for(let attempt=0;attempt<2;attempt++){
-      try{response=await fetch(TIKTOK_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:spoken,voice:voice.serverId}),signal:controller.signal,credentials:'omit'});}
+      try{response=await fetch(apiUrl(TIKTOK_ENDPOINT),{method:'POST',headers:{'Content-Type':'application/json',...(TIKTOK_ENDPOINT==='/api/tts'?{Accept:'audio/mpeg, application/json'}:{})},body:JSON.stringify({text:spoken,voice:voice.serverId}),signal:controller.signal,credentials:'omit'});}
       catch(error){
         // Cancellation and the shared request deadline are never retried; a plain
         // network failure may be transient, so retry once with the same sentence.
@@ -157,7 +164,9 @@ async function fetchTikTokAudio(text:string,voice:TikTokVoice,signal:AbortSignal
       await retryDelay();
     }
     if(!response.ok)throw new TtsRequestError(`TikTok TTS HTTP ${response.status}`,ttsRetryAfter(response));
-    if(!response.headers.get('Content-Type')?.toLowerCase().includes('application/json'))throw new Error('Gateway chưa trả JSON âm thanh TikTok.');
+    const contentType=response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()??'';
+    const isBinaryAudio=contentType==='audio/mpeg'||contentType==='audio/mp3';
+    if(!isBinaryAudio&&!contentType.includes('application/json'))throw new Error('Gateway chưa trả JSON âm thanh TikTok.');
     const declared=response.headers.get('Content-Length');
     if(declared&&Number(declared)>MAX_RESPONSE_BYTES)throw new Error('Phản hồi TikTok TTS quá lớn.');
     if(!response.body)throw new Error('TikTok TTS trả phản hồi rỗng.');
@@ -169,20 +178,25 @@ async function fetchTikTokAudio(text:string,voice:TikTokVoice,signal:AbortSignal
       while(true){const {value,done}=await reader.read();if(controller.signal.aborted)throw new DOMException('Đã dừng TikTok TTS.','AbortError');if(done)break;size+=value.byteLength;if(size>MAX_RESPONSE_BYTES)throw new Error('Phản hồi TikTok TTS quá lớn.');chunks.push(value);}
     }finally{controller.signal.removeEventListener('abort',cancelBody);await reader.cancel().catch(()=>{});reader.releaseLock();}
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    let payload:unknown;
-    try{payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new Error('TikTok TTS trả JSON không hợp lệ.');}
-    if(!payload||typeof payload!=='object')throw new Error('TikTok TTS trả JSON không hợp lệ.');
-    const result=payload as {success?:unknown;data?:unknown};
-    if(result.success!==true)throw new Error('Gateway TikTok TTS không tạo được âm thanh.');
-    if(typeof result.data!=='string'||!result.data.length||result.data.length%4!==0||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(result.data))throw new Error('TikTok TTS trả base64 không hợp lệ.');
-    const decoded=atob(result.data);
-    if(btoa(decoded)!==result.data)throw new Error('TikTok TTS trả base64 không hợp lệ.');
-    const audio=Uint8Array.from(decoded,c=>c.charCodeAt(0));
+    let audio:Uint8Array;
+    if(isBinaryAudio){
+      audio=bytes;
+    }else{
+      let payload:unknown;
+      try{payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new Error('TikTok TTS trả JSON không hợp lệ.');}
+      if(!payload||typeof payload!=='object')throw new Error('TikTok TTS trả JSON không hợp lệ.');
+      const result=payload as {success?:unknown;data?:unknown};
+      if(result.success!==true)throw new Error('Gateway TikTok TTS không tạo được âm thanh.');
+      if(typeof result.data!=='string'||!result.data.length||result.data.length%4!==0||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(result.data))throw new Error('TikTok TTS trả base64 không hợp lệ.');
+      const decoded=atob(result.data);
+      if(btoa(decoded)!==result.data)throw new Error('TikTok TTS trả base64 không hợp lệ.');
+      audio=Uint8Array.from(decoded,c=>c.charCodeAt(0));
+    }
     // Container/header screening; decoding failures are reported by HTMLAudioElement.
     const id3=audio.length>=10&&audio[0]===0x49&&audio[1]===0x44&&audio[2]===0x33;
     const frame=audio.length>=4&&audio[0]===0xff&&(audio[1]&0xe0)===0xe0&&(audio[1]&0x18)!==0x08&&(audio[1]&6)!==0&&(audio[2]&0xf0)!==0&&(audio[2]&0xf0)!==0xf0&&(audio[2]&0x0c)!==0x0c;
     if(!id3&&!frame)throw new Error('TikTok TTS trả dữ liệu không phải MP3.');
-    return new Blob([audio],{type:'audio/mpeg'});
+    return new Blob([new Uint8Array(audio)],{type:'audio/mpeg'});
   };
   try{return await Promise.race([request(),cancellation]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);controller.abort();}
 }
@@ -220,9 +234,11 @@ export class TikTokPlayer {
     this.retryTimer=setTimeout(retry,delay);
   }
   private keepAlive=new TtsMediaKeepAlive();
+  private booster=new TtsVolumeBooster();
   // MSE remains an explicit test-only experiment after the Android regression.
   constructor(private change:(state:SpeechState,sentence?:Sentence,message?:string)=>void,private ended:()=>void,private mediaStop?:()=>void,private continuousEnabled=false){}
   setMediaKeepAlive(enabled:boolean){this.keepAlive.setEnabled(!this.continuous&&enabled,this.state==='playing'||this.state==='loading');}
+  setVolumeBoost(boost:number){this.booster.setBoost(boost,this.state==='playing'||this.state==='loading');}
   private legacyResumeUntil=0;
   chunking():'natural'|'sentence'{return (this.list[this.index]?.start??Infinity)<this.legacyResumeUntil?'sentence':this.options.flex>0?'natural':'sentence';}
   private resumeTime=0;
@@ -235,6 +251,7 @@ export class TikTokPlayer {
   start(text:string,voice:TikTokVoice,options:TtsOptions,position?:TtsPosition){
     const element=this.continuousEnabled&&typeof MediaSource!=='undefined'&&typeof HTMLMediaElement!=='undefined'?(this.element??(this.element=new Audio())):undefined;
     if(element&&ContinuousTtsPlayer.supported(element)){
+      this.booster.attach(element);
       this.keepAlive.setEnabled(false);this.claimMedia();
       this.continuous??=new ContinuousTtsPlayer(element,fetchTikTokAudio,sentences,smallerTtsChunks,(state,sentence,message)=>{this.state=state;if(state==='playing'||state==='paused')this.mediaState(state);else if(state==='error')this.mediaState('paused');else if(state==='ended'&&!this.continuous?.resources().activeAudio)this.mediaState('none');this.change(state,sentence,message);},()=>this.ended());
       this.continuous.start(text,voice,options,position);if(this.nextText&&this.nextText!==text)this.continuous.prepareNext(this.nextText);this.nextText='';return;
@@ -261,7 +278,7 @@ export class TikTokPlayer {
     const cancel=()=>finish({error:new DOMException('Đã dừng.','AbortError')});controller.signal.addEventListener('abort',cancel,{once:true});
     entry.start=()=>{entry.started=true;void(async()=>{
       if(TIKTOK_ENDPOINT==='/api/tts'){
-        try{const resource=capcutVietnameseVoices.find(v=>v.serverId===this.voice.serverId)?.resource??'';entry.cacheKey=await ttsAudioCacheKey(TIKTOK_ENDPOINT+':'+this.voice.serverId+':'+resource,ttsPauseText(sentence.text));const saved=this.badCache.has(entry.cacheKey)?undefined:await ttsAudioCache.get(entry.cacheKey,controller.signal);if(saved){entry.fromCache=true;entry.audioSeconds=saved.duration;return saved.blob;}}catch{/* Storage is optional. */}
+        try{entry.cacheKey=await ttsAudioCacheKey(ttsVoiceCacheScope(this.voice),ttsPauseText(sentence.text));const saved=this.badCache.has(entry.cacheKey)?undefined:(await offlinePreloadStore.getAudioByCacheKey(entry.cacheKey,controller.signal))??(await ttsAudioCache.get(entry.cacheKey,controller.signal));if(saved){entry.fromCache=true;entry.audioSeconds=saved.duration;return saved.blob;}}catch{/* Storage is optional. */}
       }
       if(controller.signal.aborted)throw new DOMException('Đã dừng.','AbortError');
       const started=performance.now(),blob=await fetchTikTokAudio(sentence.text,this.voice,controller.signal);entry.durationMs=performance.now()-started;
@@ -272,7 +289,7 @@ export class TikTokPlayer {
     })().then(blob=>finish({blob}),error=>finish({error:error instanceof Error?error:new Error(String(error))}));};
     this.requests.set(key,entry);this.pumpRequests();return entry.result;
   }
-  private discardAudio(sentence:Sentence,blob:Blob){const key=this.requests.get(this.requestKey(sentence))?.cacheKey;if(!key)return;this.badCache.add(key);while(this.badCache.size>128)this.badCache.delete(this.badCache.values().next().value!);void ttsAudioCache.invalidate(key,blob).catch(()=>{});}
+  private discardAudio(sentence:Sentence,blob:Blob){const key=this.requests.get(this.requestKey(sentence))?.cacheKey;if(!key)return;this.badCache.add(key);while(this.badCache.size>128)this.badCache.delete(this.badCache.values().next().value!);void ttsAudioCache.invalidate(key,blob).catch(()=>{});void offlinePreloadStore.invalidateAudio(key,blob).catch(()=>{});}
   private pumpRequests(){
     if(this.draining)return;
     let pending=[...this.requests.values()].filter(r=>r.started&&!r.settled).length;
@@ -323,7 +340,7 @@ export class TikTokPlayer {
       }
       const blob=result.blob;
       const mediaStarted=performance.now();
-      const previousUrl=this.url;this.url=URL.createObjectURL(blob);const audio=this.element??(this.element=new Audio());playbackAudio=audio;this.audio=audio;audio.preload='auto';audio.onloadedmetadata=null;audio.src=this.url;audio.playbackRate=this.options.rate;
+      const previousUrl=this.url;this.url=URL.createObjectURL(blob);const audio=this.element??(this.element=new Audio());playbackAudio=audio;this.audio=audio;this.booster.attach(audio);audio.preload='auto';audio.onloadedmetadata=null;audio.src=this.url;audio.playbackRate=this.options.rate;
       if(previousUrl)URL.revokeObjectURL(previousUrl);
       // Until a saved seek succeeds, time=0 on a fresh element is not a checkpoint.
       // Pause/pagehide/error during metadata loading must retain the saved time.
@@ -345,8 +362,9 @@ export class TikTokPlayer {
       }
     }catch(error){if(generation===this.generation&&playback===this.playback&&(!playbackAudio||playbackAudio===this.audio)&&(error as Error).name!=='AbortError'){const entry=this.requests.get(this.requestKey(sentence));if(playbackAudio&&entry?.cacheKey&&(error as Error).name!=='NotAllowedError'){this.badCache.add(entry.cacheKey);const result=await entry.result;if(result.blob)this.discardAudio(sentence,result.blob);}this.recover(error instanceof Error?error:new Error(String(error)),sentence,generation);}}
   }
-  pause(){this.clearRetry();if(this.continuous){this.continuous.pause();return;}if(this.state!=='playing'&&this.state!=='loading')return;this.keepAlive.pause();this.resumeAttempt++;if(this.state==='loading'){this.generation++;this.cancelRequests();this.cleanupAudio();}else this.audio?.pause();this.state='paused';this.mediaState('paused');this.change('paused',this.list[this.index]);}
+  pause(){this.clearRetry();this.booster.suspend();if(this.continuous){this.continuous.pause();return;}if(this.state!=='playing'&&this.state!=='loading')return;this.keepAlive.pause();this.resumeAttempt++;if(this.state==='loading'){this.generation++;this.cancelRequests();this.cleanupAudio();}else this.audio?.pause();this.state='paused';this.mediaState('paused');this.change('paused',this.list[this.index]);}
   resume(){
+    this.booster.resume();
     if(this.continuous){this.continuous.resume();return;}
     // A failed request/audio keeps its current chunk and media time. Retry the
     // same session instead of rebuilding it from an optional persisted cursor.
@@ -367,7 +385,7 @@ export class TikTokPlayer {
   private releaseMedia(){if(mediaOwner!==this)return;this.mediaState('none');mediaOwner=undefined;try{navigator.mediaSession.metadata=null;for(const action of ['play','pause','stop'] as const)navigator.mediaSession.setActionHandler(action,null);}catch{/* Optional browser controls. */}}
   stop(preserveNext=false){
     this.clearRetry();this.recoveryAttempt=0;
-    this.keepAlive.stop();
+    this.keepAlive.stop();this.booster.suspend();
     if(this.continuous){this.continuous.stop(preserveNext);if(!this.continuous.resources().activeAudio){this.state='idle';this.releaseMedia();this.change('idle');}return;}
 
     this.generation++;this.playback++;this.resumeAttempt++;this.deferredEnd=false;

@@ -1,6 +1,6 @@
 {
   "name": "private-novel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,29 +12,37 @@
     "test:watch": "node scripts/run-tests.mjs vitest",
     "test:e2e": "node scripts/run-tests.mjs playwright test",
     "pages:dev": "wrangler pages dev dist",
-    "auth:hash": "node scripts/hash-password.mjs"
+    "auth:hash": "node scripts/hash-password.mjs",
+    "build:android": "npm run build -- --mode android --outDir .dsh-tmp/android/web",
+    "android:sync": "npm run build:android && cap sync android",
+    "android:release:ota": "node scripts/publish-android-release.mjs --ota",
+    "android:release:apk": "node scripts/publish-android-release.mjs --apk"
   },
   "dependencies": {
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
+    "@capacitor/android": "7.6.10",
+    "@capacitor/app": "7.1.2",
+    "@capacitor/core": "7.6.10",
     "dexie": "^4.2.0",
     "dexie-react-hooks": "^4.2.0",
-    "hash-wasm": "^4.12.0",
     "fflate": "^0.8.2",
+    "hash-wasm": "^4.12.0",
     "mammoth": "^1.13.0",
-    "pdfjs-dist": "^6.4.299"
+    "pdfjs-dist": "^6.4.299",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "7.6.10",
+    "@cloudflare/workers-types": "latest",
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@types/node": "^22.0.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "fake-indexeddb": "^6.2.0",
     "typescript": "~5.9.3",
     "vite": "^7.1.0",
     "vitest": "^3.2.0",
-    "fake-indexeddb": "^6.2.0",
-    "@playwright/test": "^1.55.0",
-    "wrangler": "^4.0.0",
-    "@cloudflare/workers-types": "latest"
+    "wrangler": "^4.0.0"
   }
 }

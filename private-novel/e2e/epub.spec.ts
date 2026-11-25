@@ -40,12 +40,12 @@ async function readImportedEpub(page:Page,title?:string){
    const book=(await rows<Book>('books')).find(row=>row.epub&&(!title||row.title===title));
    if(!book?.epub)throw Error('Missing synthetic EPUB');
    const chapters=(await rows<Chapter>('chapters')).filter(chapter=>chapter.bookId===book.id).sort((a,b)=>a.order-b.order);
-   return {bookId:book.id,epub:book.epub,chapters};
+   return {bookId:book.id,book,epub:book.epub,chapters};
   }finally{db.close();}
  },title);
 }
 let png:Buffer;async function validPng(page:Page){return Buffer.from(await page.evaluate(async()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=1;canvas.getContext('2d')!.fillRect(0,0,1,1);const blob=await new Promise<Blob>(resolve=>canvas.toBlob(b=>resolve(b!),'image/png'));return [...new Uint8Array(await blob.arrayBuffer())];}));}
-const fixture=()=>Buffer.from(zipSync({'mimetype':strToU8('application/epub+zip'),'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'),'OEBPS/book.opf':strToU8('<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>EPUB bố cục</dc:title><meta name="cover" content="cover"/></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="cover" href="image.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>'),'OEBPS/c.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="style.css"/></head><body><h1>第一章</h1><p>你好 <em>林儿</em></p><table><tr><td>山水</td></tr></table><img src="image.png" alt="ảnh chương"/></body></html>'),'OEBPS/style.css':strToU8('body{overflow-y:scroll!important}h1{color:rgb(210,30,40)}em{font-weight:bold}table{border:2px solid #333}'),'OEBPS/image.png':png}));
+const fixture=(withCover=true)=>Buffer.from(zipSync({'mimetype':strToU8('application/epub+zip'),'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'),'OEBPS/book.opf':strToU8('<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>EPUB bố cục</dc:title>' + (withCover?'<meta name="cover" content="cover"/>':'') + '</metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="cover" href="image.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>'),'OEBPS/c.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="style.css"/></head><body><h1>第一章</h1><p>你好 <em>林儿</em></p><table><tr><td>山水</td></tr></table><img src="image.png" alt="ảnh chương"/></body></html>'),'OEBPS/style.css':strToU8('body{overflow-y:scroll!important}h1{color:rgb(210,30,40)}em{font-weight:bold}table{border:2px solid #333}'),'OEBPS/image.png':png}));
 const oversizedFixture=()=>Buffer.from(zipSync({'mimetype':strToU8('application/epub+zip'),'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'),'OEBPS/book.opf':strToU8('<package><metadata><title>Long spine item</title></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>'),'OEBPS/c.xhtml':strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Long item</h1><p>${'甲'.repeat(70000)}</p><p>${'乙'.repeat(70000)}</p></body></html>`)}));
 
 function anthologyFixture(lastStart = 'b') {
@@ -71,7 +71,7 @@ test('EPUB anthology uses TOC anchors and publishes all stories in one Album', a
  const buffer = anthologyFixture();
  await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
  await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'Tuyển tập.epub',mimeType:'application/epub+zip',buffer});
- await page.getByRole('checkbox',{name:'Tách EPUB thành 2 truyện trong một Album'}).check();
+ await page.getByRole('button',{name:'Tách EPUB thành nhiều truyện',exact:true}).click({timeout:45000});
  await page.getByLabel('Album đích').fill('Album EPUB');
  await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveText(['1. Truyện A · 2 chương','2. Truyện B · 2 chương']);
  const preview = page.frameLocator('iframe[title="Chữ và ảnh tài liệu"]').locator('body');
@@ -97,7 +97,9 @@ test('EPUB anthology uses TOC anchors and publishes all stories in one Album', a
    ]);
    return Promise.all(books.sort((a,b)=>a.title.localeCompare(b.title)).map(async book=>{
     const source=sources.find(row=>row.bookId===book.id)!;
-    const bytes=await source.blob.arrayBuffer();
+    const cache=(await rows<{key:string;value:unknown}>('settings')).find(item=>item.key===`epub-original:${source.sha256}`);
+    if(!(cache?.value instanceof Blob)||source.blob.size)throw Error('Tuyển tập phải lưu một Blob dùng chung.');
+    const bytes=await cache.value.arrayBuffer();
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
     return {title:book.title,album:book.album,status:book.status,sourceId:source.id,sha256:source.sha256,hash,
      chapters:chapters.filter(chapter=>chapter.bookId===book.id).sort((a,b)=>a.order-b.order).map(chapter=>chapter.text)};
@@ -112,6 +114,53 @@ test('EPUB anthology uses TOC anchors and publishes all stories in one Album', a
  expect(new Set(saved.map(book=>book.sourceId)).size).toBe(2);
  expect(saved[0].chapters).toEqual(['Truyện A\nChương 1\nRiêng A1','Chương 2\nRiêng A2']);
  expect(saved[1].chapters).toEqual(['Truyện B\nMở đầu B','Chương 1\nRiêng B1']);
+});
+
+test('EPUB separates numbered stories within a series, keeps a matching image pack and uses the first story image',async({page})=>{
+ await isolated(page);
+ const image=await validPng(page);
+ const point=(title:string,id:string,children='')=>`<navPoint><navLabel><text>${title}</text></navLabel><content src="story.xhtml#${id}"/>${children}</navPoint>`;
+ const buffer=Buffer.from(zipSync({
+  mimetype:strToU8('application/epub+zip'),
+  'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+  'book.opf':strToU8('<package><manifest><item id="s" href="story.xhtml" media-type="application/xhtml+xml"/><item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="n"><itemref idref="s"/></spine></package>'),
+  'toc.ncx':strToU8('<ncx><navMap>'+point('Tuyển tập','intro')+point('Series mẫu','series',
+   point('第1篇 A','a',point('第01章','a1'))+point('第1篇 A 图包','pack')+
+   point('第7篇 B','b',point('第01章','b1'))+point('第8篇 C','c',point('第01章','c1')))+
+   '</navMap></ncx>'),
+  'story.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 id="intro">Tuyển tập</h1><h2 id="series">Tựa series</h2><img src="series.png"/><h3 id="a">Truyện A</h3><img src="a.png"/><h4 id="a1">Chương A</h4><h4 id="pack">Ảnh thêm của A</h4><h3 id="b">Truyện B</h3><h4 id="b1">Chương B</h4><h3 id="c">Truyện C</h3><h4 id="c1">Chương C</h4></body></html>'),
+  'series.png':image,'a.png':image,
+ }));
+ await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
+ await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'Nested.epub',mimeType:'application/epub+zip',buffer});
+ await page.getByRole('button',{name:'Tách EPUB thành nhiều truyện',exact:true}).click({timeout:45000});
+ await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveCount(3);
+ await page.getByLabel('Tách EPUB theo').selectOption('2');
+ await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveCount(4);
+ await page.getByLabel('Tách EPUB theo').selectOption('auto');
+ await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveCount(3);
+ for(const width of [860,390]){
+  await page.setViewportSize({width,height:834});
+  for(const theme of ['light','sepia','dark']){
+   await page.evaluate(theme=>{document.documentElement.dataset.uiTheme=theme;},theme);
+   const dialog=page.getByRole('dialog',{name:'Thêm truyện'});
+   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+   await expect(page.getByLabel('Tách EPUB theo')).toHaveValue('auto');
+  }
+ }
+ await expect(page.getByRole('img',{name:'Bìa lấy từ ảnh đầu truyện'})).toBeVisible();
+ await expect(page.getByLabel('Chương xem trước').locator('option')).toHaveCount(2);
+ await page.getByLabel('Chương xem trước').selectOption('1');
+ const preview=page.frameLocator('iframe[title="Chữ và ảnh tài liệu"]').locator('body');
+ await expect(preview).toContainText('Ảnh thêm của A');
+ await expect(preview).not.toContainText('Truyện B');
+ await page.getByLabel('Album đích').fill('Album EPUB');
+ await page.getByRole('button',{name:'Nhập 3 truyện',exact:true}).click();
+ await expect(page.frameLocator('.epub-frame').locator('body')).toContainText('Chương A');
+ const saved=await readImportedEpub(page,'第1篇 A');
+ expect(saved.book.album).toBe('Album EPUB/Series mẫu');
+ expect(saved.epub.coverPath).toBe('a.png');
+ expect(saved.epub.source.sha256).toBe(createHash('sha256').update(buffer).digest('hex'));
 });
 
 test('numbered EPUB groups survive a leading TOC, a large font and a missing preview image', async ({page}) => {
@@ -131,7 +180,7 @@ test('numbered EPUB groups survive a leading TOC, a large font and a missing pre
  }));
  await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
  await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'Numbered.epub',mimeType:'application/epub+zip',buffer});
- await page.getByRole('checkbox',{name:'Tách EPUB thành 2 truyện trong một Album'}).check();
+ await page.getByRole('button',{name:'Tách EPUB thành nhiều truyện',exact:true}).click({timeout:45000});
  await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveText(['1. Truyện A · 1 chương','2. Truyện B · 1 chương']);
  await expect(page.frameLocator('iframe[title="Chữ và ảnh tài liệu"]').locator('body')).toContainText('Nội dung A');
  await expect(page.getByText('1 ảnh không hiển thị trong bản xem trước.')).toBeVisible();
@@ -148,7 +197,7 @@ test('selected anthology EPUB exposes all 38 stories and their chapter sections 
  await isolated(page);
  await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
  await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles(process.env.EPUB_SELECTED_FILE!);
- await page.getByRole('checkbox',{name:'Tách EPUB thành 38 truyện trong một Album'}).check();
+ await page.getByRole('button',{name:'Tách EPUB thành nhiều truyện',exact:true}).click({timeout:45000});
  await expect(page.getByLabel('Truyện xem trước').locator('option')).toHaveCount(38);
  const chapterSelect=page.getByLabel('Truyện xem trước'), chapterOptions=page.getByLabel('Chương xem trước').locator('option');
  let chapterTotal=0;
@@ -159,9 +208,40 @@ test('selected anthology EPUB exposes all 38 stories and their chapter sections 
  }
  expect(chapterTotal).toBe(181);
 });
+
+test('selected numbered anthology exposes its stories without importing the file',async({page})=>{
+ test.skip(!process.env.EPUB_NUMBERED_FILE,'Uses the explicitly selected read-only EPUB fixture.');
+ await isolated(page);
+ await page.setViewportSize({width:860,height:834});
+ await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
+ await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles(process.env.EPUB_NUMBERED_FILE!);
+ await page.getByRole('button',{name:'Tách EPUB thành nhiều truyện',exact:true}).click({timeout:45000});
+ const stories=page.getByLabel('Truyện xem trước');
+ await expect(stories.locator('option')).toHaveCount(150);
+ for(const [index,ordinal] of [[0,1],[1,7],[2,8]]){
+  await stories.selectOption(String(index));
+  await expect(stories.locator('option:checked')).toContainText(`第${ordinal}篇`);
+  await expect(page.getByRole('img',{name:'Bìa lấy từ ảnh đầu truyện'})).toBeVisible();
+ }
+ await page.getByLabel('Album đích').fill('Album kiểm tra');
+ await expect(page.getByRole('button',{name:'Nhập 150 truyện'})).toBeEnabled();
+});
+test('EPUB without declared cover uses its first content image',async({page})=>{
+ await isolated(page);png=await validPng(page);
+ await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
+ await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'cover-fallback.epub',mimeType:'application/epub+zip',buffer:fixture(false)});
+ await page.getByRole('button',{name:'Nhập truyện',exact:true}).click();
+ await expect(page.frameLocator('.epub-frame').locator('h1')).toHaveText('第一章');
+ const {book,epub}=await readImportedEpub(page);
+ expect(epub.coverPath).toBe('OEBPS/image.png');
+ expect(book.cover).toBeDefined();
+});
 test('EPUB first chapter keeps styles/images/table in raw, Convert and AI; cover shelf/background remain usable',async({page})=>{
  await isolated(page);png=await validPng(page);let calls=0;await page.route('**/api/ai/translate',r=>{calls++;const input=r.request().postDataJSON(),row=JSON.parse(input.text);return r.fulfill({json:{result:JSON.stringify(Object.fromEntries(Object.keys(row).map(key=>[key,'Dịch đoạn '+key]))),model:input.model,finishReason:'STOP',inputTokens:1,outputTokens:1}});});
- await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'EPUB bố cục.epub',mimeType:'application/epub+zip',buffer:fixture()});await page.getByRole('button',{name:'Nhập truyện',exact:true}).click();const frame=page.frameLocator('.epub-frame');await expect(frame.locator('h1')).toHaveText('第一章');await expect(frame.locator('body')).toHaveCSS('overflow-y','visible');await expect.poll(()=>frame.locator('html').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);await expect(frame.locator('h1')).toHaveCSS('color','rgb(210, 30, 40)');await expect(frame.locator('em')).toHaveText('林儿');await expect(frame.locator('table')).toHaveCount(1);await expect.poll(()=>frame.locator('img').evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBe(1);expect(calls).toBe(0);
+ await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'EPUB bố cục.epub',mimeType:'application/epub+zip',buffer:fixture()});await page.getByRole('button',{name:'Nhập truyện',exact:true}).click();const frame=page.frameLocator('.epub-frame');await expect(frame.locator('h1')).toHaveText('第一章');await expect(frame.locator('body')).toHaveCSS('overflow-y','visible');
+ await expect(page.locator('.reader')).toHaveCSS('background-image',/paper-grain\.png/);
+ await expect(frame.locator('html')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+await expect.poll(()=>frame.locator('html').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);await expect(frame.locator('h1')).toHaveCSS('color','rgb(210, 30, 40)');await expect(frame.locator('em')).toHaveText('林儿');await expect(frame.locator('table')).toHaveCount(1);await expect.poll(()=>frame.locator('img').evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBe(1);expect(calls).toBe(0);
  await putFixtureRows(page,'dictionaries',[{kind:'vp',name:'VP-test.txt',sha256:'a'.repeat(64),text:'你好=Xin chào\n林儿=Lâm Nhi\n山水=Sơn thủy\n第一章=Chương đầu\n',updatedAt:1},{kind:'hanviet',name:'HV-test.txt',sha256:'b'.repeat(64),text:'你=nhĩ\n好=hảo\n林=lâm\n儿=nhi\n山=sơn\n水=thủy\n',updatedAt:1}]);await page.getByRole('button',{name:'Convert',exact:true}).click();await expect(frame.locator('em')).toHaveText(/Lâm Nhi/i);await expect(frame.locator('table')).toContainText(/Sơn thủy/i);await expect.poll(()=>frame.locator('img').evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBe(1);
  await page.getByRole('button',{name:'Bản gốc',exact:true}).click();await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(frame.locator('h1')).toHaveText('Dịch đoạn 0');await expect(frame.locator('em')).toHaveText('Dịch đoạn 2');await expect(frame.locator('table')).toHaveCount(1);await expect(frame.locator('h1')).toHaveCSS('color','rgb(210, 30, 40)');expect(calls).toBe(1);await page.goto('/',{waitUntil:'domcontentloaded'});await expect(page.locator('.cover-shelf .cover img')).toHaveCount(1);await page.goto('/settings/appearance',{waitUntil:'domcontentloaded'});await page.getByLabel('Chọn ảnh nền tủ truyện').setInputFiles({name:'background.png',mimeType:'image/png',buffer:png});await expect(page.locator('.shell')).toHaveClass(/has-library-background/);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.getByRole('button',{name:'Bỏ ảnh nền',exact:true}).click();await expect(page.locator('.shell')).not.toHaveClass(/has-library-background/);
 });
@@ -200,6 +280,16 @@ test('EPUB uses page scrolling and readable text when its bridge fails',async({p
  await expect(page.locator('.epub-frame')).toHaveCSS('opacity','1');
  await expect(page.frameLocator('.epub-frame').locator('html')).toHaveCSS('background-color','rgb(22, 27, 25)');
  await expect(page.frameLocator('.epub-frame').locator('h1')).toHaveText('第一章');
+});
+test('EPUB layout opens even when the standalone bridge request is unavailable',async({page})=>{
+ await isolated(page);png=await validPng(page);
+ await page.route('**/epub-bridge-v2.js',route=>route.abort());
+ await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
+ await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'Bridge.epub',mimeType:'application/epub+zip',buffer:fixture()});
+ await page.getByRole('button',{name:'Nhập truyện',exact:true}).click();
+ await expect(page.locator('.epub-frame')).toHaveCSS('opacity','1');
+ expect(await page.frameLocator('.epub-frame').locator('script[nonce]').getAttribute('src')).toBeNull();
+ await expect(page.frameLocator('.epub-frame').locator('img')).toHaveJSProperty('naturalWidth',1);
 });
 test('oversized EPUB spine item is split into bounded layout chapters before import',async({page})=>{
  await isolated(page);await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles({name:'Long spine item.epub',mimeType:'application/epub+zip',buffer:oversizedFixture()});await expect(page.getByText('Chương dài này sẽ được chia thành 2 phần khi nhập.')).toBeVisible();await page.getByRole('button',{name:'Nhập truyện',exact:true}).click();const firstFrame=page.frameLocator('.epub-frame');await expect(firstFrame.locator('h1')).toHaveText('Long item');

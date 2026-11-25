@@ -2,8 +2,9 @@ import 'fake-indexeddb/auto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
-import {db,commitImport} from '../src/core/db';
-import {importEpub} from '../src/features/import-export/services/epub-import';
+import {db,commitImport,deleteBook,sharedEpubKey} from '../src/core/db';
+import {resolveSourceData,storeSharedEpub} from '../src/features/import-export/services/source-data';
+import {DuplicateEpubStagingError,importEpub,importEpubAnthology} from '../src/features/import-export/services/epub-import';
 import {MAX_ORIGINAL_BYTES,MAX_EPUB_ORIGINAL_BYTES,parseOriginalDescriptor,originalObjectKey,type OriginalDescriptor} from '../src/features/sync-cloud/services/cloud-original-schema';
 import {syncBookOriginals,downloadOriginal} from '../src/features/sync-cloud/services/cloud-original-client';
 import {createCloudSnapshotWithMetadata,restoreCloudSnapshot,contentHash,validateCloudSnapshot} from '../src/features/sync-cloud/services/cloud-snapshot';
@@ -85,6 +86,40 @@ describe('independent native SQLite EPUB original migration',()=>{
 });
 
 describe('independent real Dexie EPUB import publication',()=>{
+ it('keeps the single checked Blob while any story references it and removes it on last local deletion',async()=>{
+  const {book,blob,source}=await readyArchive();
+  const nextSource={...source,sourceId:chapterId,sharedEpub:true as const};
+  await db.transaction('rw',[db.books,db.sources,db.settings],async()=>{
+   await db.books.add({...book,id:chapterId,epub:{...book.epub!,source:nextSource}});
+   const first={...(await db.sources.get(sourceId))!,sharedEpub:true as const};
+   await db.sources.put(await storeSharedEpub(first));
+   await db.sources.add(await storeSharedEpub({...first,id:chapterId,bookId:chapterId}));
+  });
+  expect((await db.sources.toArray()).map(row=>row.blob.size)).toEqual([0,0]);
+  await deleteBook(bookId);
+  const retained=await resolveSourceData((await db.sources.get(chapterId))!);
+  expect(await hashBlob(retained.blob)).toBe(await hashBlob(blob));
+  expect(await db.settings.get(sharedEpubKey(source.sha256))).toBeDefined();
+  await deleteBook(chapterId);
+  expect(await db.settings.get(sharedEpubKey(source.sha256))).toBeUndefined();
+ });
+ it('reuses the verified ZIP index across chapters and stories sharing the same archive',async()=>{
+  const {book,source}=await readyArchive(),blob=new Blob(['shared reader cache fixture']);
+  const sha256=await hashBlob(blob),first={...source,bytes:blob.size,sha256,sharedEpub:true as const};
+  await db.transaction('rw',[db.books,db.sources,db.settings],async()=>{
+   await db.books.update(bookId,{epub:{...book.epub!,source:first}});
+   await db.books.add({...book,id:chapterId,epub:{...book.epub!,source:{...first,sourceId:chapterId}}});
+   await db.sources.put(await storeSharedEpub({...first,id:sourceId,bookId,blob}));
+   await db.sources.add(await storeSharedEpub({...first,id:chapterId,bookId:chapterId,blob}));
+  });
+  const signal=new AbortController().signal;
+  const pkg=await loadEpubArchive(bookId,signal);
+  expect(await loadEpubArchive(bookId,signal)).toBe(pkg);
+  expect(await loadEpubArchive(chapterId,signal)).toBe(pkg);
+  expect(mockedPackage.open).toHaveBeenCalledTimes(1);
+  await deleteBook(chapterId);
+  await expect(loadEpubArchive(chapterId,signal)).rejects.toThrow('EPUB chưa sẵn sàng');
+ });
  it('one selected archive preserves exact original bytes/SHA and rich metadata atomically in staging',async()=>{
   const file=new File([payload],'synthetic.epub'),result=await importEpub(file,'User title',()=>{},new AbortController().signal),book=(await db.books.get(result.id))!,chapters=await db.chapters.where('bookId').equals(result.id).toArray(),sources=await db.sources.where('bookId').equals(result.id).toArray();
   expect(book).toMatchObject({title:'User title',status:'staging',chapterCount:1,charCount:layout.nodes.join('\n').length});expect(chapters[0]).toMatchObject({order:0,revision:1,text:layout.nodes.join('\n'),epub:layout});expect(sources).toHaveLength(1);expect(new Uint8Array(await sources[0].blob.arrayBuffer())).toEqual(payload);expect(sources[0].sha256).toBe(await hashBlob(file));expect(book.epub?.source.sha256).toBe(sources[0].sha256);expect(book.epub?.source.sourceId).toBe(sources[0].id);expect(chapters[0].sourceId).toBe(sources[0].id);
@@ -97,6 +132,32 @@ describe('independent real Dexie EPUB import publication',()=>{
  it('cancellation during source write aborts the entire import transaction',async()=>{
   const controller=new AbortController(),add=db.sources.add.bind(db.sources);vi.spyOn(db.sources,'add').mockImplementation((...args:Parameters<typeof add>)=>{controller.abort();return add(...args);});
   await expect(importEpub(new File([payload],'synthetic.epub'),'Synthetic',()=>{},controller.signal)).rejects.toThrow();expect(controller.signal.aborted).toBe(true);expect(await Promise.all([db.books.count(),db.chapters.count(),db.sources.count(),db.importJobs.count()])).toEqual([0,0,0,0]);
+ });
+ it('duplicate EPUB error identifies ready album/shelf book, staging leftover, or shared anthology',async()=>{
+  const file=new File([payload],'synthetic.epub');
+  const {book}=await readyArchive();
+  await db.books.update(bookId,{album:'Tác giả A',displayTitle:'Truyện đã có'});
+  await expect(importEpub(file,'Khác tên',()=>{},new AbortController().signal)).rejects.toThrow('EPUB này đã có trên thiết bị: "Truyện đã có" (Album: Tác giả A).');
+  await db.books.update(bookId,{album:''});
+  await expect(importEpub(file,'Khác tên',()=>{},new AbortController().signal)).rejects.toThrow('EPUB này đã có trên thiết bị: "Truyện đã có" (Tủ sách — ngoài Album).');
+  await db.books.update(bookId,{status:'staging',displayTitle:undefined,title:'Bản tạm EPUB'});
+  await expect(importEpub(file,'Khác tên',()=>{},new AbortController().signal)).rejects.toThrow(DuplicateEpubStagingError);
+  await expect(importEpub(file,'Khác tên',()=>{},new AbortController().signal)).rejects.toMatchObject({bookIds:[bookId],message:expect.stringContaining('Bản nhập chưa hoàn tất')});
+  await db.books.update(bookId,{status:'ready',album:'Tuyển tập',title:'Truyện trong tuyển tập'});
+  const currentSource=(await db.sources.get(sourceId))!;
+  await db.sources.put(await storeSharedEpub({...currentSource,sharedEpub:true}));
+  mockedPackage.open.mockResolvedValueOnce({
+   entries:new Map(),
+   title:'Anthology',
+   author:'Author',
+   spine:[{path:'OPS/p1.xhtml',title:'S1'},{path:'OPS/p2.xhtml',title:'S2'}],
+   navigation:[
+    {path:'OPS/p1.xhtml',fragment:'',title:'S1',children:[{path:'OPS/p1.xhtml',fragment:'',title:'C1',children:[]}]},
+    {path:'OPS/p2.xhtml',fragment:'',title:'S2',children:[{path:'OPS/p2.xhtml',fragment:'',title:'C2',children:[]}]},
+   ],
+  });
+  await expect(importEpubAnthology(file,()=>{},new AbortController().signal)).rejects.toThrow('EPUB này đã có trên thiết bị: "Truyện trong tuyển tập" (Album: Tuyển tập).');
+  expect(book.id).toBe(bookId);
  });
 });
 

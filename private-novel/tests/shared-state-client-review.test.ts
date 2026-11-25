@@ -14,7 +14,12 @@ import {hashBlob} from '../src/features/import-export/services/backup';
 import {ttsHash,writeTtsCursor,readTtsCursor,clearTtsCursor,type TtsCursor} from '../src/features/tts/services/tts-cursor';
 import {queueAiSettings} from '../src/features/ai/services/ai-reading';
 import {installDefaultDictionaries} from '../src/features/sync-cloud/services/cloud-dictionaries';
-import {saveConvertNames,deleteConvertName,readConvertNames,CONVERT_NAMES_KEY} from '../src/features/names-convert/services/convert-names';
+import {saveConvertNames,deleteConvertName,readConvertNames,readAiCommonNames,CONVERT_NAMES_KEY} from '../src/features/names-convert/services/convert-names';
+import {createNamePack,readNamePacks,saveNamePackContent} from '../src/features/names-convert/services/name-packs';
+import {readLocalVietphrase,saveLocalVietphrases} from '../src/features/names-convert/services/local-vietphrase';
+import {AI_FALLBACK_SETTINGS_KEY,DEFAULT_AI_FALLBACK_ORDER,REQUESTED_AI_MODELS,normalizeAiFallbackOrder,readAiFallbackSettings} from '../src/features/ai/services/ai-fallback';
+import {AI_NAME_PROMPT_KEY} from '../src/features/ai/services/ai-name-discovery';
+import {POLISH_OPTIONS_KEY,POLISH_PROMPT_KEY} from '../src/features/ai/services/convert-polish';
 import {restoreCloudSnapshot,contentHash} from '../src/features/sync-cloud/services/cloud-snapshot';
 import {nameTombKey} from '../src/features/sync-cloud/services/shared-name-intents';
 
@@ -286,5 +291,41 @@ describe('independent TTS metadata application',()=>{
  });
  it('explicit stop clears canonical checkpoint and publishes shared tombstone',async()=>{
   await ready();writeTtsCursor(cursor);await queueAiSettings('tts-cursor-shared:'+bookId,async()=>{});ledger.connect();await syncSharedState();clearTtsCursor(bookId);await queueAiSettings('tts-cursor-shared:'+bookId,async()=>{});await syncSharedState();expect(readTtsCursor(bookId)).toBeUndefined();expect((await readLocalSharedRecord({kind:'tts-cursor',bookId,key:''}))?.value).toBeNull();expect([...ledger.rows.values()].find(r=>r.record.kind==='tts-cursor')?.record.value).toBeNull();
+ });
+ it('replicates Name packs, AI fallback order, local Vietphrase overrides, AI common Name keys and AI tool prompts across devices',async()=>{
+  const localPack=await createNamePack('Tam Quốc','$刘备=Lưu Bị');
+  await saveNamePackContent(localPack.id,'$刘备=Lưu Bị\n$关羽=Quan Vũ');
+  const fallbackOrder=normalizeAiFallbackOrder(REQUESTED_AI_MODELS);
+  await db.settings.put({key:AI_FALLBACK_SETTINGS_KEY,value:{order:fallbackOrder,enabled:['gemini-4-hydrogen','gemini-3.8-flash']}});
+  await saveLocalVietphrases([{key:'一次性',value:'dùng một lần'}]);
+  await saveConvertNames('$陈洛=Trần Lạc',{forAi:true});
+  await db.settings.bulkPut([
+   {key:AI_NAME_PROMPT_KEY,value:'Prompt dò Name tùy chỉnh'},
+   {key:POLISH_PROMPT_KEY,value:'Prompt trau chuốt tùy chỉnh'},
+   {key:POLISH_OPTIONS_KEY,value:{splitParts:false}},
+  ]);
+  ledger.connect();await syncSharedState();
+  expect(sharedSyncStatus().state).toBe('synced');
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='name-pack'&&r.record.key===localPack.id)?.record.value).toMatchObject({title:'Tam Quốc',content:'$关羽=Quan Vũ\n$刘备=Lưu Bị'});
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='ai-fallback')?.record.value).toEqual({order:fallbackOrder,enabled:['gemini-4-hydrogen','gemini-3.8-flash']});
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='local-vietphrase')?.record.value).toEqual({entries:[{key:'一次性',value:'dùng một lần'}]});
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='convert-name-ai-keys')?.record.value).toEqual(['陈洛']);
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='ai-tool-settings'&&r.record.key==='name-discovery-prompt')?.record.value).toBe('Prompt dò Name tùy chỉnh');
+
+  await db.delete();await db.open();
+  const otherPack=await createNamePack('Tiên Hiệp','$灵石=Linh thạch');
+  await syncSharedState();
+  expect(sharedSyncStatus().state).toBe('synced');
+  const packsAfter=await readNamePacks();
+  expect(packsAfter.map(p=>p.title).sort()).toEqual(['Tam Quốc','Tiên Hiệp']);
+  expect(readAiFallbackSettings((await db.settings.get(AI_FALLBACK_SETTINGS_KEY))?.value)).toEqual({order:fallbackOrder,enabled:['gemini-4-hydrogen','gemini-3.8-flash']});
+  expect((await readLocalVietphrase()).entries).toEqual([{key:'一次性',value:'dùng một lần'}]);
+  expect((await readLocalVietphrase()).revision).toBeTruthy();
+  expect(await readAiCommonNames()).toEqual([{key:'陈洛',value:'Trần Lạc'}]);
+  expect((await db.settings.get(AI_NAME_PROMPT_KEY))?.value).toBe('Prompt dò Name tùy chỉnh');
+  expect((await db.settings.get(POLISH_PROMPT_KEY))?.value).toBe('Prompt trau chuốt tùy chỉnh');
+  expect((await db.settings.get(POLISH_OPTIONS_KEY))?.value).toEqual({splitParts:false});
+  expect([...ledger.rows.values()].find(r=>r.record.kind==='name-pack'&&r.record.key===otherPack.id)?.record.value).toMatchObject({title:'Tiên Hiệp',content:'$灵石=Linh thạch'});
+  expect(DEFAULT_AI_FALLBACK_ORDER.length).toBeGreaterThan(0);
  });
 });

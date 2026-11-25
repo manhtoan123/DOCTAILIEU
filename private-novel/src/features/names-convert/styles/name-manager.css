@@ -25,10 +25,36 @@
 @media(max-width:360px){.name-manager-search{grid-template-columns:minmax(0,1fr)}.name-manager-search>button{justify-self:start}}
 
 .name-batch-editor{display:flex;flex-direction:column;gap:8px;width:100%;font-size:14px;line-height:1.45;min-width:0}
-.name-batch-guide{font-size:13px;margin:4px 0;color:var(--muted,#666);line-height:1.4}
-.name-batch-textarea{display:block;width:100%;min-width:0;box-sizing:border-box;min-height:240px;height:320px;resize:vertical;overflow:auto;line-height:1.5;font-family:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:4px;background:var(--paper,transparent);color:inherit}
-@media(max-width:600px){.name-batch-textarea{min-height:320px;height:45vh}}
+.name-batch-guide{font-size:13px;margin:4px 0;color:var(--ui-muted,var(--muted,#666));line-height:1.4}
+.name-batch-textarea{display:block;width:100%;min-width:0;box-sizing:border-box;min-height:240px;height:320px;resize:vertical;overflow:auto;line-height:1.55;font-family:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--ui-border,var(--line,#ccc));border-radius:4px;background:var(--paper,var(--ui-surface,transparent));color:inherit}
+@media(max-width:600px){.name-batch-textarea{min-height:240px;height:42vh;font-size:16px}}
 .name-batch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0}
 .name-batch-actions button{min-height:44px;touch-action:manipulation;font:inherit}
-.name-batch-file-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid var(--line,#ccc);border-radius:4px;cursor:pointer;font-size:14px;box-sizing:border-box;touch-action:manipulation;background:transparent;color:inherit}
-.name-batch-file-btn input[type=file]{display:none}
+.name-batch-file-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid var(--ui-border,var(--line,#ccc));border-radius:4px;cursor:pointer;font-size:14px;box-sizing:border-box;touch-action:manipulation;background:var(--paper,var(--ui-surface,transparent));color:inherit}
+.name-batch-file-btn:focus-within{outline:2px solid var(--ui-accent,#2876bc);outline-offset:2px}
+.name-batch-file-btn input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+
+.name-packs-layout{display:grid;grid-template-columns:minmax(220px,270px) minmax(0,1fr);gap:16px;align-items:start;margin-top:10px}
+.name-packs-sidebar{display:grid;gap:10px;min-width:0}
+.name-packs-create{display:grid;gap:8px;padding:10px;border:1px solid var(--ui-border,var(--line,#ccc));border-radius:6px}
+.name-packs-create label{font-size:13px;font-weight:600}
+.name-packs-create-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.name-packs-create input,.name-packs-create button{min-height:44px;box-sizing:border-box}
+.name-packs-list{display:grid;gap:6px}
+.name-pack-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:8px 10px;text-align:left;border:1px solid var(--ui-border,var(--line,#ccc));border-radius:6px;background:var(--ui-surface,transparent);color:inherit}
+.name-pack-item[aria-pressed=true]{background:var(--ui-selected,#e6eef6);border-color:var(--ui-accent,#2876bc);font-weight:600}
+.name-pack-item small{color:var(--ui-muted,var(--muted,#666));white-space:nowrap}
+.name-packs-editor{min-width:0}
+.name-packs-editor-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.name-packs-editor h3{margin:0 0 4px;font-size:16px}
+.name-packs-editor-head h3{margin:0}
+@media(max-width:760px){.name-packs-layout{grid-template-columns:minmax(0,1fr)}}
+
+.reader-panel-names .name-packs-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+
+.reader-name-scope{margin:4px 0 8px}
+.reader-name-pack-loader{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:8px 0}
+.reader-name-pack-loader label{display:grid;gap:4px;flex:1 1 180px;min-width:0;font-size:13px}
+.reader-name-pack-loader select,.reader-name-pack-loader button{min-height:44px;box-sizing:border-box}
+.reader-panel-names .name-batch-textarea{min-height:200px;height:260px;max-height:45dvh;font-size:14px;line-height:1.55}
+@media(max-width:600px){.reader-panel-names .name-batch-textarea{min-height:180px;height:38dvh;max-height:44dvh;font-size:16px}}

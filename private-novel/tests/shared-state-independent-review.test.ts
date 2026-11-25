@@ -233,4 +233,26 @@ describe('independent shared-state SQLite regressions',()=>{
  });
  it('tombstones retain the valid dictionary namespace',()=>{expect(()=>validateSharedRecord({kind:'dictionary',key:'unsupported-kind',value:null})).toThrow();});
  it('tombstones require a nonempty chapter identity',()=>{expect(()=>validateSharedRecord({kind:'chapter',bookId:'book',key:'',value:null})).toThrow();});
+ it('accepts and validates global Name packs, AI fallback order, local Vietphrase, AI common Name keys and AI tool prompts over HTTP D1',async()=>{
+  const records:SharedRecord[]=[
+   validateSharedRecord({kind:'name-pack',key:'pack-1',value:{id:'pack-1',title:'Tam Quốc',content:'$关羽=Quan Vũ\n$刘备=Lưu Bị',updatedAt:100}}),
+   validateSharedRecord({kind:'ai-fallback',key:'',value:{order:['gemini-4-hydrogen','gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemini-2.5-flash','qwen/qwen3.8-27b','gemini-3.5-flash-lite','gemma-4-26b-a4b-it','gemini-3-flash-preview','gemini-3.1-flash-lite','gemini-3.1-pro-preview','gemma-4-31b-it'],enabled:['gemini-4-hydrogen','gemini-3.8-flash']}}),
+   validateSharedRecord({kind:'local-vietphrase',key:'',value:{entries:[{key:'一次性',value:'dùng một lần'}]}}),
+   validateSharedRecord({kind:'convert-name-ai-keys',key:'',value:['陈洛']}),
+   validateSharedRecord({kind:'ai-tool-settings',key:'name-discovery-prompt',value:'Prompt tìm Name'}),
+   validateSharedRecord({kind:'ai-tool-settings',key:'convert-polish-prompt',value:'Prompt trau chuốt'}),
+   validateSharedRecord({kind:'ai-tool-settings',key:'convert-polish-options',value:{splitParts:true}}),
+  ];
+  for(const record of records){
+   const res=await put(record);
+   expect(res.status).toBe(200);
+  }
+  const page=await (await get()).json();
+  expect(page.rows).toHaveLength(records.length);
+  expectExactLedger();
+  expect(()=>validateSharedRecord({kind:'name-pack',key:'pack-1',value:{id:'mismatch',title:'Tam Quốc',content:'',updatedAt:1}})).toThrow();
+  expect(()=>validateSharedRecord({kind:'ai-fallback',key:'',value:{order:['gemini-3.8-flash'],enabled:[]}})).toThrow();
+  expect(()=>validateSharedRecord({kind:'local-vietphrase',key:'',value:{entries:[]}})).toThrow();
+  expect(()=>validateSharedRecord({kind:'ai-tool-settings',key:'unknown-tool',value:'x'})).toThrow();
+ });
 });

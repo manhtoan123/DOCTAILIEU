@@ -1,20 +1,29 @@
 /** Bounded SSE decoding; only nonempty, validated model text counts as activity. */
 import {normalizeGroqResponse} from './ai-groq';
 export class AiUpstreamStreamError extends Error {
-  constructor(readonly reason:string){super('Invalid AI stream');}
+  constructor(readonly reason:string,readonly status?:number,readonly code?:string){super('Invalid AI stream');}
 }
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 export async function readAiUpstreamStream(response:Response,signal:AbortSignal,activity:(text?:string)=>void,limit:number,maxResult:number,groq=false):Promise<unknown>{
   if(response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='text/event-stream')throw new AiUpstreamStreamError('upstream_content_type');
   const reader=response.body?.getReader();if(!reader)throw new AiUpstreamStreamError('upstream_empty_result');
   const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:false});let size=0,buffer='',event:string[]=[],answer='',finishReason:unknown,usage:Record<string,unknown>|undefined,ended=false,events=0;
-  function fail(reason='upstream_schema'):never{throw new AiUpstreamStreamError(reason);}
+  function fail(reason='upstream_schema',status?:number,code?:string):never{throw new AiUpstreamStreamError(reason,status,code);}
   const dispatch=()=>{
     if(!event.length)return;const raw=event.join('\n');event=[];
     if(++events>8192)fail('size_limit');
-    if(raw==='[DONE]'){if(finishReason===undefined)fail('upstream_finish_reason');return;}
+    if(raw==='[DONE]'){if(finishReason===undefined)fail('upstream_body_read');return;}
     let data:unknown;try{data=JSON.parse(raw);if(groq)data=normalizeGroqResponse(data,true);}catch{fail('upstream_invalid_json');}
-    if(!record(data)||data.error!==undefined)fail();
+    if(!record(data))fail();
+    if(data.error!==undefined){
+      if(record(data.error)){
+        const errCode=typeof data.error.code==='number'?data.error.code:0;
+        const errStatus=typeof data.error.status==='string'?data.error.status:'';
+        if(errCode===429||errStatus==='RESOURCE_EXHAUSTED')fail('upstream_http',429,'ai_rate_limited');
+        if(errCode>=500&&errCode<=599||errStatus==='UNAVAILABLE'||errStatus==='INTERNAL'||errStatus==='DEADLINE_EXCEEDED')fail('upstream_http',errCode>=500&&errCode<=599?errCode:503,'ai_upstream_error');
+      }
+      fail();
+    }
     if(data.usageMetadata!==undefined){
       if(!record(data.usageMetadata))fail('upstream_usage');
       for(const key of ['promptTokenCount','candidatesTokenCount']){const value=data.usageMetadata[key];if(value!==undefined&&(!Number.isSafeInteger(value)||Number(value)<0||Number(value)>1000000))fail('upstream_usage');}
@@ -56,7 +65,7 @@ export async function readAiUpstreamStream(response:Response,signal:AbortSignal,
     }
     consume(decoder.decode());if(buffer)line(buffer.replace(/\r$/,''));dispatch();
     ended=true;
-    if(finishReason===undefined)fail('upstream_finish_reason');
+    if(finishReason===undefined)fail('upstream_body_read');
     return {candidates:[{content:{parts:[{text:answer}]},finishReason}],...(usage?{usageMetadata:usage}:{})};
   }catch(error){if(error instanceof AiUpstreamStreamError||signal.aborted)throw error;throw new AiUpstreamStreamError('upstream_body_read');}
   finally{signal.removeEventListener('abort',abort);if(!ended)void reader.cancel().catch(()=>{});reader.releaseLock();}

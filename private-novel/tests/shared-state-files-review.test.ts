@@ -4,14 +4,25 @@ import {build} from 'esbuild';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {sharedRecordId,type SharedRecord} from '../src/features/sync-cloud/services/shared-state-schema';
+import type {SharedStateRow} from '../src/features/sync-cloud/services/shared-state-sync';
 
 // Actual workerd + local D1/R2 only. Fixture wrappers inject storage/network
 // failures while production handlers, FixedLengthStream and checksum PUT run.
 const entry=`
 import {handleSharedFiles} from './server/shared-state-files';
 import {handleSharedState} from './server/shared-state';
+import {handlePixivAvatar} from './functions/api/pixiv-avatar';
 export default {async fetch(request,env,ctx){
  const url=new URL(request.url),fixture=url.searchParams.get('fixture');
+ if(url.pathname==='/api/pixiv-avatar')return handlePixivAvatar(request,async target=>{
+  if(typeof target==='string'&&target==='https://www.pixiv.net/ajax/user/81234567'){
+   return Response.json({body:{imageBig:'https://i.pximg.net/user-profile/img/sample_170.png'}});
+  }
+  if(String(target)==='https://i.pximg.net/user-profile/img/sample_170.png'){
+   return new Response(new Uint8Array([1,2,3,4]),{headers:{'Content-Type':'image/png'}});
+  }
+  throw Error('Unexpected request');
+ });
  if(url.pathname==='/api/state')return handleSharedState(request,env);
  let cancelled=false;
  if(['reject-put','null-put','pre-aborted'].includes(fixture)){
@@ -48,6 +59,34 @@ beforeAll(async()=>{
 afterAll(async()=>{await runtime?.dispose();},30000);
 
 describe('independent actual workerd shared files publication',()=>{
+ it('round-trips Album links over HTTP and rejects an unsafe replacement',async()=>{
+  const endpoint='https://synthetic.test/api/state';
+  const entry={id:'synthetic-album',name:'Author/Series',updatedAt:1,links:['https://example.test/novels']};
+  const record:SharedRecord={kind:'albums',key:'',value:{version:1,albums:[entry]}};
+  const id=await sharedRecordId(record);
+  const put=(value:SharedRecord,baseRevision:number)=>runtime.dispatchFetch(endpoint,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,baseRevision,record:value})});
+  const saved=await put(record,0);
+  expect(saved.status).toBe(200);
+  const {row}=await saved.json() as {row:SharedStateRow};
+  const bad={...record,value:{version:1,albums:[{...entry,links:['javascript:alert(1)']}]}};
+  expect((await put(bad,row.revision)).status).toBe(400);
+  const restored=await runtime.dispatchFetch(endpoint);
+  expect((await restored.json() as {rows:SharedStateRow[]}).rows).toContainEqual(row);
+  expect(row.record).toEqual(record);
+
+  const pixiv='https://synthetic.test/api/pixiv-avatar?id=';
+  expect((await runtime.dispatchFetch(pixiv+'invalid')).status).toBe(400);
+  const image=await runtime.dispatchFetch(pixiv+'81234567');
+  expect(image.status).toBe(200);
+  const content=new Uint8Array(await image.arrayBuffer()),sha256=digest(content);
+  const avatar={userId:'81234567',image:{sha256,bytes:content.length,mime:'image/png'}};
+  const upgraded={...record,value:{version:1,albums:[{...entry,links:['https://www.pixiv.net/en/users/81234567'],avatar}]}};
+  expect((await put(upgraded,row.revision)).status).toBe(413);
+  expect((await upload(sha256,content)).status).toBe(200);
+  const withAvatar=await put(upgraded,row.revision);
+  expect(withAvatar.status).toBe(200);
+  expect((await withAvatar.json() as {row:SharedStateRow}).row.record).toEqual(upgraded);
+ });
  it('manifest rejects absent/pending proof, then publishes only after exact checksum/size PUT',async()=>{
   const content=bytes('甲=Giáp\n乙=Ất😀\n'),sha=digest(content),database=await runtime.getD1Database('DB');
   expect((await statePut(sha,content.length)).status).not.toBe(200);

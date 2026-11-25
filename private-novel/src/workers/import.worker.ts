@@ -1,4 +1,5 @@
 import {cleanImportedTitle,ImportAdvertisingFilter} from '../features/import-export/services/import-advertising';
+import {compileCustomRegex} from '../features/import-export/services/custom-regex';
 import {createSHA256} from 'hash-wasm';
 import {StreamingSplitter,type Part} from '../features/import-export/services/splitter';
 import {cleanTitle} from '../core/domain';
@@ -25,7 +26,7 @@ self.onmessage=async(e:MessageEvent)=>{
     self.postMessage({type:'progress',phase,read,total} satisfies TxtWorkerProgress);
   };
   try{
-    const regex=pattern?new RegExp(pattern,'iu'):undefined;
+    const regex=compileCustomRegex(pattern);
     progress('encoding',0,file.size);
     const actualEncoding=await resolveTextEncoding(file,encoding,undefined,(read,total)=>progress('encoding',read,total));
     if(!pattern)progress('headings',0,file.size);

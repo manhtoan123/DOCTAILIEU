@@ -1,3 +1,5 @@
+import {apiUrl} from '../../../core/runtime-origin';
+import {readBundledDictionaryManifest} from '../../names-convert/services/bundled-dictionaries';
 import {db} from '../../../core/db';
 import {hashBlob} from '../../import-export/services/backup';
 import {readDictionary} from '../../names-convert/services/dictionary-reader';
@@ -19,20 +21,21 @@ async function bounded(response:Response,limit:number){
 /** Migrate selected custom dictionaries once; stock dictionary bytes stay on their existing endpoint. */
 export async function initializeSharedDictionaries(){
  if(await db.settings.get('shared-dictionaries-initialized'))return true;
- const rows:DictionaryFile[]=[];for(const row of await db.dictionaries.toArray())if(!await db.settings.get(SHARED_DICTIONARY_PREFIX+row.kind))rows.push(row);if(!rows.length){await db.settings.put({key:'shared-dictionaries-initialized',value:true});return true;}
+ const bundled=(await readBundledDictionaryManifest())?.dictionaries??[];
+ const rows:DictionaryFile[]=[];for(const row of await db.dictionaries.toArray())if(!bundled.some(d=>d.kind===row.kind&&d.sha256===row.sha256)&&!await db.settings.get(SHARED_DICTIONARY_PREFIX+row.kind))rows.push(row);if(!rows.length){await db.settings.put({key:'shared-dictionaries-initialized',value:true});return true;}
  let defaults:{kind:string;sha256:string}[]=[];
- try{const response=await fetch('/api/cloud/dictionaries',{credentials:'same-origin',signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error();const manifest=JSON.parse(await(await bounded(response,16384)).text());if(manifest.version!==1||!Array.isArray(manifest.dictionaries)||manifest.dictionaries.length>10)throw Error();defaults=manifest.dictionaries;}catch{return false;}
+ try{const response=await fetch(apiUrl('/api/cloud/dictionaries'),{credentials:'same-origin',signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error();const manifest=JSON.parse(await(await bounded(response,16384)).text());if(manifest.version!==1||!Array.isArray(manifest.dictionaries)||manifest.dictionaries.length>10)throw Error();defaults=manifest.dictionaries;}catch{return false;}
  await db.transaction('rw',[db.settings,db.dictionaries],async()=>{for(const row of rows){const current=await db.dictionaries.get(row.kind);if(current?.sha256!==row.sha256||await db.settings.get(SHARED_DICTIONARY_PREFIX+row.kind))continue;if(!defaults.some(d=>d.kind===row.kind&&d.sha256===row.sha256))await markSharedDictionary(row);}await db.settings.put({key:'shared-dictionaries-initialized',value:true});});
  return true;
 }
 export async function publishSharedDictionary(record:SharedRecord){
  if(record.value===null)return;const value=record.value as SharedDictionary,url='/api/state-files/'+value.sha256;
- const head=await fetch(url,{method:'HEAD',credentials:'same-origin',signal:AbortSignal.timeout(30000)});
+ const head=await fetch(apiUrl(url),{method:'HEAD',credentials:'same-origin',signal:AbortSignal.timeout(30000)});
  if(head.ok&&head.headers.get('X-Content-SHA256')===value.sha256&&Number(head.headers.get('Content-Length'))===value.bytes){await db.settings.delete(stashKey(value.sha256));return;}
  const stored=(await db.settings.get(stashKey(value.sha256)))?.value;
  const current=await db.dictionaries.get(record.key as DictKind),blob=stored instanceof Blob?stored:current?.sha256===value.sha256?current.blob:undefined;
  if(!blob||blob.size!==value.bytes||await hashBlob(blob)!==value.sha256)throw Error('File từ điển đã đổi trước khi tải lên; bản sửa vẫn giữ trên máy.');
- const response=await fetch(url,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Dictionary-Bytes':String(blob.size)},body:blob,signal:AbortSignal.timeout(180000)});
+ const response=await fetch(apiUrl(url),{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Dictionary-Bytes':String(blob.size)},body:blob,signal:AbortSignal.timeout(180000)});
  const reply=JSON.parse(await(await bounded(response,4096)).text());if(!response.ok||reply.sha256!==value.sha256||reply.bytes!==blob.size)throw Error('Chưa đồng bộ được file từ điển; bản trên máy vẫn được giữ.');
  await db.settings.delete(stashKey(value.sha256));
 }
@@ -43,7 +46,7 @@ export function loadSharedDictionaries(onStatus:(text:string)=>void=()=>{},kinds
   const record=validateSharedRecord(setting.value);if(record.value===null||!kinds.includes(record.key as DictKind))continue;const value=record.value as SharedDictionary,kind=record.key as DictKind;if(!dictionaryKinds.includes(kind))throw Error('Loại từ điển không hợp lệ.');
   const before=await db.dictionaries.get(kind);if(before?.sha256===value.sha256)continue;
   const patched=kind==='names'?(await db.settings.get('shared-common-applied'))?.value as {baseSha256?:string;sha256:string}|undefined:undefined;if(patched?.baseSha256===value.sha256&&patched.sha256===before?.sha256)continue;
-  onStatus(`Đang tải ${value.name} đã đồng bộ…`);const response=await fetch('/api/state-files/'+value.sha256,{credentials:'same-origin',signal:AbortSignal.timeout(180000)});if(!response.ok)throw Error('File từ điển chưa tải được.');
+  onStatus(`Đang tải ${value.name} đã đồng bộ…`);const response=await fetch(apiUrl('/api/state-files/'+value.sha256),{credentials:'same-origin',signal:AbortSignal.timeout(180000)});if(!response.ok)throw Error('File từ điển chưa tải được.');
   const blob=await bounded(response,value.bytes);if(blob.size!==value.bytes||await hashBlob(blob)!==value.sha256)throw Error('Từ điển tải về không khớp checksum.');if(!(await readDictionary(kind,blob,value.name)).valid)throw Error('Từ điển tải về không hợp lệ.');
   await db.transaction('rw',[db.settings,db.dictionaries],async()=>{const latest=await db.settings.get(setting.key),current=await db.dictionaries.get(kind);if(JSON.stringify(latest?.value)!==JSON.stringify(setting.value)||current?.sha256!==before?.sha256||current?.updatedAt!==before?.updatedAt)return;await db.dictionaries.put({kind,name:value.name,sha256:value.sha256,blob,updatedAt:Date.now()});count++;});
  }return count;

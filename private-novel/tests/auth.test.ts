@@ -15,5 +15,5 @@ describe('server access gate',()=>{
 it('permits only the explicit public TTS origin in connect-src while keeping executable/media boundaries',()=>{
  const csp=secure(new Response('test')).headers.get('Content-Security-Policy')!;
  expect(csp.split(';').map(s=>s.trim()).find(s=>s.startsWith('connect-src'))).toBe("connect-src 'self' https://ottsy.weilbyte.dev");
- expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");expect(csp).toContain("media-src 'self' blob:");expect(csp).toContain("object-src 'none'");
+ expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");expect(csp).toContain("worker-src 'self' blob:");expect(csp).toContain("media-src 'self' blob:");expect(csp).toContain("object-src 'none'");
 });

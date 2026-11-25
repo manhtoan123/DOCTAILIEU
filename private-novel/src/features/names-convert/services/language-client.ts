@@ -5,11 +5,14 @@ import {readConvertNames} from './convert-names';
 import {convertCache,convertCacheKey,effectiveConvertOptions} from './convert-cache';
 import {chooseBackendMessage,convertBackend,convertAndLookupOnServer,convertOnServer,lookupOnServer} from './convert-server-client';
 import {readLocalVietphrase} from './local-vietphrase';
-let epoch=0;let worker:Worker|undefined;let signature='';let sequence=0;let queue:Promise<unknown>=Promise.resolve();
+import {isAndroidApp} from '../../../core/runtime-origin';
+import {installBundledDictionaries} from '../../sync-cloud/services/install-bundled-dictionaries';
+let epoch=0;let worker:Worker|undefined;let baseSignature='';let loadedOverridesKey='';let sequence=0;let queue:Promise<unknown>=Promise.resolve();
 let onStatus:(message:string)=>void=()=>{};let stats:DictionaryStats[]=[];
+let bundledReady:Promise<number>|undefined;
 const pending=new Map<number,(error:Error)=>void>();
 export function setLanguageStatus(fn:(message:string)=>void){onStatus=fn;}
-export function resetLanguage(){epoch++;for(const cancel of [...pending.values()])cancel(new Error('Từ điển đã thay đổi. Hãy Convert lại.'));worker?.terminate();worker=undefined;signature='';stats=[];onStatus('');}
+export function resetLanguage(){epoch++;for(const cancel of [...pending.values()])cancel(new Error('Từ điển đã thay đổi. Hãy Convert lại.'));worker?.terminate();worker=undefined;baseSignature='';loadedOverridesKey='';bundledReady=undefined;stats=[];onStatus('');}
 async function request(type:string,data:Record<string,unknown>):Promise<unknown> {
   if(convertBackend()!=='local')throw new Error('Đích Convert đã thay đổi.');
   worker??=new Worker(new URL('../../../workers/language.worker.ts',import.meta.url),{type:'module'});const w=worker;const id=++sequence;
@@ -26,24 +29,33 @@ async function request(type:string,data:Record<string,unknown>):Promise<unknown>
 }
 function checkEpoch(expected:number){if(expected!==epoch)throw new Error('Từ điển đã thay đổi. Hãy Convert lại.');}
 async function localDictionarySnapshot(includeOverrides=true){
+  if(isAndroidApp)await (bundledReady??=installBundledDictionaries(onStatus).catch(error=>{bundledReady=undefined;throw error;}));
   const [files,overrides]=await Promise.all([db.dictionaries.toArray(),includeOverrides?readLocalVietphrase():undefined]);
-  const identities:unknown[] = files.map(f=>[f.kind,f.sha256,f.updatedAt,f.blob.size]);
-  // Keep persisted cache hits for unmodified dictionaries, including the empty engine.
-  if(overrides?.revision)identities.push({localVietphrase:overrides.revision});
-  return {files,overrides:overrides?.entries??[],dictionarySignature:JSON.stringify(identities)};
+  const baseIdentities:unknown[] = files.map(f=>[f.kind,f.sha256,f.updatedAt,f.blob.size]);
+  const baseSig=JSON.stringify(baseIdentities);
+  const overridesKey=overrides?.revision??'';
+  const identities=overridesKey?[...baseIdentities,{localVietphrase:overridesKey}]:baseIdentities;
+  return {files,overrides:overrides?.entries??[],baseSig,overridesKey,dictionarySignature:JSON.stringify(identities)};
 }
 export async function localDictionarySignature(){
   return (await localDictionarySnapshot()).dictionarySignature;
 }
 async function ensureLoaded(expected:number,includeOverrides=true){
   checkEpoch(expected);
-  const {files,overrides,dictionarySignature}=await localDictionarySnapshot(includeOverrides);
+  const {files,overrides,baseSig,overridesKey,dictionarySignature}=await localDictionarySnapshot(includeOverrides);
   checkEpoch(expected);
-  if(signature!==dictionarySignature||!worker){
+  if(baseSignature!==baseSig||!worker){
     try{
       stats=await request('load',{files,overrides}) as DictionaryStats[];
       checkEpoch(expected);
-      signature=dictionarySignature;
+      baseSignature=baseSig;
+      loadedOverridesKey=overridesKey;
+    }catch(e){if(expected===epoch)resetLanguage();throw e;}
+  }else if(loadedOverridesKey!==overridesKey){
+    try{
+      await request('setOverrides',{overrides});
+      checkEpoch(expected);
+      loadedOverridesKey=overridesKey;
     }catch(e){if(expected===epoch)resetLanguage();throw e;}
   }
   return dictionarySignature;

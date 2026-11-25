@@ -3,11 +3,12 @@ import {withBookLock} from './book-lock';
 import {normalizeAlbum} from './albums';
 import type {Book} from '../../../core/domain';
 import {ALBUM_NAMES_PREFIX,albumNameKey,albumNameSetting,nameAlbumRoot,parseAlbumNameKey} from '../../names-convert/services/album-name-schema';
-import {validateSharedRecord} from '../../sync-cloud/services/shared-state-schema';
+import {SHARED_STATE_MAX_ROW_BYTES,validateSharedRecord} from '../../sync-cloud/services/shared-state-schema';
+import {albumAvatarSource,albumLinks,validateAlbumAvatar,validateAlbumLinks,type AlbumAvatar} from './album-links';
 import {validateAlbumNameCapacity} from '../../names-convert/services/scoped-names';
 
 export const ALBUM_REGISTRY_KEY='album-registry-v1';
-export interface AlbumEntry {id:string;name:string;updatedAt:number}
+export interface AlbumEntry {id:string;name:string;updatedAt:number;links?:string[];avatar?:AlbumAvatar}
 export interface AlbumRegistry {version:1;albums:AlbumEntry[]}
 const MAX_ALBUMS=1000;
 function fail():never{throw new Error('Kho Album không hợp lệ; dữ liệu đã lưu được giữ nguyên.');}
@@ -21,7 +22,9 @@ function validate(value:unknown):AlbumRegistry{
     const a=record(value);
     if(typeof a.id!=='string'||!a.id.trim()||a.id.length>200||/[\u0000-\u001f\u007f]/.test(a.id)||typeof a.updatedAt!=='number'||!Number.isSafeInteger(a.updatedAt)||a.updatedAt<0)fail();
     const albumName=name(a.name);if(albumName!==a.name)fail();
-    return {id:a.id as string,name:albumName,updatedAt:a.updatedAt as number};
+    const links=a.links===undefined?undefined:validateAlbumLinks(a.links);
+    const avatar=a.avatar===undefined?undefined:validateAlbumAvatar(a.avatar,links??[]);
+    return {id:a.id as string,name:albumName,updatedAt:a.updatedAt as number,...(links?{links}:{}),...(avatar?{avatar}:{})};
   });
   if(new Set(albums.map(a=>a.id)).size!==albums.length||new Set(albums.map(a=>a.name)).size!==albums.length)fail();
   return {version:1,albums};
@@ -60,6 +63,34 @@ export async function createAlbum(value:string):Promise<AlbumEntry>{
   const albumName=name(value);return transaction(async({registry})=>{
     if(registry.albums.some(a=>a.name===albumName))throw new Error('Tên Album đã tồn tại.');
     const album={id:crypto.randomUUID(),name:albumName,updatedAt:Date.now()};registry.albums.push(album);await store(registry);return album;
+  });
+}
+export async function saveAlbumLinks(path:string,previous:string[],links:string[]):Promise<void>{
+  const albumName=name(path),next=validateAlbumLinks(links);
+  await transaction(async({registry})=>{
+    const entry=registry.albums.find(a=>a.name===albumName);
+    if(JSON.stringify(albumLinks(albumName,entry?.links))!==JSON.stringify(previous))throw Error('Link dẫn đã thay đổi. Hãy mở lại trình sửa để xem bản mới.');
+    if(JSON.stringify(next)===JSON.stringify(previous))return;
+    const avatar=entry?.avatar;
+    const updated={id:entry?.id??crypto.randomUUID(),name:albumName,updatedAt:Date.now(),links:next,
+      ...(avatar&&albumAvatarSource(next)?.id===avatar.userId?{avatar}:{})};
+    registry.albums=entry?registry.albums.map(a=>a.id===entry.id?updated:a):[...registry.albums,updated];
+    await storeAlbumMetadata(registry);
+  });
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('shared-state-changed'));
+}
+async function storeAlbumMetadata(registry:AlbumRegistry){
+  const bytes=new TextEncoder().encode(JSON.stringify({kind:'albums',key:'',value:registry})).length;
+  if(bytes>SHARED_STATE_MAX_ROW_BYTES)throw Error('Kho Album đã đầy. Hãy rút ngắn hoặc xóa bớt link.');
+  await store(registry);
+}
+export async function attachAlbumAvatar(path:string,avatar:AlbumAvatar):Promise<void>{
+  await transaction(async({registry})=>{
+    const entry=registry.albums.find(a=>a.name===path);
+    if(!entry?.links||entry.avatar||albumAvatarSource(entry.links)?.id!==avatar.userId)return;
+    entry.avatar=validateAlbumAvatar(avatar,entry.links);
+    entry.updatedAt=Date.now();
+    await storeAlbumMetadata(registry);
   });
 }
 export async function renameAlbum(id:string,value:string):Promise<AlbumEntry>{

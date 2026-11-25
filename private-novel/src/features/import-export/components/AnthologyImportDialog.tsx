@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {anthologyGroups,deriveAnthologyFiles,type AnthologyOutline} from '../services/anthology';
 import {Modal,errorText} from '../../../shared/components/common';
+import {formatBytes} from '../../../core/domain';
 
 export default function AnthologyImportDialog({file,encoding,onBack,onPrepared}:{file:File;encoding:string;onBack:()=>void;onPrepared:(files:File[],titles:string[],encoding:string)=>void}){
   const [outline,setOutline]=useState<AnthologyOutline>(),[starts,setStarts]=useState<number[]>([]),[titles,setTitles]=useState<Record<number,string>>({});
@@ -32,19 +33,38 @@ export default function AnthologyImportDialog({file,encoding,onBack,onPrepared}:
     finally{operation.current=undefined;if(mounted.current)setBusy(false);}
   }
   function back(){if(operation.current){operation.current.abort();return;}onBack();}
-  return <Modal title="Tách tuyển tập thành nhiều truyện" wide onClose={back}>
-    <p>{file.name} — đánh dấu dòng bắt đầu mỗi truyện. Những mốc không đánh dấu vẫn là chương/phần trong truyện trước.</p>
-    <p className="muted">Mỗi truyện lưu phần TXT tương ứng, giữ nguyên byte và thứ tự. Ghép các phần theo thứ tự sẽ khôi phục toàn bộ file tuyển tập. Chưa nhập ở bước này; bước tiếp theo xem trước chương và chọn Album.</p>
-    <details open={error?true:undefined}><summary>Regex mốc truyện (tùy chọn)</summary><label>Mẫu nhận diện mốc<input value={pattern} disabled={busy} onChange={event=>setPattern(event.target.value)} placeholder="Ví dụ: ^书名[:：]"/></label><p className="muted">Để trống: ưu tiên 书名/作品, 文件N: tên.txt hoặc 《tên》 作者: tác giả nếu có ít nhất hai mốc; nếu không, dò 第N章/部/卷/篇. Chương không bị tách thành truyện khi đã nhận diện được tên truyện riêng. Luôn kiểm tra ranh giới trước khi nhập.</p><p className="muted">Nếu file thực sự có dòng 文件1: tên.txt, dùng mẫu <code>{'^文件\\s*[0-9０-９]+\\s*[:：]\\s*.+\\.txt\\s*$'}</code>. Không dùng nhãn chỉ được thêm khi sao chép văn bản.</p></details>
-    {pending&&<p role="status">Đang phân tích mốc truyện…</p>}
-    {error&&<p className="notice error" role="alert">{error}</p>}
+  return <Modal title="Tách tuyển tập thành nhiều truyện" wide className="anthology-import-dialog" onClose={back}>
+    <p className="anthology-source" title={file.name}>{file.name}</p>
+    <p className="muted anthology-hint">Đánh dấu dòng bắt đầu mỗi truyện; mốc không đánh dấu thuộc truyện trước. Giữ nguyên byte, chưa nhập ở bước này.</p>
+    <details className="anthology-regex" open={error?true:undefined}>
+      <summary>Regex mốc truyện</summary>
+      <input aria-label="Mẫu nhận diện mốc" value={pattern} disabled={busy} onChange={event=>setPattern(event.target.value)} placeholder="Ví dụ: ^书名[:：]"/>
+      <small className="muted">Để trống để tự dò 书名/作品, 文件N: tên.txt, 《tên》 作者 hoặc 第N章/部/卷/篇. Hỗ trợ Lookbehind (?&lt;=...), (?&lt;!...) xuyên/giữa dòng và /pattern/imsv.</small>
+    </details>
+    {pending&&<p className="anthology-summary" role="status">Đang phân tích mốc truyện…</p>}
     {outline&&<>
-      <p role="status"><strong>{starts.length} truyện dự kiến</strong> · {outline.markers.length} mốc · {outline.encoding}</p>
-      {!!outline.warnings.length&&<details open><summary>Cần kiểm tra ({outline.warnings.length})</summary><ul>{outline.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul></details>}
-      {starts.length>100&&<p role="alert">Tối đa 100 truyện mỗi lần. Bỏ bớt mốc bắt đầu để gộp các phần cùng truyện.</p>}
-      <section aria-label="Mốc bắt đầu truyện" className="anthology-markers">{outline.markers.map((marker,index)=><label key={marker.offset}><input type="checkbox" disabled={busy||index===0} checked={starts.includes(index)} onChange={()=>toggle(index)}/><span>Dòng {marker.line} · {marker.title}</span></label>)}</section>
-      <section aria-label="Các truyện sẽ nhập">{groups.map((group,index)=><label key={group.markerIndex}>Tên truyện {index+1}<input maxLength={300} disabled={busy} value={titles[group.markerIndex]??group.title} onChange={event=>setTitles(current=>({...current,[group.markerIndex]:event.target.value}))}/><small>{group.headingCount} mốc nội dung · {(group.end-group.start).toLocaleString('vi')} byte</small></label>)}</section>
+      <p className="anthology-summary" role="status"><strong>{starts.length} truyện dự kiến</strong> · {outline.markers.length} mốc · {outline.encoding}</p>
+      {!!outline.warnings.length&&<details className="anthology-warnings" open><summary>Cần kiểm tra ({outline.warnings.length})</summary><ul>{outline.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul></details>}
+      <div className="anthology-columns">
+        <section aria-label="Mốc bắt đầu truyện" className="anthology-panel">
+          <h3>Mốc bắt đầu</h3>
+          <div className="anthology-markers">{outline.markers.map((marker,index)=><label key={marker.offset}><input type="checkbox" disabled={busy||index===0} checked={starts.includes(index)} onChange={()=>toggle(index)}/><small>Dòng {marker.line}</small><span>{marker.title}</span></label>)}</div>
+        </section>
+        <section aria-label="Các truyện sẽ nhập" className="anthology-panel">
+          <h3>Tên truyện</h3>
+          <ol className="anthology-stories">{groups.map((group,index)=><li key={group.markerIndex}>
+            <span className="anthology-story-index" aria-hidden="true">{index+1}</span>
+            <div><input aria-label={`Tên truyện ${index+1}`} maxLength={300} disabled={busy} value={titles[group.markerIndex]??group.title} onChange={event=>setTitles(current=>({...current,[group.markerIndex]:event.target.value}))}/>
+            <small>{group.headingCount} mốc · {formatBytes(group.end-group.start)}</small></div>
+          </li>)}</ol>
+        </section>
+      </div>
     </>}
-    <footer><button onClick={back}>{busy?'Hủy xử lý':'Quay lại'}</button><button className="primary" disabled={pending||busy||groups.length<2} onClick={()=>void prepare()}>{busy?'Đang kiểm tra file…':'Tiếp tục xem trước chương'}</button></footer>
+    <footer>
+      {error&&<p className="notice error" role="alert">{error}</p>}
+      {starts.length>100&&<p className="notice error" role="alert">Tối đa 100 truyện mỗi lần. Bỏ bớt mốc bắt đầu để gộp các phần cùng truyện.</p>}
+      <button onClick={back}>{busy?'Hủy xử lý':'Quay lại'}</button>
+      <button className="primary" disabled={pending||busy||groups.length<2} onClick={()=>void prepare()}>{busy?'Đang kiểm tra file…':'Tiếp tục xem trước chương'}</button>
+    </footer>
   </Modal>;
 }

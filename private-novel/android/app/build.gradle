@@ -1,0 +1,79 @@
+apply plugin: 'com.android.application'
+
+def versionPropsFile = file('version.properties')
+def versionProps = new Properties()
+if (versionPropsFile.exists()) {
+    versionPropsFile.withInputStream { versionProps.load(it) }
+}
+def appVersionCode = (versionProps.getProperty('versionCode') ?: '2').toInteger()
+def appVersionName = versionProps.getProperty('versionName') ?: '0.2.0'
+
+def signingPropsPath = System.getenv('THU_PHONG_SIGNING_PROPS')
+if (!signingPropsPath && System.getenv('LOCALAPPDATA')) {
+    signingPropsPath = "${System.getenv('LOCALAPPDATA')}/ThuPhongAndroidTools/release-signing.properties"
+}
+def releaseSigningProps = new Properties()
+def hasReleaseSigning = false
+if (signingPropsPath) {
+    def signingFile = file(signingPropsPath)
+    if (signingFile.exists()) {
+        signingFile.withInputStream { releaseSigningProps.load(it) }
+        hasReleaseSigning = releaseSigningProps.getProperty('storeFile') &&
+            releaseSigningProps.getProperty('storePassword') &&
+            releaseSigningProps.getProperty('keyAlias') &&
+            releaseSigningProps.getProperty('keyPassword')
+    }
+}
+
+android {
+    namespace "vn.thuphong.reader"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "vn.thuphong.reader"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode appVersionCode
+        versionName appVersionName
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(releaseSigningProps.getProperty('storeFile'))
+                storePassword releaseSigningProps.getProperty('storePassword')
+                keyAlias releaseSigningProps.getProperty('keyAlias')
+                keyPassword releaseSigningProps.getProperty('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'

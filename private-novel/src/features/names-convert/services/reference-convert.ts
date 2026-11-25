@@ -3,8 +3,11 @@ import type {DictKind} from '../../../core/domain';
 import {nameSourceKey,parseNameValue,NAME_IMAGE_LIMIT,type NameImage} from './name-images';
 
 // Reimplemented from the observed ZXC pipeline; no upstream code/data is bundled.
-type DictionaryIndex={values:Map<string,string>|{get(key:string):string|undefined;has(key:string):boolean};get(key:string,normalized?:boolean):string|undefined;match(text:string,at:number,normalized?:boolean):[string,string]|undefined};
+type DictionaryIndex={values:Map<string,string>|{get(key:string):string|undefined;has(key:string):boolean};get(key:string,normalized?:boolean):string|undefined;match(text:string,at:number,normalized?:boolean,minLength?:number):[string,string]|undefined};
 type Indexes=Record<DictKind,DictionaryIndex>;
+export type StaticNameEntry={value:string;type:string;user:boolean;order:number};
+export type StaticNamesCache={entries:Map<string,StaticNameEntry>;lengths:Map<string,number[]>;nextOrder:number};
+export type CompiledRule={before:string;after:string;value:string;pattern:RegExp};
 type Mapped={text:string;starts:number[];ends:number[]};
 const punctuation=new Map<string,string>([
  ['。','.'],['、',','],['．','.'],['，',','],['：',':'],['；',';'],['？','?'],['！','!'],['～','~'],
@@ -13,8 +16,9 @@ const punctuation=new Map<string,string>([
 ]);
 const punctuationChars=new Set([...punctuation.keys(),...punctuation.values(),'“','”','‘','’','«','»','『','』','「','」','《','》','〈','〉',...`.,:;?!~"'()[]{}<>*#$%^&+=@-_\x60|/\\`].flatMap(s=>[...s]));
 const openings=new Set(['(','[','{','“','‘','«','<','【','〖','〔','《','〈','「','『']);
-const closings=new Set([')',']','}','”','’','»','>',',','.','!','?',';',':','。','：','；','，','、','！','？','……','～','—','」','』']);
+const closings=new Set([')',']','}','”','’','»','>',',','.','!','?',';',':','~','…','。','：','；','，','、','！','？','……','～','—','」','』']);
 const separators=new Set([...openings,...closings,'"',"'"]);
+const isHan=(value:string)=>/^\p{Script=Han}$/u.test(value);
 const splitMeanings=(s:string)=>parseNameValue(s).label.split(/[;/]/).map(x=>x.trim()).filter(Boolean);
 const first=(s:string)=>splitMeanings(s)[0]??'';
 
@@ -38,7 +42,8 @@ function normalize(source:string,enabled:boolean):Mapped {
  }
  return result;
 }
-export function normalizeKey(key:string){return normalize(key,true).text;}
+const PLAIN_KEY=/^[\u4e00-\u9fa5A-Za-z0-9]+$/;
+export function normalizeKey(key:string){return PLAIN_KEY.test(key)?key:normalize(key,true).text;}
 function replaceRanges(input:Mapped,replacements:{start:number;end:number;text:string}[]):Mapped {
  if(!replacements.length)return input;
  const length=replacements.reduce((size,row)=>size+row.text.length-(row.end-row.start),input.text.length);
@@ -65,29 +70,76 @@ function omitUntranslatedTrailingDe(source:string,target:string){
  return previous&&(/[\p{Script=Latin}\p{P}]$/u.test(previous))?target.slice(0,-1):target;
 }
 
-export function referenceConvert(source:string,names:{key:string;value:string}[],indexes:Indexes,rules:Map<string,string>,options:ConvertOptions,budget?:ConvertBudget):Token[]{
+export function buildStaticNamesCache(indexes:Indexes,normalized:boolean):StaticNamesCache {
+ const entries=new Map<string,StaticNameEntry>();let order=0;
+ for(const kind of ['names','names2'] as const){
+  const values=indexes[kind].values;
+  if(values instanceof Map)for(const [rawKey,rawValue] of values){
+   const key=normalized?normalizeKey(rawKey):rawKey,value=indexes[kind].get(key,normalized)??rawValue;
+   const old=entries.get(key);entries.set(key,{value,type:kind,user:false,order:old?.order??order++});
+  }
+ }
+ const lengthSets=new Map<string,Set<number>>();
+ for(const key of entries.keys()){const set=lengthSets.get(key[0])??new Set<number>();set.add(key.length);lengthSets.set(key[0],set);}
+ const lengths=new Map<string,number[]>();
+ for(const [ch,set] of lengthSets)lengths.set(ch,[...set]);
+ return {entries,lengths,nextOrder:order};
+}
+export function buildCompiledRules(rules:Map<string,string>):CompiledRule[] {
+ const out:CompiledRule[]=[];
+ for(const [key,value] of [...rules].sort((a,b)=>b[0].length-a[0].length)){
+  const [before,after]=key.split('{0}');
+  out.push({before,after,value,pattern:new RegExp(`${escape(before)}([\u4e00-\u9fa5]+)${escape(after)}`,'g')});
+ }
+ return out;
+}
+
+export function referenceConvert(source:string,names:{key:string;value:string}[],indexes:Indexes,rules:Map<string,string>,options:ConvertOptions,budget?:ConvertBudget,precomputed?:{staticNames?:StaticNamesCache;compiledRules?:CompiledRule[]}):Token[]{
  const normalized=options.standardizePunctuation!==false;
  const capitalize=options.capitalize!==false;
  let mapped=normalize(source,normalized);
- const combined=new Map<string,{value:string;type:string;user:boolean;order:number}>();let order=0;
- for(const kind of ['names','names2'] as const){const values=indexes[kind].values;if(values instanceof Map)for(const[rawKey,rawValue]of values){const key=normalized?normalizeKey(rawKey):rawKey,value=indexes[kind].get(key,normalized)??rawValue;const old=combined.get(key);combined.set(key,{value,type:kind,user:false,order:old?.order??order++});}}
- for(const {key,value}of names){const sourceKey=nameSourceKey(key),normalizedKey=normalized?normalizeKey(sourceKey):sourceKey;const old=combined.get(normalizedKey);combined.set(normalizedKey,{value,type:'name',user:true,order:old?.order??order++});}
+ const baseNames=precomputed?.staticNames??buildStaticNamesCache(indexes,normalized);
+ const userCombined=new Map<string,StaticNameEntry>();let order=baseNames.nextOrder;
+ const userLengths=new Map<string,Set<number>>();
+ for(const {key,value}of names){
+  const sourceKey=nameSourceKey(key),normalizedKey=normalized?normalizeKey(sourceKey):sourceKey;
+  const old=userCombined.get(normalizedKey)??baseNames.entries.get(normalizedKey);
+  userCombined.set(normalizedKey,{value,type:'name',user:true,order:old?.order??order++});
+  const set=userLengths.get(normalizedKey[0])??new Set<number>();set.add(normalizedKey.length);userLengths.set(normalizedKey[0],set);
+ }
+ const getName=(key:string)=>userCombined.get(key)??baseNames.entries.get(key);
  // Gather only keys present in the paragraph, then protect globally longest names.
  // This also protects names that start inside a longer ordinary phrase or rule.
- const nameLengths=new Map<string,Set<number>>();
- for(const key of combined.keys()){const lengths=nameLengths.get(key[0])??new Set<number>();lengths.add(key.length);nameLengths.set(key[0],lengths);}
  const candidates:{start:number;end:number;key:string}[]=[];
  for(let at=0;at<mapped.text.length;at++){
-  const lengths=nameLengths.get(mapped.text[at]);if(!lengths)continue;
-  budget?.(lengths.size);
-  for(const length of lengths){
-   const end=at+length;
-   if(end>mapped.text.length)continue;
-   const key=mapped.text.slice(at,end);
-   if(combined.has(key)){budget?.(64);candidates.push({start:at,end,key});}
+  const ch=mapped.text[at];
+  const sLens=baseNames.lengths.get(ch),uLens=userLengths.get(ch);
+  if(!sLens&&!uLens)continue;
+  if(sLens&&!uLens){
+   budget?.(sLens.length);
+   for(let i=0;i<sLens.length;i++){
+    const end=at+sLens[i];if(end>mapped.text.length)continue;
+    const key=mapped.text.slice(at,end);
+    if(baseNames.entries.has(key)){budget?.(64);candidates.push({start:at,end,key});}
+   }
+  }else if(uLens&&!sLens){
+   budget?.(uLens.size);
+   for(const length of uLens){
+    const end=at+length;if(end>mapped.text.length)continue;
+    const key=mapped.text.slice(at,end);
+    if(userCombined.has(key)){budget?.(64);candidates.push({start:at,end,key});}
+   }
+  }else{
+   const merged=new Set<number>(sLens);for(const length of uLens!)merged.add(length);
+   budget?.(merged.size);
+   for(const length of merged){
+    const end=at+length;if(end>mapped.text.length)continue;
+    const key=mapped.text.slice(at,end);
+    if(userCombined.has(key)||baseNames.entries.has(key)){budget?.(64);candidates.push({start:at,end,key});}
+   }
   }
  }
- candidates.sort((a,b)=>b.key.length-a.key.length||Number(combined.get(b.key)!.user)-Number(combined.get(a.key)!.user)||combined.get(a.key)!.order-combined.get(b.key)!.order||a.start-b.start);
+ candidates.sort((a,b)=>b.key.length-a.key.length||Number(getName(b.key)!.user)-Number(getName(a.key)!.user)||getName(a.key)!.order-getName(b.key)!.order||a.start-b.start);
  const occupied=new Uint8Array(mapped.text.length);const selected:typeof candidates=[];
  for(const match of candidates){let overlap=false;for(let i=match.start;i<match.end;i++)if(occupied[i]){overlap=true;break;}if(overlap)continue;occupied.fill(1,match.start,match.end);selected.push(match);}
  let markerTail=0;
@@ -99,25 +151,26 @@ export function referenceConvert(source:string,names:{key:string;value:string}[]
  const marker='\uE000'+'\uE001'.repeat(markerTail);
  budget?.(24*marker.length*selected.length);
  const protectedWords=new Map<string,{value:string;type:string;sourceKey:string}>();
- mapped=replaceRanges(mapped,selected.sort((a,b)=>a.start-b.start).map((match,i)=>{const id=`${marker}${i}\uE002`;const info=combined.get(match.key)!;protectedWords.set(id,{...info,sourceKey:match.key});return {...match,text:id};}));
+ mapped=replaceRanges(mapped,selected.sort((a,b)=>a.start-b.start).map((match,i)=>{const id=`${marker}${i}\uE002`;const info=getName(match.key)!;protectedWords.set(id,{...info,sourceKey:match.key});return {...match,text:id};}));
  const priority:DictKind[]=['names2','names','vp','chapter','number','pronouns','hanviet','english','blacklist'];
- const exact=(key:string)=>{const own=combined.get(key);if(own)return first(own.value);for(const kind of priority){const value=indexes[kind].get(key,normalized);if(value!==undefined)return first(value);}return key;};
- for(const [key,value]of [...rules].sort((a,b)=>b[0].length-a[0].length)){
+ const exact=(key:string)=>{const own=getName(key);if(own)return first(own.value);for(const kind of priority){const value=indexes[kind].get(key,normalized);if(value!==undefined)return first(value);}return key;};
+ const compiledRules=precomputed?.compiledRules??buildCompiledRules(rules);
+ for(const rule of compiledRules){
   budget?.(Math.ceil(mapped.text.length/16));
-  const [before,after]=key.split('{0}');if(!mapped.text.includes(before)||!mapped.text.includes(after))continue;
+  if(!mapped.text.includes(rule.before)||!mapped.text.includes(rule.after))continue;
   // The greedy capture can backtrack from multiple starts in one Han run.
   if(budget)for(const run of mapped.text.matchAll(/[\u4e00-\u9fa5]+/g))budget(run[0].length**2);
-  const pattern=new RegExp(`${escape(before)}([\u4e00-\u9fa5]+)${escape(after)}`,'g');
+  rule.pattern.lastIndex=0;
   const replacements:{start:number;end:number;text:string}[]=[];
-  for(const match of mapped.text.matchAll(pattern)){
-   const text=value.replace('{0}',()=>exact(match[1]));
+  for(const match of mapped.text.matchAll(rule.pattern)){
+   const text=rule.value.replace('{0}',()=>exact(match[1]));
    budget?.(64+24*text.length);
    replacements.push({start:match.index!,end:match.index!+match[0].length,text});
   }
   mapped=replaceRanges(mapped,replacements);
  }
  const ordinary:DictKind[]=['vp','chapter','number','pronouns','hanviet','english','blacklist'];
- function matchAt(at:number){let result:{key:string;value:string;type:string}|undefined;for(const kind of ordinary){const match=indexes[kind].match(mapped.text,at,normalized);if(match&&(!result||match[0].length>result.key.length))result={key:match[0],value:match[1],type:kind};}return result;}
+ function matchAt(at:number){let result:{key:string;value:string;type:string}|undefined;for(const kind of ordinary){const minLen=result?result.key.length+1:1;const match=indexes[kind].match(mapped.text,at,normalized,minLen);if(match)result={key:match[0],value:match[1],type:kind};}return result;}
  const raw:Token[]=[];let at=0,imageCount=0;let last='';let lineStart=true;let sentenceStart=false;let doubleQuote=false;let singleQuote=false;
  while(at<mapped.text.length){
   const start=at;let key='';let target='';let type='original';let choices:string[]=[];let nameImage:NameImage|undefined;
@@ -128,12 +181,17 @@ export function referenceConvert(source:string,names:{key:string;value:string}[]
   if(!key){const match=matchAt(at);if(match){key=match.key;choices=splitMeanings(match.value);type=match.type;target=type==='blacklist'?'':options.multipleMeanings?`(${choices.join('/')})`:choices[0]??'';}}
   if(!key){
    key=String.fromCodePoint(mapped.text.codePointAt(at)!);
+   const han=isHan(key);
    if(key!=='\n'&&!separators.has(key)){
     let end=at+key.length;
-    while(end<mapped.text.length&&mapped.text[end]!=='\n'&&!separators.has(mapped.text[end])&&!mapped.text.startsWith(marker,end)&&!matchAt(end)){end+=String.fromCodePoint(mapped.text.codePointAt(end)!).length;}
+    while(end<mapped.text.length){
+     const next=String.fromCodePoint(mapped.text.codePointAt(end)!);
+     if(next==='\n'||separators.has(next)||isHan(next)!==han||mapped.text.startsWith(marker,end)||matchAt(end))break;
+     end+=next.length;
+    }
     key=mapped.text.slice(at,end);
    }
-   target=/^[\u4e00-\u9fa5]+$/.test(key)?'':key;type=target?'original':'untranslated';
+   target=han?'':key;type=han?'untranslated':'original';
   }
   at+=key.length;
   const isNewline=key==='\n';

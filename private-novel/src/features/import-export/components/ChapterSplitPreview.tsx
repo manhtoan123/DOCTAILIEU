@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {compileCustomRegex} from '../services/custom-regex';
 import {textEncodingLabel} from '../services/text-encoding';
 import {createImportProgress,createTxtWatchdog,txtProgressFraction,txtPhaseLabel,type ImportStatus,type TxtWorkerProgress} from '../services/txt-import-progress';
 import ImportProgress from './ImportProgress';
@@ -35,7 +36,7 @@ export default function ChapterSplitPreview({files,encoding,pattern,maxChars,onV
     async function run(){
       try{
         if(!validChapterLimit(maxChars))throw new Error('Giới hạn phải là số nguyên từ 100 đến 128.000 ký tự hoặc chọn giữ nguyên chương.');
-        if(pattern)new RegExp(pattern,'iu');
+        compileCustomRegex(pattern);
         const rows:PreviewFile[]=[];
         for(const file of files){
           if(cancelled)return;

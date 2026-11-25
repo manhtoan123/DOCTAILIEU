@@ -4,7 +4,7 @@ import {canonicalNameKey,formatNameList,nameKeyResolver} from './name-format';
 
 export type ConvertName={key:string;value:string};
 export const CONVERT_NAMES_KEY='convert-name-list';
-const AI_COMMON_KEYS='convert-name-list:ai-keys';
+export const AI_COMMON_KEYS='convert-name-list:ai-keys';
 export const CONVERT_NAMES_LIMIT=64000;
 const ENTRY_LIMIT=4096;
 
@@ -43,6 +43,16 @@ export function validateConvertNames(value:unknown):ConvertName[] {
 export async function readConvertNames():Promise<ConvertName[]> {
   const row=await db.settings.get(CONVERT_NAMES_KEY);
   return row?validateConvertNames(row.value):[];
+}
+export function validateAiCommonKeys(value:unknown):string[] {
+  if(!Array.isArray(value)||value.length>ENTRY_LIMIT)throw new Error('Danh sách khóa Name chung AI không hợp lệ.');
+  const keys=new Set<string>(),result:string[]=[];
+  for(const [index,key] of value.entries()){
+    if(typeof key!=='string'||key!==key.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(key)||keys.has(key))throw new Error('Danh sách khóa Name chung AI không hợp lệ.');
+    validEntry(key,'v',index+1);
+    keys.add(key);result.push(key);
+  }
+  return result;
 }
 async function readAiCommonKeys():Promise<Set<string>> {
   const value=(await db.settings.get(AI_COMMON_KEYS))?.value;

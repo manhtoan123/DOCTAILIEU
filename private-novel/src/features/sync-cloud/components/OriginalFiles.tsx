@@ -2,7 +2,7 @@ import {useEffect,useRef,useState,type SyntheticEvent} from 'react';
 import {db} from '../../../core/db';
 import {hashBlob} from '../../import-export/services/backup';
 import {downloadOriginal,listBookOriginals,type CloudOriginal} from '../services/cloud-original-client';
-import {usableLocalOriginal} from '../../import-export/services/source-data';
+import {resolveSourceData,usableLocalOriginal} from '../../import-export/services/source-data';
 import {ORIGINAL_TXT_DRAG_TYPE} from '../../import-export/services/original-txt-preview';
 import {formatBytes,type SourceFile} from '../../../core/domain';
 import {sanitizeSourceFilename} from '../../library/services/title-resolver';
@@ -17,7 +17,7 @@ export function OriginalFiles({bookId,enableTxtDrag=false}:{bookId:string;enable
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;epoch.current++;clearUrl();};},[bookId]);
   useEffect(()=>{
     if(!open)return;const generation=++epoch.current;setLoading(true);setMessage('');setEntries([]);
-    const localQuery=db.sources.where('bookId').equals(bookId).toArray();
+    const localQuery=db.sources.where('bookId').equals(bookId).toArray().then(sources=>Promise.all(sources.map(resolveSourceData)));
     void localQuery.then(sources=>{if(alive.current&&epoch.current===generation){setEntries(sources.map(source=>({id:source.id,name:source.name,bytes:source.bytes,local:source})));setLoading(false);}}).catch(()=>{});
     void (async()=>{
       const [local,cloud]=await Promise.allSettled([localQuery,listBookOriginals(bookId)]);
@@ -36,10 +36,11 @@ export function OriginalFiles({bookId,enableTxtDrag=false}:{bookId:string;enable
     try{
       let blob:Blob|undefined,name=entry.name;
       if(entry.local){
-        const source=await db.sources.get(entry.id);
-        if(!source||source.bookId!==bookId||identity(source)!==identity(entry.local))throw new Error('stale');
+        const row=await db.sources.get(entry.id);
+        if(!row||row.bookId!==bookId||identity(row)!==identity(entry.local))throw new Error('stale');
+        const source=await resolveSourceData(row);
         if(usableLocalOriginal(source)&&source.bookId===bookId&&identity(source)===identity(entry.local)&&await hashBlob(source.blob)===source.sha256){
-          const latest=await db.sources.get(entry.id);if(!latest||identity(latest)!==identity(source))throw new Error('stale');blob=source.blob;
+          const latest=await db.sources.get(entry.id);if(!latest||identity(latest)!==identity(row))throw new Error('stale');blob=source.blob;
         }
       }
       await guard();

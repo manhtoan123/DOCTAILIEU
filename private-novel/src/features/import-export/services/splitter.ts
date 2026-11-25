@@ -1,3 +1,5 @@
+import {appendRegexContext, compileCustomRegex, ensureScannerRegex, findLineCustomMatches} from './custom-regex';
+
 export interface Part {
   title: string;
   text: string;
@@ -138,6 +140,8 @@ export class StreamingSplitter {
   private strongHeadingSeen = false;
   private episodeStyle = false;
   private episodeNumber = '';
+  private customScanner?: RegExp;
+  private prevContext = '';
 
   constructor(
     title: string,
@@ -153,6 +157,19 @@ export class StreamingSplitter {
     // Backup/cloud v1 both require <=128000 UTF-16 units per chapter.
     this.effectiveMax = max === 0 ? 128000 : max;
     this.title = title;
+    if (this.regex) this.customScanner = ensureScannerRegex(this.regex);
+  }
+
+  private pushContext(chunk: string) {
+    if (this.customScanner && chunk) this.prevContext = appendRegexContext(this.prevContext, chunk);
+  }
+
+  private customSegmentTitle(segment: string, matchedText: string): string {
+    const trimmed = segment.trim();
+    if (trimmed.length <= 180) return trimmed;
+    const matchTrimmed = matchedText.trim();
+    if (matchTrimmed.length > 0 && matchTrimmed.length <= 180) return matchTrimmed;
+    return Array.from(trimmed).slice(0, 180).join('').trim();
   }
 
   private flush() {
@@ -200,6 +217,55 @@ export class StreamingSplitter {
   }
 
   private line(s: string) {
+    if (!this.continuedLine && this.detect && this.customScanner) {
+      const matches = findLineCustomMatches(this.customScanner, this.prevContext, s);
+      if (matches.length === 1 && matches[0].index === 0) {
+        const title = this.customSegmentTitle(s, matches[0].text);
+        const canonical = (value: string) => value.trim().replace(/\s+/gu, '');
+        const currentHeadingOnly = canonical(this.current) === canonical(this.heading);
+        const duplicateSpacing = canonical(title) === canonical(this.heading) && currentHeadingOnly;
+        const stubPrefix = this.heading && isStubHeading(this.heading) && title.startsWith(this.heading) && /^[\s:：.\-–—]/u.test(title.slice(this.heading.length));
+        if (title === this.heading || duplicateSpacing || (stubPrefix && currentHeadingOnly)) {
+          if (stubPrefix) { this.title = title; this.heading = title; }
+          this.append(s);
+          this.pushContext(s);
+          this.continuedLine = false;
+          return;
+        }
+        this.flush();
+        this.title = title;
+        this.heading = title;
+        if (/^(?:第\s*[^\s]{1,20}\s*[章節节回话話集]|(?:Chương|Chuong|Chapter|Hồi|Hoi|Tiết|Tiet|Tập|Tap|Episode)\s+\d)/iu.test(title)) this.strongHeadingSeen = true;
+        this.part = 1;
+        this.append(s);
+        this.pushContext(s);
+        this.continuedLine = false;
+        return;
+      }
+      if (matches.length > 0) {
+        if (matches[0].index > 0) this.append(s.slice(0, matches[0].index));
+        for (let i = 0; i < matches.length; i++) {
+          const start = matches[i].index;
+          const end = i + 1 < matches.length ? matches[i + 1].index : s.length;
+          const segment = s.slice(start, end);
+          if (!segment) continue;
+          this.flush();
+          const title = this.customSegmentTitle(segment, matches[i].text);
+          this.title = title;
+          this.heading = title;
+          if (/^(?:第\s*[^\s]{1,20}\s*[章節节回话話集]|(?:Chương|Chuong|Chapter|Hồi|Hoi|Tiết|Tiet|Tập|Tap|Episode)\s+\d)/iu.test(title)) this.strongHeadingSeen = true;
+          this.part = 1;
+          this.append(segment);
+        }
+        this.pushContext(s);
+        this.continuedLine = false;
+        return;
+      }
+      this.append(s);
+      this.pushContext(s);
+      this.continuedLine = false;
+      return;
+    }
     if (!this.continuedLine && this.detect) {
       // Bare subsection counters in a chapter must stay in its body. Numeric-only
       // books still work before an explicit chapter style has been established.
@@ -261,6 +327,7 @@ export class StreamingSplitter {
       }
     }
     this.append(s);
+    this.pushContext(s);
     this.continuedLine = false;
   }
 
@@ -285,7 +352,9 @@ export class StreamingSplitter {
     }
     // Huge lines cannot be headings; retain only a bounded tail.
     while (this.tail.length > Math.max(180,this.effectiveMax)) {
-      this.append(this.tail.slice(0, this.effectiveMax));
+      const chunk = this.tail.slice(0, this.effectiveMax);
+      this.append(chunk);
+      this.pushContext(chunk);
       this.tail = this.tail.slice(this.effectiveMax);
       this.continuedLine = true;
     }
@@ -302,7 +371,7 @@ export function previewChapters(
   options: { maxChars?: number; pattern?: string; title?: string } = {}
 ): SplitChapterPreview[] {
   const parts: Part[] = [];
-  const regex = options.pattern ? new RegExp(options.pattern, 'iu') : undefined;
+  const regex = compileCustomRegex(options.pattern ?? '');
   const splitter = new StreamingSplitter(
     options.title || 'Truyện',
     p => parts.push(p),

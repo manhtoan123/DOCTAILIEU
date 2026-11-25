@@ -40,3 +40,12 @@ it('omits only identity-mapped 的 after Latin names or closing punctuation',()=
  expect(out(e,'」的')).toBe('」');
  expect(out(e,'老人的')).toBe('老人的');
 });
+it('never merges unmatched Han with adjacent symbols like ~, ～, * or Latin',()=>{
+ const e=new LanguageEngine();e.add('vp','你好=xin chào');
+ expect(out(e,'你好走了~')).toBe('Xin chào~');
+ expect(out(e,'你好走了～')).toBe('Xin chào~');
+ expect(out(e,'~了*了abc了')).toBe('~ * abc');
+ const tokens=e.convert('你好了~',[],options);
+ expect(tokens.map(t=>t.source).join('')).toBe('你好了~');
+ expect(tokens.some(t=>/\p{Script=Han}/u.test(t.targetText))).toBe(false);
+});

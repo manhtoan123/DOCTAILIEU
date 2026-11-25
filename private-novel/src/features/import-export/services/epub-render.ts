@@ -1,3 +1,4 @@
+import {syncOrigin} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
 import {hashBlob} from './backup';
 import {downloadOriginal} from '../../sync-cloud/services/cloud-original-client';
@@ -8,12 +9,49 @@ import {rasterBlob} from '../../sync-cloud/services/shared-images';
 import {EPUB_MAX_RENDERED_CHARS,validateEpubLayout,type EpubLayout} from './epub-layout-schema';
 import type {Token} from '../../names-convert/services/language';
 import {findNameImages,NAME_IMAGE_LIMIT,type NameImage} from '../../names-convert/services/name-images';
+import {resolveSourceData,sharedEpubBlob,storeSharedEpub} from './source-data';
+import bridgeSource from '../../../../public/epub-bridge-v2.js?raw';
+const trustedBridge=bridgeSource.replace(/<\/script/gi,'<\\/script');
+let recentSharedArchive:{sha256:string;pkg:EpubPackage}|undefined;
 const sourceMatches=(source:import('../../../core/domain').SourceFile,expected:import('../../sync-cloud/services/cloud-original-schema').OriginalDescriptor)=>source.id===expected.sourceId&&source.name===expected.name&&source.relativePath===expected.relativePath&&source.encoding===expected.encoding&&source.sha256===expected.sha256&&source.bytes===expected.bytes;
-export async function attachEpubOriginal(bookId:string,file:File){const book=await db.books.get(bookId),expected=book?.epub?.source;if(book?.status!=='ready'||!expected||file.size!==expected.bytes||await hashBlob(file)!==expected.sha256)throw Error('Chọn đúng tệp EPUB gốc; kích thước và SHA phải khớp.');await db.transaction('rw',[db.books,db.sources,db.settings],async()=>{const current=await db.books.get(bookId),old=await db.sources.get(expected.sourceId);if(current?.status!=='ready'||JSON.stringify(current.epub?.source)!==JSON.stringify(expected)||await db.settings.get(`cloud-deleted:${location.origin}:${bookId}`)||old&&(old.bookId!==bookId||!sourceMatches(old,expected)))throw Error('Truyện đã thay đổi.');await db.sources.put({id:expected.sourceId,bookId,name:expected.name,relativePath:expected.relativePath,encoding:expected.encoding,bytes:expected.bytes,sha256:expected.sha256,blob:file});});}
+async function saveEpubOriginal(bookId:string,expected:NonNullable<import('../../../core/domain').Book['epub']>['source'],blob:Blob,signal?:AbortSignal){
+ await db.transaction('rw',[db.books,db.sources,db.settings],async()=>{
+  const current=await db.books.get(bookId),old=await db.sources.get(expected.sourceId);
+  if(current?.status!=='ready'||JSON.stringify(current.epub?.source)!==JSON.stringify(expected)||await db.settings.get(`cloud-deleted:${syncOrigin()}:${bookId}`)||old&&(old.bookId!==bookId||!sourceMatches(old,expected)||signal&&!expected.sharedEpub&&old.blob.size>0))throw Error('EPUB đã thay đổi.');
+  signal?.throwIfAborted();
+  const row={...expected,id:expected.sourceId,bookId,blob};
+  await db.sources.put(expected.sharedEpub?await storeSharedEpub(row):row);
+  signal?.throwIfAborted();
+ });
+}
+export async function attachEpubOriginal(bookId:string,file:File){const book=await db.books.get(bookId),expected=book?.epub?.source;if(book?.status!=='ready'||!expected||file.size!==expected.bytes||await hashBlob(file)!==expected.sha256)throw Error('Chọn đúng tệp EPUB gốc; kích thước và SHA phải khớp.');await saveEpubOriginal(bookId,expected,file);}
 export async function loadEpubArchive(bookId:string,signal:AbortSignal):Promise<EpubPackage>{
- const book=await db.books.get(bookId),expected=book?.epub?.source;if(book?.status!=='ready'||!expected)throw Error('EPUB chưa sẵn sàng.');signal.throwIfAborted();let source=await db.sources.get(expected.sourceId),blob=source?.blob;if(source&&(source.bookId!==bookId||!sourceMatches(source,expected)))throw Error('Metadata tệp EPUB không khớp bản gốc.');
- if(!blob?.size){const downloaded=await downloadOriginal(bookId,expected.sourceId,signal);if(JSON.stringify(downloaded.descriptor)!==JSON.stringify(expected))throw Error('Tệp EPUB cloud khác bản gốc.');blob=downloaded.blob;signal.throwIfAborted();await db.transaction('rw',[db.books,db.sources,db.settings],async()=>{const current=await db.books.get(bookId),old=await db.sources.get(expected.sourceId);if(current?.status!=='ready'||JSON.stringify(current.epub?.source)!==JSON.stringify(expected)||await db.settings.get(`cloud-deleted:${location.origin}:${bookId}`)||old&&(old.bookId!==bookId||!sourceMatches(old,expected)||old.blob.size>0))throw Error('EPUB đã thay đổi trong khi tải.');signal.throwIfAborted();await db.sources.put({id:expected.sourceId,bookId,...expected,blob:blob!});signal.throwIfAborted();});source=await db.sources.get(expected.sourceId);}
- if(blob.size!==expected.bytes||await hashBlob(blob)!==expected.sha256)throw Error('Tệp EPUB không khớp checksum.');signal.throwIfAborted();if(JSON.stringify((await db.books.get(bookId))?.epub?.source)!==JSON.stringify(expected))throw Error('EPUB đã thay đổi.');return openEpubPackage(blob,signal);
+ const book=await db.books.get(bookId),expected=book?.epub?.source;if(book?.status!=='ready'||!expected)throw Error('EPUB chưa sẵn sàng.');signal.throwIfAborted();
+ const source=await db.sources.get(expected.sourceId);
+ if(source&&(source.bookId!==bookId||!sourceMatches(source,expected)))throw Error('Metadata tệp EPUB không khớp bản gốc.');
+ const localBlob=source?(await resolveSourceData(source)).blob:undefined;
+ let blob=localBlob;
+ if(!blob?.size&&expected.sharedEpub)blob=await sharedEpubBlob(expected.sha256,expected.bytes);
+ const cached=expected.sharedEpub&&blob?.size===expected.bytes&&recentSharedArchive?.sha256===expected.sha256?recentSharedArchive.pkg:undefined;
+ if(cached){
+  if(!source||source.dataStatus==='missing')await saveEpubOriginal(bookId,expected,cached.blob,signal);
+  signal.throwIfAborted();
+  if(JSON.stringify((await db.books.get(bookId))?.epub?.source)!==JSON.stringify(expected))throw Error('EPUB đã thay đổi.');
+  return cached;
+ }
+ if(!blob?.size){
+  const downloaded=await downloadOriginal(bookId,expected.sourceId,signal);
+  if(JSON.stringify(downloaded.descriptor)!==JSON.stringify(expected))throw Error('Tệp EPUB cloud khác bản gốc.');
+  blob=downloaded.blob;
+ }
+ if(blob.size!==expected.bytes||await hashBlob(blob)!==expected.sha256)throw Error('Tệp EPUB không khớp checksum.');
+ signal.throwIfAborted();
+ if(!localBlob?.size||source?.dataStatus==='missing')await saveEpubOriginal(bookId,expected,blob,signal);
+ if(JSON.stringify((await db.books.get(bookId))?.epub?.source)!==JSON.stringify(expected))throw Error('EPUB đã thay đổi.');
+ const pkg=await openEpubPackage(blob,signal);
+ signal.throwIfAborted();
+ if(expected.sharedEpub)recentSharedArchive={sha256:expected.sha256,pkg};
+ return pkg;
 }
 function epubNodeTokens(layout:EpubLayout,tokens:Token[]){let at=0,cursor=0;return layout.nodes.map(node=>{const start=at,end=start+node.length;at=end+1;while(cursor<tokens.length&&tokens[cursor].sourceEnd<=start)cursor++;const matches:Token[]=[];for(let index=cursor;index<tokens.length&&tokens[index].sourceStart<end;index++)if(tokens[index].sourceEnd>start)matches.push(tokens[index]);return {start,end,matches};});}
 function epubTokenText(token:Token,start:number,end:number,preserveUnknown=false){
@@ -23,7 +61,7 @@ function epubTokenText(token:Token,start:number,end:number,preserveUnknown=false
 }
 export function convertedEpubNodes(layout:EpubLayout,tokens:Token[],preserveUnknown=false){return epubNodeTokens(layout,tokens).map(({start,end,matches})=>matches.map(token=>epubTokenText(token,start,end,preserveUnknown)).join(''));}
 export interface EpubWordRange {node:number;start:number;end:number;sourceStart:number;sourceEnd:number}
-export interface EpubAppearance {paper:string;ink:string;font:string;fontSize:number;lineHeight:number;align:string;textShadow:boolean}
+export interface EpubAppearance {paperGrain?:boolean;paper:string;ink:string;font:string;fontSize:number;lineHeight:number;align:string;textShadow:boolean}
 export function convertedEpubWords(layout:EpubLayout,tokens:Token[],preserveUnknown=false):EpubWordRange[]{const ranges:EpubWordRange[]=[];epubNodeTokens(layout,tokens).forEach(({start,end,matches},node)=>{let target=0;for(const token of matches){const text=epubTokenText(token,start,end,preserveUnknown);if(text.trim())ranges.push({node,start:target,end:target+text.length,sourceStart:token.sourceStart,sourceEnd:token.sourceEnd});target+=text.length;}});return ranges;}
 const cssUnescape=(s:string)=>s.replace(/\\([a-f\d]{1,6})\s?|\\([^\r\n])/gi,(_,hex,char)=>hex?String.fromCodePoint(Math.min(parseInt(hex,16),0x10ffff)):char);
 /** Display-only update; archive/layout resources remain owned by the mounted frame. */
@@ -42,7 +80,7 @@ export async function buildEpubFrame(pkg:EpubPackage,value:EpubLayout,nodes:stri
  const layout=validateEpubLayout(value),body=sanitizeStoredEpubBody(layout.body),doc=body.ownerDocument,urls:string[]=[],resources=new Map<string,string>(),assets:{id:string;mime:string;bytes:ArrayBuffer}[]=[];let resourceBytes=0,cssBytes=0;
  const dispose=()=>{assets.length=0;urls.forEach(url=>URL.revokeObjectURL(url));};
  try{const walker=doc.createTreeWalker(body,4),texts:Text[]=[];while(walker.nextNode()){const text=walker.currentNode as Text;if(text.data.trim())texts.push(text);}if(nodes.length!==texts.length||nodes.length!==layout.nodes.length)throw Error('Số đoạn dịch không khớp bố cục EPUB.');if(nodes.some(node=>typeof node!=='string')||nodes.join('\n').length>EPUB_MAX_RENDERED_CHARS)throw Error('Nội dung hiển thị EPUB vượt 512.000 ký tự.');texts.forEach((text,i)=>{text.data=nodes[i];});
- const resource=async(base:string,href:string):Promise<string>=>{signal.throwIfAborted();try{const path=resolveEpubPath(base,cssUnescape(href));if(resources.has(path))return resources.get(path)!;const entry=pkg.entries.get(path);if(!entry||resourceBytes+entry.bytes>32*1048576)return '';resourceBytes+=entry.bytes;const bytes=await readEpubEntry(pkg.blob,entry,isEpubFontPath(path)?EPUB_FONT_BYTES:8*1048576,signal);let blob:Blob;if(/\.(png|jpe?g|webp)$/i.test(path))blob=await rasterBlob(new Blob([new Uint8Array(bytes)]));else{const magic=String.fromCharCode(...bytes.slice(0,4));if(magic==='wOFF'||magic==='wOF2')blob=new Blob([new Uint8Array(bytes)],{type:magic==='wOFF'?'font/woff':'font/woff2'});else if(magic==='OTTO'||bytes[0]===0&&bytes[1]===1&&bytes[2]===0&&bytes[3]===0)blob=new Blob([new Uint8Array(bytes)],{type:'font/ttf'});else return '';}const id=String(assets.length),url='urn:epub:'+id;assets.push({id,mime:blob.type,bytes:await blob.arrayBuffer()});resources.set(path,url);return url;}catch(error){signal.throwIfAborted();return '';}};
+ const resource=async(base:string,href:string):Promise<string>=>{signal.throwIfAborted();try{const path=resolveEpubPath(base,cssUnescape(href));if(resources.has(path))return resources.get(path)!;const entry=pkg.entries.get(path);if(!entry||!pkg.documentArchive&&resourceBytes+entry.bytes>32*1048576)return '';resourceBytes+=entry.bytes;const bytes=await readEpubEntry(pkg.blob,entry,isEpubFontPath(path)?EPUB_FONT_BYTES:8*1048576,signal);let blob:Blob;if(/\.(png|jpe?g|webp)$/i.test(path))blob=await rasterBlob(new Blob([new Uint8Array(bytes)]));else{const magic=String.fromCharCode(...bytes.slice(0,4));if(magic==='wOFF'||magic==='wOF2')blob=new Blob([new Uint8Array(bytes)],{type:magic==='wOFF'?'font/woff':'font/woff2'});else if(magic==='OTTO'||bytes[0]===0&&bytes[1]===1&&bytes[2]===0&&bytes[3]===0)blob=new Blob([new Uint8Array(bytes)],{type:'font/ttf'});else return '';}const id=String(assets.length),url='urn:epub:'+id;assets.push({id,mime:blob.type,bytes:await blob.arrayBuffer()});resources.set(path,url);return url;}catch(error){signal.throwIfAborted();return '';}};
  const rewrite=async(text:string,base:string)=>{const input=cssUnescape(text).replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,quoted=>/^(?:https?:|[\/\\]{2})/i.test(quoted.slice(1,-1).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,'').replace(/[\t\r\n]/g,''))?'""':quoted);let result='',at=0;for(const m of input.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi)){result+=input.slice(at,m.index);const url=await resource(base,m[1]??m[2]??m[3]??'');result+=url?`url("${url}")`:'none';at=m.index!+m[0].length;}return result+input.slice(at);};
  const css=async(text:string,path:string,visited:Set<string>,depth=0):Promise<string>=>{cssBytes+=text.length;if(cssBytes>524288||depth>4)throw Error('CSS EPUB vượt giới hạn trang.');let imports='';const pending:{path:string;media:string}[]=[];const decoded=cssUnescape(text),without=decoded.replace(/@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s;)]+))\s*\)?\s*([^;]*);/gi,(raw,a,b,c,media)=>{const href=a??b??c;try{const resolved=resolveEpubPath(path,href);if(!visited.has(resolved)&&pkg.entries.has(resolved)){visited.add(resolved);pending.push({path:resolved,media:media.trim()});}}catch{}return '';});
  // Constructable sheets do not fetch @import or URLs. The final frame has a restrictive CSP.
@@ -75,6 +113,6 @@ export async function buildEpubFrame(pkg:EpubPackage,value:EpubLayout,nodes:stri
  }
  signal.throwIfAborted();const configuration=JSON.stringify({token:nonce,templates:sheets,content,sourceLength:layout.nodes.join('\n').length}).replace(/</g,'\\u003c');
  const csp=`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src blob: https://archives.bulbagarden.net; font-src blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
- return {html:`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{box-sizing:border-box;max-width:100%;margin:0;overflow-wrap:break-word}img,svg{max-width:100%;height:auto}table{max-width:100%}[data-name-image]{display:inline-block!important;width:1.6em!important;height:1.6em!important;max-width:1.6em!important;object-fit:contain;vertical-align:middle;margin:0 .15em 0 0}[data-epub-word-start]{cursor:pointer}[data-epub-word-start]:focus-visible{outline:1px solid currentColor}.epub-word-selected{background:#e9bc4d88;box-shadow:inset 0 -2px #a56e00}::highlight(epub-speaking){background:var(--epub-highlight,#ffff00);color:inherit}</style></head>${new XMLSerializer().serializeToString(body)}<script type="application/json">${configuration}</script><script nonce="${nonce}" src="/epub-bridge-v2.js"></script></html>`,dispose,resources:assets};
+ return {html:`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{box-sizing:border-box;max-width:100%;margin:0;overflow-wrap:break-word}img,svg{max-width:100%;height:auto}${pkg.documentArchive?"img:not([data-name-image]){max-height:var(--document-image-height);object-fit:contain;display:block;margin-inline:auto}":""}table{max-width:100%}[data-name-image]{display:inline-block!important;width:1.6em!important;height:1.6em!important;max-width:1.6em!important;object-fit:contain;vertical-align:middle;margin:0 .15em 0 0}[data-epub-word-start]{cursor:pointer}[data-epub-word-start]:focus-visible{outline:1px solid currentColor}.epub-word-selected{background:#e9bc4d88;box-shadow:inset 0 -2px #a56e00}::highlight(epub-speaking){background:var(--epub-highlight,#ffff00);color:inherit}</style></head>${new XMLSerializer().serializeToString(body)}<script type="application/json">${configuration}</script><script nonce="${nonce}">${trustedBridge}</script></html>`,dispose,resources:assets};
  }catch(error){dispose();throw error;}
 }

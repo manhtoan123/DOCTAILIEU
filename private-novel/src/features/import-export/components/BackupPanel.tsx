@@ -1,3 +1,4 @@
+import {LibrarySearchSelect} from '../../library/components/LibrarySearchSelect';
 import {useState} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db} from '../../../core/db';
@@ -50,13 +51,9 @@ export default function BackupPanel(){
         <p>Bao gồm các chương, Name riêng, Name chung và vị trí đọc. Tải đủ mọi phần để khôi phục.</p>
         <p className="muted">Gói này chưa chứa prompt, bản dịch AI, cài đặt và vị trí nghe TTS. Các mục đã có trên thiết bị được giữ khi khôi phục.</p>
         
-        <label>
-          Chọn truyện
-          <select value={id} onChange={e=>{setId(e.target.value);setPlan(undefined);setPart(0);}}>
-            <option value="">— Chọn truyện —</option>
-            {books?.map(b=><option key={b.id} value={b.id}>{b.title}</option>)}
-          </select>
-        </label>
+        <LibrarySearchSelect label="Chọn truyện" value={id} onChange={value=>{setId(value);setPlan(undefined);setPart(0);}}
+          options={[{value:'',label:'— Chọn truyện —',always:true},
+            ...(books??[]).map(book=>({value:book.id,label:book.displayTitle||book.title,keywords:[book.title,book.album].join(' ')}))]}/>
 
         <label>
           Chế độ sao lưu

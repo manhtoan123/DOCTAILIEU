@@ -3,7 +3,8 @@ import {convertedEpubNodes,convertedEpubWords} from '../src/features/import-expo
 import {EpubAiSession} from '../src/features/import-export/services/epub-ai';
 import {validateEpubLayout,EPUB_MAX_RENDERED_CHARS} from '../src/features/import-export/services/epub-layout-schema';
 import {AI_DEFAULTS,aiReadingKey} from '../src/features/ai/services/ai-reading';
-import {googleMeaningUrl,googleTranslationUrl} from '../src/features/reader/services/word-tools';
+import {DEFAULT_WORD_LOOKUP_SETTINGS,collectRelatedWordNames,extractWordLookupContext,geminiAppUrl,googleMeaningUrl,googleTranslationUrl,normalizeWordLookupSettings,renderWordLookupTemplate} from '../src/features/reader/services/word-tools';
+import {validateSharedRecord} from '../src/features/sync-cloud/services/shared-state-schema';
 import type {Token} from '../src/features/names-convert/services/language';
 const layout={path:'chapter.xhtml',body:'<body><p>甲</p></body>',styles:[],nodes:['甲']};
 const source={bookId:'render-review',id:'chapter-review',revision:1,text:'甲'};
@@ -17,5 +18,25 @@ describe('independent EPUB display versus immutable source bounds',()=>{
  it('accepts exact display512k complete AI mappings and stores only complete JSON before joining for display',async()=>{const translated='A'.repeat(EPUB_MAX_RENDERED_CHARS),write=vi.fn(async(_source:unknown,_settings:unknown,_names:unknown,result:{result:string})=>{expect(JSON.parse(result.result)).toEqual({'0':translated});return true;}),session=new EpubAiSession({read:async()=>undefined,write},async()=>response(JSON.stringify({'0':translated})));const result=await session.request(source,AI_DEFAULTS,[],layout);expect(result.nodes).toEqual([translated]);expect(write).toHaveBeenCalledTimes(1);expect(session.get(aiReadingKey(source,AI_DEFAULTS,[]))?.result).toHaveLength(512000);});
  it('refuses fresh over-budget mappings without a durable write or in-memory cache publication',async()=>{const write=vi.fn(async()=>true),session=new EpubAiSession({read:async()=>undefined,write},async()=>response(JSON.stringify({'0':'A'.repeat(EPUB_MAX_RENDERED_CHARS+1)})));await expect(session.request(source,AI_DEFAULTS,[],layout)).rejects.toThrow();expect(write).not.toHaveBeenCalled();expect(session.get(aiReadingKey(source,AI_DEFAULTS,[]))).toBeUndefined();});
  it('rejects an oversized durable mapping before accepting a complete bounded replacement',async()=>{const translate=vi.fn(async()=>response('{"0":"Bounded replacement"}')),write=vi.fn(async()=>true),session=new EpubAiSession({read:async()=>response(JSON.stringify({'0':'A'.repeat(EPUB_MAX_RENDERED_CHARS+1)})),write},translate);expect((await session.request(source,AI_DEFAULTS,[],layout)).nodes).toEqual(['Bounded replacement']);expect(translate).toHaveBeenCalledTimes(1);expect(write).toHaveBeenCalledTimes(1);});
- it('external word tools encode source only as query data on fixed HTTPS hosts',()=>{const source='林儿" &tl=evil# javascript:alert(1)',translation=new URL(googleTranslationUrl(source,'en')),meaning=new URL(googleMeaningUrl(source));expect(translation.origin).toBe('https://translate.google.com');expect(translation.searchParams.get('text')).toBe(source);expect(translation.searchParams.get('tl')).toBe('en');expect(translation.hash).toBe('');expect(meaning.origin).toBe('https://www.google.com');expect(meaning.searchParams.get('udm')).toBe('50');expect(meaning.searchParams.get('q')).toBe(`"${source}" có nghĩa là gì?`);expect(meaning.hash).toBe('');});
+ it('external word tools encode source only as query data on fixed HTTPS hosts',()=>{const source='林儿" &tl=evil# javascript:alert(1)',translation=new URL(googleTranslationUrl(source,'en')),meaning=new URL(googleMeaningUrl(source));expect(translation.origin).toBe('https://translate.google.com');expect(translation.searchParams.get('text')).toBe(source);expect(translation.searchParams.get('tl')).toBe('en');expect(translation.hash).toBe('');expect(meaning.origin).toBe('https://www.google.com');expect(meaning.searchParams.get('udm')).toBe('50');expect(meaning.searchParams.get('q')).toBe(`"${source}" có nghĩa là gì?`);expect(meaning.hash).toBe('');expect(geminiAppUrl()).toBe('https://gemini.google.com/app');});
+ it('word lookup defaults to Google AI, renders custom templates with context/names, and validates shared-state sync',()=>{
+  expect(normalizeWordLookupSettings(undefined)).toEqual(DEFAULT_WORD_LOOKUP_SETTINGS);
+  const chapter='第一段无关。\n城门贴着上联无叟界中买卖俱凭心作秤，门内坐着无叟商人，旁边的仚修冷笑。\n第三段。';
+  const source='上联无叟界中买卖俱凭心作秤';
+  const start=chapter.indexOf(source);
+  const context=extractWordLookupContext(chapter,source,start,start+source.length);
+  const related=collectRelatedWordNames([{key:'$无叟商人',value:'Vô Sấu Thương Nhân'},{key:'$仚',value:'Hiên'},{key:'$无关',value:'Không liên quan'}],source,context);
+  expect(related).toEqual([{key:'无叟商人',value:'Vô Sấu Thương Nhân'},{key:'仚',value:'Hiên'}]);
+  const prompt=renderWordLookupTemplate(DEFAULT_WORD_LOOKUP_SETTINGS.geminiTemplate,{source,hanviet:'thượng liên',meanings:['câu đối trên'],bookTitle:'Quỷ Dị',context,relatedNames:related},true);
+  expect(prompt).toContain(`「${source}」`);
+  expect(prompt).toContain('$无叟商人=Vô Sấu Thương Nhân');
+  expect(prompt).toContain('$仚=Hiên');
+  expect(prompt).toContain(`$${source}=<nghĩa khuyên dùng>`);
+  const noContext=renderWordLookupTemplate(DEFAULT_WORD_LOOKUP_SETTINGS.geminiTemplate,{source},false);
+  expect(noContext).not.toContain('Hán-Việt:');
+  expect(noContext).not.toContain('Ngữ cảnh:');
+  expect(noContext).not.toContain('Name đã lưu liên quan:');
+  const synced=validateSharedRecord({kind:'ai-tool-settings',key:'word-lookup-settings',value:{...DEFAULT_WORD_LOOKUP_SETTINGS,target:'gemini-web'}});
+  expect(synced.value).toEqual({...DEFAULT_WORD_LOOKUP_SETTINGS,target:'gemini-web'});
+ });
 });

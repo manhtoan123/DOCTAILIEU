@@ -1,6 +1,8 @@
 import {db} from '../../../core/db';
 import {type NameEntry,type Book} from '../../../core/domain';
-import {parseNameEntry,nameKeyResolver,type NamePair} from './name-format';
+import {parseNameEntry,nameKeyResolver,canonicalNameKey,type NamePair} from './name-format';
+import {readCommonNames} from './common-names';
+import {readConvertNames} from './convert-names';
 import {validateSharedRecord,type SharedRecord} from '../../sync-cloud/services/shared-state-schema';
 import {nameTombKey} from '../../sync-cloud/services/shared-name-intents';
 import {saveBookNames} from './book-names';
@@ -113,4 +115,41 @@ export async function deleteScopedBookName(bookId:string,key:string,expected?:Pi
   if(scope.album){const record:SharedRecord=validateSharedRecord({kind:'album-name',key:albumNameKey(scope.album,key),value:null});await db.settings.put({key:albumNameSetting(record.key),value:record});}
   else{await db.names.where('[bookId+key]').equals([bookId,key]).delete();await db.settings.put({key:nameTombKey(bookId,key),value:{kind:'name',bookId,key,value:null}});}
  });
+}
+
+/** Collect all key -> set of values currently defined in common Name stores (Names, Names2, convert-name-list). */
+export async function readCommonNameValueMap():Promise<Map<string,Set<string>>>{
+  const [namesRows,names2Rows,convertRows]=await Promise.all([
+    readCommonNames('names').catch(()=>[]),
+    readCommonNames('names2').catch(()=>[]),
+    readConvertNames().catch(()=>[]),
+  ]);
+  const map=new Map<string,Set<string>>();
+  for(const row of [...namesRows,...names2Rows,...convertRows]){
+    const key=canonicalNameKey(row.key),value=row.value.trim();
+    if(!key)continue;
+    const set=map.get(key)??new Set<string>();
+    set.add(value);
+    map.set(key,set);
+  }
+  return map;
+}
+
+/** Hide entries in a book/Album scope that duplicate an identical common Name key+value, keeping book-specific overrides. */
+export function filterPrivateScopeNames<T extends {key:string;value:string}>(
+  rows:readonly T[],
+  commonMap?:ReadonlyMap<string,ReadonlySet<string>>,
+):{rows:T[];hiddenCommonCount:number}{
+  if(!commonMap||!commonMap.size)return {rows:[...rows],hiddenCommonCount:0};
+  const kept:T[]=[];
+  let hiddenCommonCount=0;
+  for(const row of rows){
+    const values=commonMap.get(canonicalNameKey(row.key));
+    if(values?.has(row.value.trim())){
+      hiddenCommonCount++;
+      continue;
+    }
+    kept.push(row);
+  }
+  return {rows:kept,hiddenCommonCount};
 }

@@ -167,3 +167,7 @@ Tổng hợp dài hạn theo ngày sau khi log chi tiết hết hạn, dữ li�
 - Workerd/D1 cục bộ đo `unchanged` một statement và `rows_read=1` với kho công khai. Wrangler Pages dev xác minh HTTP revision 4 → unchanged 4 → revision 5 sau khi sửa metadata tổng hợp.
 - Full suite một lượt ở `9e13b85`: 222/246 file đạt, 43 ca lỗi. Chạy riêng 24 file lỗi: 1 file qua. Baseline `0a4a83f` có marker xung đột: 33 ca chưa đối chiếu được, 8 ca cùng lỗi. Danh sách tên ca và log nằm trong `.dsh-tmp/d1-predeploy/`. Build và kiểm tập trung sau sửa catalog đạt. E2E catalog 4/4 trên Edge và bố cục Android mô phỏng với API tổng hợp.
 - [SQL rollback 0024](../scripts/rollback-catalog-meta.sql) đã chuẩn bị. Chưa áp dụng remote, chưa deploy, chưa đo production 24 giờ. [Wrangler D1 local](https://developers.cloudflare.com/d1/wrangler-commands/)
+
+### Production 18/11/2026
+
+Migration 0024 đã áp dụng trên `thu-phong-auth`, AI Worker `bf385001`, Pages `9a27a897`. Smoke HTTP domain chính xác nhận HTML khớp bản build, revision 1, phản hồi unchanged và capabilities [1,2]. Smoke Edge dùng fixture catalog tổng hợp và chặn ghi. Mốc đo `catalog_meta.revision=1` lúc 12:38:25 UTC+7. Dùng GraphQL `d1QueriesAdaptiveGroups` đối chiếu lượt chạy hai truy vấn catalog/log và `d1AnalyticsAdaptiveGroups` đối chiếu tổng rows read/written trong các cửa sổ 24 giờ trước và sau. Đọc lại revision để lấy chênh lệch. [Cloudflare D1 analytics](https://developers.cloudflare.com/d1/observability/metrics-analytics/)

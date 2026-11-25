@@ -1,3 +1,5 @@
+import {apiUrl,isAndroidApp} from '../../../core/runtime-origin';
+import {installBundledDictionaries} from './install-bundled-dictionaries';
 import {db} from '../../../core/db';
 import {loadSharedDictionaries,SHARED_DICTIONARY_PREFIX} from './shared-dictionaries';
 import {applyPendingCommonNames} from './shared-common-names';
@@ -23,11 +25,17 @@ function entry(value:unknown):Entry{
 /** Install only missing kinds. Never replace a dictionary chosen on this device. */
 export function installDefaultDictionaries(onStatus:(text:string)=>void=()=>{},kinds:readonly DictKind[]=dictionaryKinds):Promise<number>{
   const key=kinds.join(',');if(loading.has(key))return loading.get(key)!;const job=(async()=>{
+    if(isAndroidApp){
+      const installed=await installBundledDictionaries(onStatus,kinds);
+      if(navigator.onLine!==false)await loadSharedDictionaries(onStatus,kinds).catch(()=>{});
+      await applyPendingCommonNames();
+      return installed;
+    }
     await loadSharedDictionaries(onStatus,kinds);
     await applyPendingCommonNames();
     const token=await getCloudDeviceToken();
     const check=async()=>{if(await getCloudDeviceToken()!==token)throw new Error('Kết nối kho đã thay đổi; chưa lưu từ điển.');};
-    const request=async(path:string)=>{await check();const response=await fetch(`/api/cloud/dictionaries${path}`,{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(120000)});await check();return response;};
+    const request=async(path:string)=>{await check();const response=await fetch(apiUrl(`/api/cloud/dictionaries${path}`),{headers:token?{Authorization:`Bearer ${token}`}:{},credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(120000)});await check();return response;};
     const manifestResponse=await request('');
     if(manifestResponse.status===401||manifestResponse.status===404)return 0;
     if(!manifestResponse.ok)throw new Error(`Chưa tải được từ điển sẵn (${manifestResponse.status}).`);

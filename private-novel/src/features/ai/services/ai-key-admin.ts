@@ -1,3 +1,4 @@
+import {apiUrl} from '../../../core/runtime-origin';
 import {isAiModelId} from '../types/ai-models';
 /** Client for the editable Gemini key pool. The server only ever returns masked values. */
 export interface AiKeyRow { id: string; label: string; masked: string; createdAt: number; source?:string; selected?:boolean; status?:string; lastUsedAt?:number; httpStatus?:number; cooldownUntil?:number; model?:string;blockedModels?:string[] }
@@ -37,7 +38,7 @@ function normalize(data: Record<string, unknown>): AiKeyList {
 
 async function send(path: string, init?: RequestInit, signal?: AbortSignal): Promise<AiKeyList> {
   let response: Response;
-  try { response = await fetch(path, { ...init, signal }); }
+  try { response = await fetch(apiUrl(path), { ...init, signal }); }
   catch { throw new Error('Không kết nối được máy chủ.'); }
   let data: unknown;
   try { data = await response.json(); }

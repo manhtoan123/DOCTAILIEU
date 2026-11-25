@@ -8,6 +8,13 @@ function respond(response: Response) { vi.stubGlobal('fetch', vi.fn().mockResolv
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('AI client response classification', () => {
+  it('reads repair metadata produced before the extra AI pass was retired', async () => {
+    const original='Cảnh vật âm森.';
+    const result='Cảnh vật âm sâm.';
+    respond(Response.json({...valid,result,hanRepair:{version:1,original,count:1}}));
+    await expect(aiTranslate(req)).resolves.toMatchObject({result,hanRepairs:[{version:1,original,count:1,result}]});
+  });
+
   it('accepts a finished translation with remaining Chinese without requesting Han repair', async () => {
     const result = 'Lâm Nhi mở 窗。';
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({...valid, result}));

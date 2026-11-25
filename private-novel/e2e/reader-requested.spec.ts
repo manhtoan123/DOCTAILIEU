@@ -10,10 +10,18 @@ test('RAW default avoids dictionary download; title opens book details; headphon
  await page.evaluate(async()=>{const {saveConvertNames}=await import('/src/features/names-convert/services/convert-names.ts');await saveConvertNames('全局=GLOBAL_SENTINEL');});
  await page.getByRole('button',{name:'Nghe truyện nhanh',exact:true}).click();await expect(page.locator('.prose')).toContainText('Bản AI đang đọc');await expect.poll(()=>tts.length).toBeGreaterThan(0);expect(tts.join('')).toContain('Bản AI');expect(requests[0].names).not.toHaveProperty('全局');expect(dictionaries).toBe(0);await expect(page.locator('.spoken-text')).toContainText('Bản AI');
 });
-test('shared Names are editable from Reader and empty album deletes directly',async({page})=>{
+test('Tập Name is editable and loadable from Reader and empty album deletes directly',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
- await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');await db.dictionaries.put({kind:'names',name:'Names.txt',blob:new Blob(['中=Old']),sha256:'synthetic',updatedAt:1});});
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'✎ Name',exact:true}).click();await page.getByRole('button',{name:'Names chung',exact:true}).click();
- await page.getByLabel('Chữ nguồn chung').fill('中');await page.getByLabel('Tên Việt chung').fill('Trung');await page.getByRole('button',{name:'Lưu Name chung'}).click();await expect(page.getByRole('button',{name:'中 = Trung',exact:true})).toBeVisible();await page.getByRole('button',{name:'Xóa Name chung 中'}).click();await expect(page.getByRole('button',{name:'中 = Trung',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Name riêng của truyện',exact:true});
+ await expect(dialog.getByRole('button',{name:'Names chung',exact:true})).toHaveCount(0);
+ await dialog.getByRole('button',{name:'Tập Name',exact:true}).click();
+ await dialog.getByLabel('Tạo tập mới',{exact:true}).fill('Tập Reader');
+ await dialog.getByRole('button',{name:'Tạo tập',exact:true}).click();
+ await dialog.getByLabel('Nội dung Tập Name',{exact:true}).fill('$中=Trung');
+ await dialog.getByRole('button',{name:'Lưu',exact:true}).click();
+ await expect(dialog.getByRole('status').filter({hasText:'Đã lưu Tập Name (1 dòng).'})).toBeVisible();
+ await dialog.getByRole('button',{name:'Nạp vào Name riêng',exact:true}).click();
+ await expect(dialog.getByLabel('Nội dung Name List',{exact:true})).toHaveValue(/\$中=Trung/);
  await page.goto('/');await page.evaluate(async()=>{const {createAlbum}=await import('/src/features/library/services/album-registry.ts');await createAlbum('Empty synthetic');});await expect(page.getByRole('button',{name:'Xóa Album Empty synthetic và truyện'})).toBeVisible();await page.getByRole('button',{name:'Xóa Album Empty synthetic và truyện'}).click();await expect(page.getByRole('button',{name:'Xóa Album Empty synthetic và truyện'})).toHaveCount(0);
 });

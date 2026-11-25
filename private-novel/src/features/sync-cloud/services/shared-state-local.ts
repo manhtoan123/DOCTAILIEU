@@ -1,3 +1,4 @@
+import {syncOrigin} from '../../../core/runtime-origin';
 import {ALBUM_NAMES_PREFIX,albumNameSetting} from '../../names-convert/services/album-name-schema';
 import {matchesReadingProgress} from '../../reader/services/reading-progress';
 import {nameTombKey,convertTombKey,SHARED_NAME_TOMBS,SHARED_CONVERT_TOMBS} from './shared-name-intents';
@@ -6,19 +7,26 @@ import {isHiddenChapter} from '../../../core/domain';
 import {CHAPTER_STATE_PREFIX} from './chapter-state-schema';
 import {applyChapterVisibility} from './chapter-state-local';
 import {uid,type Book,type Progress,type Chapter,type DictKind,defaults} from '../../../core/domain';
-import {CONVERT_NAMES_KEY,formatConvertNames,parseConvertNames,type ConvertName} from '../../names-convert/services/convert-names';
+import {AI_COMMON_KEYS,CONVERT_NAMES_KEY,formatConvertNames,parseConvertNames,validateAiCommonKeys,type ConvertName} from '../../names-convert/services/convert-names';
+import {LOCAL_VIETPHRASE_KEY,readLocalVietphrase} from '../../names-convert/services/local-vietphrase';
+import {NAME_PACKS_KEY,NAME_PACK_MAX_COUNT,normalizeNamePackContent,readNamePacks,validateNamePackStore,type NamePack} from '../../names-convert/services/name-packs';
 import {ALBUM_REGISTRY_KEY,type AlbumRegistry} from '../../library/services/album-registry';
+import {AI_FALLBACK_SETTINGS_KEY,readAiFallbackSettings} from '../../ai/services/ai-fallback';
+import {AI_NAME_PROMPT_KEY} from '../../ai/services/ai-name-discovery';
+import {POLISH_OPTIONS_KEY,POLISH_PROMPT_KEY} from '../../ai/services/convert-polish';
+import {WORD_LOOKUP_SETTINGS_KEY} from '../../reader/services/word-tools';
 import {aiBookSettingsKey,readReadingAiSettings} from '../../ai/services/ai-reading';
 import {readTtsCursor,writeTtsCursor,clearTtsCursor,ttsHash,type TtsCursor} from '../../tts/services/tts-cursor';
 import type {SharedChapterPatch} from './shared-chapters';
-import {validateSharedRecord,type SharedRecord} from './shared-state-schema';
+import {SHARED_STATE_MAX_ROW_BYTES,validateSharedRecord,type SharedRecord} from './shared-state-schema';
 import {APPEND_PREFIX,APPEND_PACKET_PREFIX,type AppendManifest} from '../../import-export/services/chapter-append-schema';
 import {applyAppendRecord,prepareAppendRecord,type PreparedAppend} from '../../import-export/services/chapter-append';
 
 export const SHARED_CHAPTER_PREFIX='shared-chapter:';
 export const SHARED_COMMON_PREFIX='shared-common-name:';
 export const SHARED_DICTIONARY_PREFIX='shared-dictionary:';
-export const sharedSettingsKey=(r:SharedRecord)=>r.kind==='chapter-state'?CHAPTER_STATE_PREFIX+r.bookId:r.kind==='chapter-append'?APPEND_PREFIX+r.bookId+':'+r.key:r.kind==='chapter-append-packet'?APPEND_PACKET_PREFIX+r.bookId+':'+r.key:r.kind==='reader'?'reader':r.kind==='reader-options'?'reader-options':r.kind==='albums'?ALBUM_REGISTRY_KEY:r.kind==='ai-settings'?(r.bookId?aiBookSettingsKey(r.bookId):'ai-translate-settings'):r.kind==='chapter'?`${SHARED_CHAPTER_PREFIX}${r.bookId}:${r.key}`:r.kind==='album-name'?albumNameSetting(r.key):r.kind==='common-name'?SHARED_COMMON_PREFIX+encodeURIComponent(r.key):r.kind==='dictionary'?SHARED_DICTIONARY_PREFIX+r.key:'';
+const aiToolSettingMap:Record<string,string>={'name-discovery-prompt':AI_NAME_PROMPT_KEY,'convert-polish-prompt':POLISH_PROMPT_KEY,'convert-polish-options':POLISH_OPTIONS_KEY,'word-lookup-settings':WORD_LOOKUP_SETTINGS_KEY};
+export const sharedSettingsKey=(r:SharedRecord)=>r.kind==='chapter-state'?CHAPTER_STATE_PREFIX+r.bookId:r.kind==='chapter-append'?APPEND_PREFIX+r.bookId+':'+r.key:r.kind==='chapter-append-packet'?APPEND_PACKET_PREFIX+r.bookId+':'+r.key:r.kind==='reader'?'reader':r.kind==='reader-options'?'reader-options':r.kind==='albums'?ALBUM_REGISTRY_KEY:r.kind==='ai-settings'?(r.bookId?aiBookSettingsKey(r.bookId):'ai-translate-settings'):r.kind==='ai-fallback'?AI_FALLBACK_SETTINGS_KEY:r.kind==='convert-name-ai-keys'?AI_COMMON_KEYS:r.kind==='local-vietphrase'?LOCAL_VIETPHRASE_KEY:r.kind==='ai-tool-settings'?aiToolSettingMap[r.key]??'':r.kind==='chapter'?`${SHARED_CHAPTER_PREFIX}${r.bookId}:${r.key}`:r.kind==='album-name'?albumNameSetting(r.key):r.kind==='common-name'?SHARED_COMMON_PREFIX+encodeURIComponent(r.key):r.kind==='dictionary'?SHARED_DICTIONARY_PREFIX+r.key:'';
 async function localCursor(bookId:string){const row=await db.settings.get('tts-cursor-shared:'+bookId),mirror=readTtsCursor(bookId);if(row?.value===null)return null;const saved=row?.value as TtsCursor|undefined;const chosen=mirror&&(!saved||mirror.updatedAt>saved.updatedAt)?mirror:saved;return chosen&&isHiddenChapter(await db.books.get(bookId),chosen.chapterId)?null:chosen;}
 /** Book metadata replicated to other devices; the persisted Vietnamese title travels with it. */
 function bookMetadata(b:Book){return {title:b.title,author:b.author??'',...(b.displayTitle?{displayTitle:b.displayTitle}:{}),...(b.cover?{cover:b.cover}:{}),...(b.album?{album:b.album}:{})};}
@@ -27,22 +35,32 @@ export async function captureSharedRecords():Promise<SharedRecord[]>{
  await db.transaction('r',[db.books,db.names,db.settings,db.progress],async()=>{
   const books=await db.books.where('status').equals('ready').toArray(),ids=new Set(books.map(b=>b.id));
   const push=(r:SharedRecord)=>records.push(normalizeLocal(r));
-  for(const b of books){push({kind:'book',bookId:b.id,key:'',value:bookMetadata(b)});const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${b.id}`))?.value as {sha256:string}|undefined;if(ack){const stored=await db.settings.get(CHAPTER_STATE_PREFIX+b.id);if(stored||b.hiddenChapterIds?.length)push({kind:'chapter-state',bookId:b.id,key:'',value:{version:1,baseSha256:ack.sha256,hiddenIds:b.hiddenChapterIds??[]}});}}
+  for(const b of books){push({kind:'book',bookId:b.id,key:'',value:bookMetadata(b)});const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${b.id}`))?.value as {sha256:string}|undefined;if(ack){const stored=await db.settings.get(CHAPTER_STATE_PREFIX+b.id);if(stored||b.hiddenChapterIds?.length)push({kind:'chapter-state',bookId:b.id,key:'',value:{version:1,baseSha256:ack.sha256,hiddenIds:b.hiddenChapterIds??[]}});}}
   for(const n of await db.names.toArray())if(ids.has(n.bookId))push({kind:'name',bookId:n.bookId,key:n.key,value:n.value});
   for(const p of await db.progress.toArray())if(ids.has(p.bookId))push({kind:'progress',bookId:p.bookId,key:'',value:p});
-  for(const key of ['reader','reader-options',ALBUM_REGISTRY_KEY,'ai-translate-settings',CONVERT_NAMES_KEY]){
+  for(const key of ['reader','reader-options',ALBUM_REGISTRY_KEY,'ai-translate-settings',AI_FALLBACK_SETTINGS_KEY,CONVERT_NAMES_KEY,AI_COMMON_KEYS]){
    const row=await db.settings.get(key);if(!row)continue;
    if(key===CONVERT_NAMES_KEY){if(!Array.isArray(row.value))throw new Error('Name List không hợp lệ.');for(const n of row.value as ConvertName[])push({kind:'convert-name',key:n.key,value:n.value});}
+   else if(key===AI_FALLBACK_SETTINGS_KEY){const parsed=readAiFallbackSettings(row.value);if(parsed)push({kind:'ai-fallback',key:'',value:parsed});}
+   else if(key===AI_COMMON_KEYS){push({kind:'convert-name-ai-keys',key:'',value:validateAiCommonKeys(row.value)});}
    else push({kind:key==='reader'?'reader':key==='reader-options'?'reader-options':key===ALBUM_REGISTRY_KEY?'albums':'ai-settings',key:'',value:row.value});
+  }
+  const vp=await readLocalVietphrase();if(vp.entries.length)push({kind:'local-vietphrase',key:'',value:{entries:vp.entries}});
+  for(const pack of await readNamePacks()){
+   const candidate:SharedRecord={kind:'name-pack',key:pack.id,value:{...pack,content:normalizeNamePackContent(pack.content).content}};
+   if(new TextEncoder().encode(JSON.stringify(candidate)).length<=SHARED_STATE_MAX_ROW_BYTES)push(candidate);
+  }
+  for(const [toolKey,settingKey] of Object.entries(aiToolSettingMap)){
+   const row=await db.settings.get(settingKey);if(row&&row.value!==undefined)push({kind:'ai-tool-settings',key:toolKey,value:row.value});
   }
   for(const b of books){const row=await db.settings.get(aiBookSettingsKey(b.id));if(row)push({kind:'ai-settings',bookId:b.id,key:'',value:row.value});const cursor=await localCursor(b.id);if(cursor)push({kind:'tts-cursor',bookId:b.id,key:'',value:cursor});}
   for(const prefix of [ALBUM_NAMES_PREFIX,SHARED_CHAPTER_PREFIX,SHARED_COMMON_PREFIX,SHARED_DICTIONARY_PREFIX,SHARED_NAME_TOMBS,SHARED_CONVERT_TOMBS])for(const row of await db.settings.where('key').startsWith(prefix).toArray()){
-   const record=row.value as SharedRecord;if(['name','convert-name'].includes(record.kind)&&await readLocalSharedRecord(record).then(r=>r?.value!==null&&r?.value!==undefined))continue;if(record.kind==='chapter'){const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${record.bookId}`))?.value as {sha256:string}|undefined;if(!ack)continue;if((record.value as SharedChapterPatch).baseSha256==='0'.repeat(64))record.value={...(record.value as SharedChapterPatch),baseSha256:ack.sha256};}if(!record.bookId||ids.has(record.bookId))push(record);
+   const record=row.value as SharedRecord;if(['name','convert-name'].includes(record.kind)&&await readLocalSharedRecord(record).then(r=>r?.value!==null&&r?.value!==undefined))continue;if(record.kind==='chapter'){const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${record.bookId}`))?.value as {sha256:string}|undefined;if(!ack)continue;if((record.value as SharedChapterPatch).baseSha256==='0'.repeat(64))record.value={...(record.value as SharedChapterPatch),baseSha256:ack.sha256};}if(!record.bookId||ids.has(record.bookId))push(record);
   }
   // Packets precede manifests on publication, including after an offline restart.
   for(const prefix of [APPEND_PACKET_PREFIX,APPEND_PREFIX])for(const row of (await db.settings.where('key').startsWith(prefix).toArray()).sort((a,b)=>prefix===APPEND_PREFIX?((a.value as SharedRecord).value as AppendManifest).anchor.order-((b.value as SharedRecord).value as AppendManifest).anchor.order:a.key.localeCompare(b.key))){
    let record=validateSharedRecord(row.value);if(!record.bookId||!ids.has(record.bookId))continue;
-   if(record.kind==='chapter-append'){const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${record.bookId}`))?.value as {sha256:string}|undefined;if(!ack)continue;if((record.value as AppendManifest).baseSha256==='0'.repeat(64))record={...record,value:{...record.value as AppendManifest,baseSha256:ack.sha256}};}push(record);
+   if(record.kind==='chapter-append'){const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${record.bookId}`))?.value as {sha256:string}|undefined;if(!ack)continue;if((record.value as AppendManifest).baseSha256==='0'.repeat(64))record={...record,value:{...record.value as AppendManifest,baseSha256:ack.sha256}};}push(record);
   }
  });
  // New chapters must exist before a cursor/progress or an edit can refer to them.
@@ -55,15 +73,19 @@ export async function readLocalSharedRecord(descriptor:Pick<SharedRecord,'kind'|
  let value:unknown;
  if(r.kind==='name')value=(await db.names.where('[bookId+key]').equals([r.bookId!,r.key]).first())?.value;
  else if(r.kind==='convert-name')value=((await db.settings.get(CONVERT_NAMES_KEY))?.value as ConvertName[]|undefined)?.find(n=>n.key===r.key)?.value;
+ else if(r.kind==='name-pack'){const pack=(await readNamePacks()).find(p=>p.id===r.key);value=pack?{...pack,content:normalizeNamePackContent(pack.content).content}:undefined;}
+ else if(r.kind==='local-vietphrase'){const vp=await readLocalVietphrase();value=vp.entries.length?{entries:vp.entries}:undefined;}
+ else if(r.kind==='ai-fallback'){const raw=(await db.settings.get(AI_FALLBACK_SETTINGS_KEY))?.value;value=raw!==undefined?readAiFallbackSettings(raw):undefined;}
+ else if(r.kind==='convert-name-ai-keys'){const raw=(await db.settings.get(AI_COMMON_KEYS))?.value;value=raw!==undefined?validateAiCommonKeys(raw):undefined;}
  else if(r.kind==='book'){const b=await db.books.get(r.bookId!);if(b?.status==='ready')value=bookMetadata(b);}
- else if(r.kind==='chapter-state'){const b=await db.books.get(r.bookId!),stored=await db.settings.get(CHAPTER_STATE_PREFIX+r.bookId),ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${r.bookId}`))?.value as {sha256:string}|undefined;if(b&&(stored||b.hiddenChapterIds?.length))value={...r,value:{version:1,baseSha256:ack?.sha256??'0'.repeat(64),hiddenIds:b.hiddenChapterIds??[]}};}
+ else if(r.kind==='chapter-state'){const b=await db.books.get(r.bookId!),stored=await db.settings.get(CHAPTER_STATE_PREFIX+r.bookId),ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${r.bookId}`))?.value as {sha256:string}|undefined;if(b&&(stored||b.hiddenChapterIds?.length))value={...r,value:{version:1,baseSha256:ack?.sha256??'0'.repeat(64),hiddenIds:b.hiddenChapterIds??[]}};}
  else if(r.kind==='progress')value=await db.progress.get(r.bookId!);
  else if(r.kind==='tts-cursor'){value=await localCursor(r.bookId!);}
  else value=(await db.settings.get(sharedSettingsKey(r)))?.value;
  if(value===undefined&&r.kind==='name')return (await db.settings.get(nameTombKey(r.bookId!,r.key)))?.value as SharedRecord|undefined;
  if(value===undefined&&r.kind==='convert-name')return (await db.settings.get(convertTombKey(r.key)))?.value as SharedRecord|undefined;
  if(value===undefined)return;
- if(['album-name','chapter-state','chapter','common-name','dictionary','chapter-append','chapter-append-packet'].includes(r.kind)){const record=value as SharedRecord;if(['chapter-state','chapter','chapter-append'].includes(r.kind)&&(record.value as SharedChapterPatch)?.baseSha256==='0'.repeat(64)){const ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${r.bookId}`))?.value as {sha256:string}|undefined;if(!ack)return;return validateSharedRecord({...record,value:{...(record.value as object),baseSha256:ack.sha256}});}return validateSharedRecord(record);}
+ if(['album-name','chapter-state','chapter','common-name','dictionary','chapter-append','chapter-append-packet'].includes(r.kind)){const record=value as SharedRecord;if(['chapter-state','chapter','chapter-append'].includes(r.kind)&&(record.value as SharedChapterPatch)?.baseSha256==='0'.repeat(64)){const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${r.bookId}`))?.value as {sha256:string}|undefined;if(!ack)return;return validateSharedRecord({...record,value:{...(record.value as object),baseSha256:ack.sha256}});}return validateSharedRecord(record);}
  return normalizeLocal({...r,value});
 }
 function normalizeLocal(r:SharedRecord):SharedRecord{if(r.value!==null&&r.kind==='reader')return validateSharedRecord({...r,value:{...defaults,...r.value as object}});if(r.value!==null&&r.kind==='ai-settings')return validateSharedRecord({...r,value:{...r.value as object,...readReadingAiSettings(r.value)}});return validateSharedRecord(r);}
@@ -72,7 +94,7 @@ export class LocalSharedConflict extends Error {constructor(){super('Bản trên
 /** Called inside a settings/book lock transaction, after validation/hash outside it. */
 export async function applyLocalSharedRecord(record:SharedRecord,expected:string|undefined,chapterBefore?:Chapter[]|PreparedAppend,force=false):Promise<void>{
  if(sharedJson(await readLocalSharedRecord(record))!==expected)throw new LocalSharedConflict();
- if(record.bookId){const b=await db.books.get(record.bookId);if(b?.status!=='ready'||await db.settings.get(`cloud-deleted:${location.origin}:${record.bookId}`))throw new LocalSharedConflict();}
+ if(record.bookId){const b=await db.books.get(record.bookId);if(b?.status!=='ready'||await db.settings.get(`cloud-deleted:${syncOrigin()}:${record.bookId}`))throw new LocalSharedConflict();}
  if(record.kind==='chapter-state'){try{await applyChapterVisibility(record);}catch{throw new LocalSharedConflict();}
  }else if(record.kind==='chapter-append-packet'){
   const previous=await readLocalSharedRecord(record);if(previous&&!sameAppend(previous,record))throw new LocalSharedConflict();await db.settings.put({key:sharedSettingsKey(record),value:record});
@@ -91,7 +113,7 @@ export async function applyLocalSharedRecord(record:SharedRecord,expected:string
   if(record.value!==null){const cursor=record.value as TtsCursor,c=await db.chapters.get(cursor.chapterId);if(!c||isHiddenChapter(await db.books.get(record.bookId!),c.id)||c.bookId!==record.bookId||c.revision!==cursor.revision)throw new LocalSharedConflict();}await db.settings.put({key:'tts-cursor-shared:'+record.bookId,value:record.value});
  }else if(record.kind==='chapter'){
   if(record.value===null)throw new LocalSharedConflict();
-  const patch=record.value as {baseSha256:string;sourceHash:string;sourceRevision:number;chapters:Chapter[]},ack=(await db.settings.get(`cloud-uploaded:${location.origin}:${record.bookId}`))?.value as {sha256?:string}|undefined;
+  const patch=record.value as {baseSha256:string;sourceHash:string;sourceRevision:number;chapters:Chapter[]},ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${record.bookId}`))?.value as {sha256?:string}|undefined;
   if(ack?.sha256!==patch.baseSha256||!Array.isArray(chapterBefore))throw new LocalSharedConflict();
   for(const before of chapterBefore){const current=await db.chapters.get(before.id);if(!current||JSON.stringify(current)!==JSON.stringify(before))throw new LocalSharedConflict();}
   const current=await db.chapters.get(record.key);if(current&&current.bookId!==record.bookId||!current&&!(record.value as SharedChapterPatch).legacy)throw new LocalSharedConflict();
@@ -100,11 +122,23 @@ export async function applyLocalSharedRecord(record:SharedRecord,expected:string
   for(const target of patch.chapters){const old=await db.chapters.get(target.id);await db.chapters.put({...target,sourceId:old?.sourceId??current?.sourceId??''});}
   await refreshChapterCounts(record.bookId!);await db.settings.put({key:sharedSettingsKey(record),value:record});
  }else if(record.kind==='dictionary'){if(record.value===null)await db.dictionaries.delete(record.key as DictKind);await db.settings.put({key:sharedSettingsKey(record),value:record});
+ }else if(record.kind==='name-pack'){
+  const row=await db.settings.get(NAME_PACKS_KEY),store=row?validateNamePackStore(row.value):{version:1 as const,packs:[]};
+  if(record.value===null)await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:store.packs.filter(p=>p.id!==record.key)}});
+  else{
+   const incoming=record.value as NamePack,index=store.packs.findIndex(p=>p.id===record.key);
+   if(index<0&&store.packs.length>=NAME_PACK_MAX_COUNT)throw new LocalSharedConflict();
+   const packs=index>=0?store.packs.map((p,i)=>i===index?incoming:p):[...store.packs,incoming];
+   await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs}});
+  }
+ }else if(record.kind==='local-vietphrase'){
+  if(record.value===null)await db.settings.delete(LOCAL_VIETPHRASE_KEY);
+  else await db.settings.put({key:LOCAL_VIETPHRASE_KEY,value:{revision:uid(),entries:(record.value as {entries:{key:string;value:string}[]}).entries}});
  }else if(record.kind==='albums'){
   const old=(await db.settings.get(ALBUM_REGISTRY_KEY))?.value as AlbumRegistry|undefined,next=record.value as AlbumRegistry|null;
   if(next)await db.settings.put({key:ALBUM_REGISTRY_KEY,value:next});else await db.settings.delete(ALBUM_REGISTRY_KEY);
  }else{
-  const key=sharedSettingsKey(record);if(record.value===null&&['reader','reader-options','ai-settings'].includes(record.kind))await db.settings.delete(key);else await db.settings.put({key,value:['album-name','common-name','dictionary'].includes(record.kind)?record:record.value});
+  const key=sharedSettingsKey(record);if(record.value===null&&['reader','reader-options','ai-settings','ai-fallback','convert-name-ai-keys','ai-tool-settings'].includes(record.kind))await db.settings.delete(key);else await db.settings.put({key,value:['album-name','common-name','dictionary'].includes(record.kind)?record:record.value});
  }
 }
 const sameAppend=(a:SharedRecord,b:SharedRecord)=>JSON.stringify(a)===JSON.stringify(b);

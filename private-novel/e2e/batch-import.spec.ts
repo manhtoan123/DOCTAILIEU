@@ -28,3 +28,47 @@ test('an empty file in a batch is rejected by preview before any staging',async(
   await expect(page.getByRole('button',{name:'Nhập nhiều truyện',exact:true})).toBeDisabled();
   expect(await page.evaluate(async()=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);return [await db.books.count(),await db.chapters.count(),await db.sources.count(),await db.importJobs.count()];})).toEqual([0,0,0,0]);
 });
+test('batch dialog hides removed options, converts preview titles with fallback, updates regex preview and follows all three themes',async({page})=>{
+  await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated-synthetic-test'}}));
+  await page.goto('/');
+  await page.evaluate(async()=>{
+    localStorage.setItem('convert-backend','local');
+    const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);
+    await db.dictionaries.put({kind:'vp',name:'synthetic.txt',blob:new Blob(['春日=Xuân nhật\n故事=cố sự\n']),sha256:'syn',updatedAt:1});
+  });
+  for(const theme of ['light','sepia','dark'] as const){
+    await page.evaluate((t)=>{localStorage.setItem('reader-ui-theme',t);document.documentElement.dataset.uiTheme=t;},theme);
+    await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();
+    await page.getByLabel(/^(Chọn|Đổi) file$/).setInputFiles([
+      {name:'春日故事.txt',mimeType:'text/plain',buffer:Buffer.from('### 1\nNoi dung mot\n### 2\nNoi dung hai')},
+      {name:'FallbackTitle.txt',mimeType:'text/plain',buffer:Buffer.from('第1章 开始\n正文。')},
+    ]);
+    const dialog=page.getByRole('dialog',{name:'Nhập nhiều truyện'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Encoding các truyện')).toHaveCount(0);
+    await expect(dialog.getByLabel('Giới hạn số chữ 1 chương')).toHaveCount(0);
+    await expect(dialog.getByLabel('Album (không bắt buộc)')).toHaveCount(0);
+    const preview=dialog.getByRole('region',{name:'Xem trước chia chương'});
+    await expect(preview).toContainText('Đã phát hiện:');
+    const contrast=await preview.evaluate(node=>{
+      const s=getComputedStyle(node),rgb=(c:string)=>c.match(/[\d.]+/g)!.slice(0,3).map(Number).map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});
+      const l=(c:string)=>{const [r,g,b]=rgb(c);return .2126*r+.7152*g+.0722*b;};
+      const fg=l(s.color),bg=l(s.backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    if(theme==='dark'){
+      const list=dialog.getByRole('region',{name:'Xem trước nhiều truyện'}).locator('li');
+      await expect(list.nth(0)).toContainText(/Xuân nhật cố sự/i,{timeout:15000});
+      await expect(list.nth(1)).toHaveText('FallbackTitle');
+      await dialog.getByLabel('Regex nhận diện tùy chỉnh (TXT)').fill('^###\\s+\\d+');
+      await expect(preview).toContainText('2 chương');
+      await dialog.getByRole('button',{name:'Nhập nhiều truyện',exact:true}).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      const titles=await page.evaluate(async()=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);return (await db.books.toArray()).map(b=>b.title);});
+      expect(titles).toEqual(expect.arrayContaining(['春日故事','FallbackTitle']));
+      break;
+    }
+    await dialog.getByRole('button',{name:'Đóng',exact:true}).last().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});

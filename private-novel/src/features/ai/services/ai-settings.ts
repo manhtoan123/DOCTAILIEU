@@ -1,4 +1,4 @@
-import {DEFAULT_AI_MODEL,normalizeAiModel} from '../types/ai-models';
+import {normalizeAiModel} from '../types/ai-models';
 import {readAiHybrid} from './ai-hybrid-prompt';
 import type {ReadingAiSettings} from '../types/ai-settings-type';
 import {normalizeAiFallbackOrder} from './ai-fallback';

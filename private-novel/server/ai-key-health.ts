@@ -35,11 +35,11 @@ export async function updateKeyHealth(id:string,patch:Partial<Omit<KeyHealth,'id
   return true;
 }
 /** Atomic reservation across isolates. Ownership is the expiry plus its monotonic claim time. */
-export async function reserveKey(id:string,model:string,db?:D1Database,leaseMs=35_000):Promise<number|undefined>{
+export async function reserveKey(id:string,model:string,db?:D1Database,leaseMs=35_000,knownExists=false):Promise<number|undefined>{
   if(!Number.isSafeInteger(leaseMs)||leaseMs<35_000||leaseMs>185_000)throw Error('Invalid key lease');
   const now=Date.now();
   if(db){
-    await db.prepare('INSERT INTO ai_key_health(id) VALUES (?) ON CONFLICT(id) DO NOTHING').bind(id).run();
+    if(!knownExists)await db.prepare('INSERT INTO ai_key_health(id) VALUES (?) ON CONFLICT(id) DO NOTHING').bind(id).run();
     const claimed=await db.prepare('UPDATE ai_key_health SET busy_until=MAX(?,last_used_at+1)+?,last_used_at=MAX(?,last_used_at+1),model=? WHERE id=? AND disabled=0 AND busy_until<=? AND NOT EXISTS(SELECT 1 FROM ai_key_cooldowns WHERE id=? AND model=? AND cooldown_until>?) AND NOT EXISTS(SELECT 1 FROM ai_key_model_blocks WHERE id=? AND model=?) RETURNING busy_until').bind(now,leaseMs,now,model,id,now,id,model,now,id,model).first<{busy_until:number}>();
     if(!claimed)return;
     memory.set(id,{id,disabled:0,http_status:0,cooldown_until:0,model,...memory.get(id),last_used_at:claimed.busy_until-leaseMs,busy_until:claimed.busy_until});return claimed.busy_until;
@@ -60,7 +60,7 @@ export function keyHealthView(row?:KeyHealth){
 
 /** Atomic least-recently-used selection gives ordered cycling across Worker isolates.
  * Skip busy/cooling/disabled credentials; never copy or persist plaintext keys here. */
-export async function reserveOrderedKey(ids:string[],model:string,db?:D1Database,leaseMs=35_000):Promise<{id:string;owner:number}|undefined>{
+export async function reserveOrderedKey(ids:string[],model:string,db?:D1Database,leaseMs=35_000,missingIds?:string[]):Promise<{id:string;owner:number}|undefined>{
  if(!ids.length)return;
  if(!Number.isSafeInteger(leaseMs)||leaseMs<35_000||leaseMs>185_000||ids.length>32)throw Error('Invalid key lease');
  if(!db){
@@ -71,11 +71,13 @@ export async function reserveOrderedKey(ids:string[],model:string,db?:D1Database
   memory.set(next,{id:next,disabled:0,http_status:0,cooldown_until:0,...old,last_used_at:usedAt,busy_until:owner,model});
   return {id:next,owner};
  }
- await db.batch(ids.map(id=>db.prepare('INSERT INTO ai_key_health(id) VALUES (?) ON CONFLICT(id) DO NOTHING').bind(id)));
+ const toSeed=missingIds??ids;
+ if(toSeed.length)await db.batch(toSeed.map(id=>db.prepare('INSERT INTO ai_key_health(id) VALUES (?) ON CONFLICT(id) DO NOTHING').bind(id)));
  // Bind each credential id once. At 32 keys this is 39 parameters, below
  // D1's 100-parameter limit; the old repeated IN lists reached 136.
  const now=Date.now(),values=ids.map((_,index)=>`(?,${index})`).join(',');
  const row=await db.prepare(`WITH key_pool(id,position) AS (VALUES ${values}), claim_clock(at) AS MATERIALIZED (SELECT MAX(?,COALESCE(MAX(h.last_used_at),0)+1) FROM ai_key_health h JOIN key_pool p ON p.id=h.id) UPDATE ai_key_health SET busy_until=(SELECT at FROM claim_clock)+?,last_used_at=(SELECT at FROM claim_clock),model=? WHERE id=(SELECT h.id FROM ai_key_health h JOIN key_pool p ON p.id=h.id WHERE h.disabled=0 AND h.busy_until<=? AND NOT EXISTS(SELECT 1 FROM ai_key_cooldowns c WHERE c.id=h.id AND c.model=? AND c.cooldown_until>?) AND NOT EXISTS(SELECT 1 FROM ai_key_model_blocks b WHERE b.id=h.id AND b.model=?) ORDER BY h.last_used_at,p.position LIMIT 1) RETURNING id,busy_until`)
   .bind(...ids,now,leaseMs,model,now,model,now,model).first<{id:string;busy_until:number}>();
+ if(row)memory.set(row.id,{id:row.id,disabled:0,http_status:0,cooldown_until:0,model,...memory.get(row.id),last_used_at:row.busy_until-leaseMs,busy_until:row.busy_until});
  return row?{id:row.id,owner:row.busy_until}:undefined;
 }

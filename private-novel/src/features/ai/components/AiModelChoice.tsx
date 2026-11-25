@@ -10,8 +10,8 @@ export function AiModelChoice({settings,disabled=false,onChange}:{settings:Readi
    <button type="button" aria-pressed={auto} disabled={disabled} onClick={()=>onChange({modelMode:'auto',fallbackModels:[]})}>Tự động hạ model</button>
    <button type="button" aria-pressed={!auto} disabled={disabled} onClick={()=>onChange({modelMode:'fixed',fallbackModels:[]})}>Cố định model</button>
   </div>
-  <p id={id+'-hint'} className="muted">{auto?(settings.autoModels?'Thử theo thứ tự model đang bật trong Cài đặt → Dịch AI.':'Nếu model ưu tiên gặp lỗi có thể phục hồi, tự chuyển sang model dự phòng.'):'Luôn dùng model bạn chọn. Khi lỗi, đổi key hoặc chờ rồi thử lại cùng model.'}</p>
+  <p id={id+'-hint'} className="muted">{auto?(settings.autoModels?'Tự chọn bậc model theo bộ đệm dịch sẵn và hạ theo thứ tự model đang bật trong Cài đặt → Dịch AI.':'Nếu model ưu tiên gặp lỗi có thể phục hồi, tự chuyển sang model dự phòng.'):'Luôn dùng model bạn chọn. Khi lỗi, đổi key hoặc chờ rồi thử lại cùng model.'}</p>
   {(!auto||!settings.autoModels)&&<label>{auto?'Model ưu tiên':'Model cố định'}<AiModelSelect aria-label="Model" aria-describedby={id+'-hint'} value={settings.model} disabled={disabled} onChange={e=>onChange({model:e.target.value,modelMode:mode,fallbackModels:[]})}/></label>}
-  <small className="muted">Giữ các chương đã dịch xong, kể cả chương đã dịch sẵn. Model mới áp dụng từ chương chưa có bản dịch hoàn tất. Đổi prompt hoặc Name vẫn kiểm tra lại bản dịch.</small>
+  <small className="muted">Giữ các chương đã dịch xong; dùng nút “Dịch lại” nếu muốn dịch lại chương hiện tại theo model mới.</small>
  </div>;
 }

@@ -106,3 +106,34 @@ test('Vietphrase priority saves the new meaning first and keeps earlier options'
  await expect(modal.getByLabel('Name trong kho')).toHaveValue('');
  expect(await modal.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
 });
+
+test('Convert & Name settings control WordPopup search target and custom prompt',async({page})=>{
+ await isolate(page);
+ await page.goto('/settings/ai',{waitUntil:'domcontentloaded'});
+ await page.getByRole('button',{name:'Convert & Name',exact:true}).click();
+ const card=page.getByRole('region',{name:'Cài đặt tra nghĩa cụm từ',exact:true});
+ await expect(card).toBeVisible();
+ await expect(card.getByLabel('Đích mở nút tra nghĩa')).toHaveValue('google-ai');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await card.getByLabel('Đích mở nút tra nghĩa').selectOption('gemini-web');
+ await expect(card.getByLabel('Mẫu câu hỏi tra nghĩa cụm từ')).toHaveValue(/Phân loại & Chiết tự/);
+ await card.getByRole('button',{name:'Lưu cài đặt tra từ',exact:true}).click();
+ await expect(card.getByRole('status')).toContainText('Gemini web');
+
+ const popup=await open(page);
+ await page.evaluate(()=>{
+  const urls:string[]=[],copied:string[]=[];
+  Reflect.set(window,'lookupUrls',urls);
+  Reflect.set(window,'lookupCopied',copied);
+  window.open=(url)=>{urls.push(String(url));return null;};
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(text:string)=>{copied.push(text);}}});
+ });
+ await popup.getByRole('button',{name:'Tìm kiếm Chữ Trung',exact:true}).click();
+ const urls=await page.evaluate(()=>Reflect.get(window,'lookupUrls') as string[]);
+ const copied=await page.evaluate(()=>Reflect.get(window,'lookupCopied') as string[]);
+ expect(urls).toEqual(['https://gemini.google.com/app']);
+ expect(copied[0]).toContain('「山门」');
+ expect(copied[0]).toContain('- Hán-Việt: sơn môn');
+ expect(copied[0]).toContain('「山门。山门。」');
+ expect(copied[0]).toContain('$山门=<nghĩa khuyên dùng>');
+});

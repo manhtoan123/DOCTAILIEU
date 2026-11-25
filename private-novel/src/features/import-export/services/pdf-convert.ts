@@ -9,7 +9,7 @@ const identity=():Matrix=>[1,0,0,1,0,0];
 export async function convertPdf(file:File,signal:AbortSignal):Promise<ConvertedDocument>{
  signal.throwIfAborted();const task=getDocument({data:new Uint8Array(await file.arrayBuffer()),cMapUrl:import.meta.env.BASE_URL+'pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:import.meta.env.BASE_URL+'pdfjs/standard_fonts/',wasmUrl:import.meta.env.BASE_URL+'pdfjs/wasm/',useSystemFonts:true,disableFontFace:true});
  const cancel=()=>{void task.destroy();};signal.addEventListener('abort',cancel,{once:true});
- const assets:Record<string,Uint8Array>={},documentBlocks:DocumentBlock[]=[];let assetBytes=0,chars=0;
+ const assets:Record<string,Uint8Array>={},documentBlocks:DocumentBlock[]=[];let chars=0;
  try{signal.throwIfAborted();const pdf=await task.promise;if(pdf.numPages>2000)throw Error('PDF vượt 2.000 trang.');
  for(let p=1;p<=pdf.numPages;p++){
  signal.throwIfAborted();const page=await pdf.getPage(p),viewport=page.getViewport({scale:1}),text=await page.getTextContent(),ops=await page.getOperatorList();
@@ -30,7 +30,7 @@ export async function convertPdf(file:File,signal:AbortSignal):Promise<Converted
  }
  for(const line of lines)blocks.push({x:line.x,y:line.y,text:line.text,html:`<p>${xmlEscape(line.text)}</p>`});
  if(rects.length){if(Math.ceil(viewport.width)*Math.ceil(viewport.height)>16000000||Math.max(viewport.width,viewport.height)>16384||rects.length+Object.keys(assets).length>3000)throw Error('Trang PDF hoặc số ảnh quá lớn.');const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);const ctx=canvas.getContext('2d')!;await page.render({canvas,canvasContext:ctx,viewport}).promise;
- for(const rect of rects){signal.throwIfAborted();const crop=document.createElement('canvas');crop.width=Math.ceil(rect.w);crop.height=Math.ceil(rect.h);crop.getContext('2d')!.drawImage(canvas,rect.x,rect.y,rect.w,rect.h,0,0,crop.width,crop.height);const blob=await new Promise<Blob>((resolve,reject)=>crop.toBlob(b=>b?resolve(b):reject(Error('Không trích được ảnh PDF.')),'image/png'));await rasterBlob(blob);assetBytes+=blob.size;if(blob.size>8*1048576||assetBytes>64*1048576)throw Error('Ảnh PDF vượt giới hạn.');const name=`image${Object.keys(assets).length+1}.png`;assets[name]=new Uint8Array(await blob.arrayBuffer());blocks.push({x:rect.x,y:rect.y,html:`<img src="${name}" alt="Ảnh trang ${p}"/>`});crop.width=crop.height=0;}canvas.width=canvas.height=0;}
+ for(const rect of rects){signal.throwIfAborted();const crop=document.createElement('canvas');crop.width=Math.ceil(rect.w);crop.height=Math.ceil(rect.h);crop.getContext('2d')!.drawImage(canvas,rect.x,rect.y,rect.w,rect.h,0,0,crop.width,crop.height);const blob=await new Promise<Blob>((resolve,reject)=>crop.toBlob(b=>b?resolve(b):reject(Error('Không trích được ảnh PDF.')),'image/png'));await rasterBlob(blob);if(blob.size>8*1048576)throw Error('Ảnh PDF vượt giới hạn.');const name=`image${Object.keys(assets).length+1}.png`;assets[name]=new Uint8Array(await blob.arrayBuffer());blocks.push({x:rect.x,y:rect.y,html:`<img src="${name}" alt="Ảnh trang ${p}"/>`});crop.width=crop.height=0;}canvas.width=canvas.height=0;}
  blocks.sort((a,b)=>a.y-b.y||a.x-b.x);documentBlocks.push(...blocks.map(({html,text})=>({html,text})));page.cleanup();
  }
  if(!chars)throw Error('PDF không có lớp chữ; cần OCR bên ngoài trước khi nhập.');return {sections:assembleDocumentChapters(documentBlocks),assets};

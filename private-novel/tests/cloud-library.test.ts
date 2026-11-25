@@ -68,6 +68,28 @@ function setup() {
 }
 
 describe('private immutable cloud library', () => {
+  it('returns original formats and refreshes the catalog when an original becomes ready',async()=>{
+    const s=setup();
+    const migrations=new URL('../migrations/',import.meta.url);
+    for(const file of readdirSync(migrations).filter(file=>file.endsWith('.sql')&&Number(file.slice(0,4))>5).sort()){
+      s.sqlite.exec(readFileSync(new URL(file,migrations),'utf8'));
+    }
+    expect((await s.run(s.put())).status).toBe(201);
+    const catalog=async(revision?:number,mode='1')=>(await s.run(s.request('/api/cloud/books'+(revision===undefined?'':'?rev='+revision),{
+      headers:{'X-Catalog-Format':mode},
+    }))).json() as Promise<{revision:number;books?:{format:'txt'|'epub'|null}[];unchanged?:boolean}>;
+    const before=await catalog();
+    expect(before.books?.[0].format).toBeNull();
+    expect(await catalog(before.revision)).toMatchObject({unchanged:true});
+    expect((await catalog(before.revision,'refresh')).books?.[0].format).toBeNull();
+    s.sqlite.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+      VALUES(?,?,?,?,1,?,'pending',1)`).run(id,secondId,JSON.stringify({encoding:'epub'}),'a'.repeat(64),'original-test');
+    expect(await catalog(before.revision)).toMatchObject({unchanged:true});
+    s.sqlite.prepare("UPDATE cloud_originals SET state='ready' WHERE book_id=?").run(id);
+    const after=await catalog(before.revision);
+    expect(after.revision).toBeGreaterThan(before.revision);
+    expect(after.books?.[0].format).toBe('epub');
+  });
   it('accepts only the operator-approved replacement and preserves the book ID and prior object',async()=>{
     const s=setup();
     const migrations=new URL('../migrations/',import.meta.url);
