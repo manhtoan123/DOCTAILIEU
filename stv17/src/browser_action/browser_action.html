@@ -1,0 +1,192 @@
+<!doctype html>
+<meta charset="utf-8">
+<style type="text/css">
+	#mainPopup {
+		padding: 10px 12px;
+		min-height: 200px;
+		width: 400px;
+		font-family: Helvetica, Ubuntu, Arial, sans-serif;
+		font-size: 13px;
+		color: #1f2937;
+	}
+	h1 { font-size: 1.5em; margin: 0 0 10px; }
+	p { margin: 7px 0; line-height: 1.5; }
+	.row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		margin: 7px 0;
+	}
+	.section {
+		margin-top: 10px;
+		border-top: 1px solid #ddd;
+		padding-top: 8px;
+	}
+	select, input[type="number"] {
+		padding: 3px 6px;
+		border: 1px solid #bbb;
+		border-radius: 4px;
+		font-size: 13px;
+	}
+	button {
+		background-color: #4CAF50;
+		border: none;
+		color: white;
+		padding: 8px 14px;
+		text-align: center;
+		text-decoration: none;
+		display: inline-block;
+		font-size: 14px;
+		margin: 4px 2px;
+		cursor: pointer;
+		border-radius: 4px;
+	}
+	.quick-name-box {
+		margin-top: 10px;
+		border-top: 1px solid #ddd;
+		padding-top: 10px;
+	}
+	.quick-name-row {
+		display: flex;
+		gap: 6px;
+		align-items: stretch;
+	}
+	.quick-name-row textarea {
+		flex: 1;
+		padding: 8px 10px;
+		font-size: 13px;
+		font-family: inherit;
+		line-height: 1.4;
+		border: 1px solid #bbb;
+		border-radius: 4px;
+		box-sizing: border-box;
+		resize: vertical;
+		min-height: 64px;
+	}
+	.quick-name-row button {
+		padding: 8px 12px;
+		font-size: 14px;
+		margin: 0;
+		border-radius: 4px;
+		white-space: nowrap;
+		align-self: flex-end;
+	}
+	.quick-name-row button:disabled {
+		opacity: 0.6;
+		cursor: wait;
+	}
+	#quickNameStatus {
+		margin: 6px 0 0;
+		font-size: 12px;
+		min-height: 16px;
+		color: #166534;
+	}
+	#quickNameStatus.error {
+		color: #b91c1c;
+	}
+	.hint {
+		margin: 6px 0 0;
+		font-size: 11px;
+		color: #555;
+	}
+</style>
+<script src="storage.js"></script>
+<script src="popup.js"></script>
+<div id="mainPopup">
+	<h1>Cài đặt trình dịch tự động</h1>
+	<div class="row">
+		<label for="server">Tên miền server:</label>
+		<select id="server">
+			<option value="comic.sangtacvietcdn.xyz/tsm.php?cdn=">sangtacvietcdn</option>
+			<option value="sangtacviet.com">sangtacviet.com</option>
+			<option value="sangtacviet.app">sangtacviet.app</option>
+		</select>
+	</div>
+	<p id="settingsStatus" role="status" style="color:#b91c1c"></p>
+
+	<div class="row"><label for="enable">Tự động dịch:</label><input type="checkbox" id="enable"></div>
+	<div class="row"><label for="enablescript">Tự động dịch nội dung động (script):</label><input type="checkbox" id="enablescript" checked></div>
+	<div class="row"><label for="enableajax">Tự động dịch AJAX:</label><input type="checkbox" id="enableajax"></div>
+	<div class="row"><label for="strictarial">Bắt buộc font chữ Arial:</label><input type="checkbox" id="strictarial"></div>
+	<div class="row"><label for="showbtn">Hiện nút dịch nổi:</label><input type="checkbox" id="showbtn"></div>
+
+	<div class="row">
+		<label for="bilingualMode">Chế độ song ngữ:</label>
+		<select id="bilingualMode" style="max-width: 195px;">
+			<option value="hover">Di chuột (Hover)</option>
+			<option value="inline">Hiển thị song song (Inline)</option>
+			<option value="both">Cả hai (Hover + Inline)</option>
+			<option value="off">Tắt</option>
+		</select>
+	</div>
+
+	<div class="row">
+		<label for="delaymutation">Giãn cách kiểm tra script (ms):</label>
+		<input type="number" id="delaymutation" value="250" style="width: 80px;">
+	</div>
+	<div class="row">
+		<label for="delaytrans">Giãn cách dịch (ms):</label>
+		<input type="number" id="delaytrans" value="120" style="width: 80px;">
+	</div>
+
+	<div class="section">
+		<div class="row">
+			<label for="overflowMode">Chống tràn chữ:</label>
+			<select id="overflowMode" style="max-width: 195px;">
+				<option value="safe">An toàn (khuyên dùng)</option>
+				<option value="aggressive">Mạnh (web cũ)</option>
+				<option value="off">Tắt</option>
+			</select>
+		</div>
+		<div class="row">
+			<span>Trang hiện tại: <strong id="site_domain_label">(không xác định)</strong></span>
+			<select id="overflow_site_mode" style="max-width: 170px;">
+				<option value="auto">Mặc định</option>
+				<option value="on">Bật cho trang này</option>
+				<option value="off">Tắt cho trang này</option>
+			</select>
+		</div>
+	</div>
+
+	<div class="section">
+		<button id="openname">Mở Quản Lý Name</button>
+		<button id="openexclude">Mở Ngoại Lệ</button>
+	</div>
+
+	<div class="quick-name-box">
+		<form id="quickNameForm" class="quick-name-row">
+			<textarea id="quickNameInput" rows="3" placeholder="Thêm nhanh (mỗi dòng 1 name, Ctrl+Enter để lưu):&#10;张三=Trương Tam&#10;$李四=Lý Tứ" autocomplete="off"></textarea>
+			<button type="submit" id="quickAddNameBtn">Thêm</button>
+		</form>
+		<p id="quickNameStatus" role="status" aria-live="polite"></p>
+		<p class="hint">Phím nóng: <strong>Alt+Z</strong> (Dịch / Hoàn tác) · <strong>Alt+A</strong> (Dịch lại). Tùy chỉnh tại <code>chrome://extensions/shortcuts</code>.</p>
+	</div>
+
+	<div class="quick-name-box" style="margin-top:8px;">
+		<div id="stvUpdateBanner" hidden style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:#ecfdf5;color:#065f46;font-size:12px;">
+			<span id="stvUpdateBannerText">Có bản cập nhật STV17 mới.</span>
+			<button type="button" id="openUpdatePageBtn" style="margin-left:6px;padding:3px 8px;font-size:11px;">Xem cập nhật</button>
+		</div>
+		<div class="section" style="margin-top:0;">
+			<button type="button" id="openDichTamBtn">Mở Dịch tạm</button>
+			<button type="button" id="syncThuPhongBtn">Đồng bộ Thư Phòng</button>
+		</div>
+		<p id="thuPhongSyncStatus" role="status" aria-live="polite" style="font-size:12px;margin:4px 0;"></p>
+		<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin:4px 0;">
+			<input type="checkbox" id="thuPhongAutoSync" checked />
+			<span>Tự động đồng bộ Name &amp; Ngoại lệ với Thư Phòng</span>
+		</label>
+		<details style="margin-top:4px;font-size:12px;">
+			<summary style="cursor:pointer;">Cài đặt kết nối Thư Phòng &amp; Pixiv</summary>
+			<div style="display:flex;gap:6px;margin-top:6px;">
+				<input type="url" id="thuPhongOriginInput" placeholder="https://thu-phong-private.pages.dev" style="flex:1;min-width:0;padding:4px 6px;font-size:12px;" />
+				<button type="button" id="saveThuPhongOriginBtn" style="padding:4px 8px;font-size:12px;">Lưu</button>
+			</div>
+			<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:6px;">
+				<input type="checkbox" id="pixivUseLocalHelper" checked />
+				<span>Ưu tiên OS Local Helper khi chép file Pixiv (<code>localhost:19527</code>)</span>
+			</label>
+		</details>
+	</div>
+</div>

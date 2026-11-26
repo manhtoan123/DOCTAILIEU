@@ -1,0 +1,358 @@
+<!doctype html>
+<meta charset="utf-8">
+<style type="text/css">
+    *{
+        box-sizing: border-box;
+    }
+	#mainPopup {
+		padding: 10px;
+        width: 100%;
+		font-family: Helvetica, Ubuntu, Arial, sans-serif;
+	}
+    body{
+        margin: 0;
+        background-color: #f5f5f5;
+    }
+	h1 {
+		font-size: 2em;
+        color: #333;
+	}
+    h3 {
+        color: #555;
+        margin-top: 15px;
+    }
+	button{
+		background-color: #4CAF50;
+		border: none;
+		color: white;
+		padding: 10px 15px;
+		text-align: center;
+		text-decoration: none;
+		display: inline-block;
+		font-size: 16px;
+		margin: 4px 2px;
+		cursor: pointer;
+        border-radius: 4px;
+        font-weight: bold;
+	}
+    button:hover{
+        background-color: #45a049;
+    }
+    button:disabled {
+        opacity: 0.7;
+        cursor: not-allowed;
+    }
+    button.secondary {
+        background-color: #2196F3;
+        margin: 4px 2px;
+    }
+    button.secondary:hover {
+        background-color: #0b7dda;
+    }
+    button.danger {
+        background-color: #f44336;
+    }
+    button.danger:hover {
+        background-color: #da190b;
+    }
+    .input-group {
+        margin-bottom: 15px;
+    }
+    .input-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+        color: #333;
+    }
+    .input-group input[type="text"],
+    .input-group textarea {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 14px;
+        font-family: Arial, sans-serif;
+    }
+    .input-group textarea {
+        min-height: 60px;
+        resize: vertical;
+    }
+    #editContent {
+        border: 2px solid #2196F3;
+        padding: 15px;
+        background-color: white;
+        border-radius: 4px;
+        font-size: 16px;
+        line-height: 1.8;
+        margin: 10px 0;
+        min-height: 120px;
+        cursor: text;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+    }
+    .word-input {
+        color: #2c3e50;
+        padding: 3px 6px;
+        background-color: #ecf0f1;
+        border-radius: 3px;
+        cursor: pointer;
+        transition: all 0.3s;
+        display: inline-block;
+        margin: 2px;
+    }
+    .word-input:hover {
+        background-color: #ffd700;
+        box-shadow: 0 0 5px rgba(255, 215, 0, 0.5);
+    }
+    .word-input.selected {
+        background-color: #ff6b6b;
+        color: white;
+        font-weight: bold;
+        box-shadow: 0 0 8px rgba(255, 107, 107, 0.7);
+    }
+    #suggestionBox {
+        border: 1px solid #ddd;
+        background-color: white;
+        border-radius: 4px;
+        padding: 15px;
+        margin-top: 10px;
+        max-height: 300px;
+        overflow-y: auto;
+        display: none;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+    #suggestionBox.show {
+        display: block;
+    }
+    .suggestion-item {
+        padding: 10px 12px;
+        margin: 5px 0;
+        background-color: #ecf0f1;
+        border-radius: 3px;
+        cursor: pointer;
+        transition: all 0.2s;
+        border-left: 3px solid #3498db;
+    }
+    .suggestion-item:hover {
+        background-color: #3498db;
+        color: white;
+        transform: translateX(5px);
+    }
+    .suggestion-item strong {
+        display: block;
+        font-size: 14px;
+    }
+    .suggestion-tag {
+        display: inline-block;
+        background-color: #9b59b6;
+        color: white;
+        padding: 3px 7px;
+        border-radius: 3px;
+        font-size: 11px;
+        margin-left: 8px;
+        font-weight: bold;
+    }
+    .suggestion-tag.tf {
+        background-color: #e74c3c;
+    }
+    .suggestion-tag.db {
+        background-color: #3498db;
+    }
+    .suggestion-tag.name {
+        background-color: #2ecc71;
+    }
+    .suggestion-tag.vp {
+        background-color: #f39c12;
+    }
+    .button-group {
+        margin-top: 15px;
+        text-align: center;
+        padding: 10px;
+        background-color: white;
+        border-radius: 4px;
+    }
+    .status-text {
+        color: #666;
+        font-size: 13px;
+        margin-top: 8px;
+        padding: 8px;
+        background-color: #e8f4f8;
+        border-left: 3px solid #2196F3;
+        border-radius: 2px;
+    }
+    .tabs {
+        display: flex;
+        gap: 5px;
+        margin-bottom: 15px;
+    }
+    .tab-btn {
+        background-color: #ecf0f1;
+        color: #333;
+        padding: 10px 15px;
+        border: none;
+        cursor: pointer;
+        border-radius: 4px 4px 0 0;
+        font-weight: bold;
+        transition: all 0.2s;
+    }
+    .tab-btn:hover {
+        background-color: #bdc3c7;
+    }
+    .tab-btn.active {
+        background-color: #2196F3;
+        color: white;
+    }
+    .tab-content {
+        display: none;
+        animation: fadeIn 0.3s;
+    }
+    .tab-content.active {
+        display: block;
+    }
+    @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+    }
+    .batch-list {
+        background-color: white;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 10px;
+        max-height: 300px;
+        overflow-y: auto;
+    }
+    .batch-item {
+        padding: 8px;
+        margin: 5px 0;
+        background-color: #f9f9f9;
+        border-left: 3px solid #27ae60;
+        border-radius: 2px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    .batch-item button {
+        padding: 5px 10px;
+        font-size: 12px;
+        margin: 0;
+    }
+    .batch-actions {
+        display: flex;
+        gap: 6px;
+    }
+    .batch-inline-input {
+        width: 100%;
+        padding: 7px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+    }
+    .btn-spinner {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border: 2px solid rgba(255, 255, 255, 0.5);
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+        margin-right: 6px;
+        vertical-align: middle;
+    }
+    @keyframes spin {
+        to { transform: rotate(360deg); }
+    }
+    .toast {
+        position: fixed;
+        right: 10px;
+        bottom: 10px;
+        z-index: 9999;
+        padding: 10px 12px;
+        color: #fff;
+        border-radius: 6px;
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(8px);
+        transition: all 0.2s ease;
+        background: #3498db;
+        max-width: 380px;
+        font-size: 13px;
+    }
+    .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    .toast.success { background: #2ecc71; }
+    .toast.error { background: #e74c3c; }
+    .toast.info { background: #3498db; }
+    .countdown-box {
+        display: none;
+        margin-top: 8px;
+        color: #d35400;
+        font-weight: bold;
+        font-size: 13px;
+    }
+</style>
+<script src="storage.js"></script>
+<script src="nameUtils.js"></script>
+<script src="suggestionEngine.js"></script>
+<script src="nameEditorUI.js"></script>
+<script src="popup_editname.js"></script>
+<div id="mainPopup">
+    <h1>Chỉnh sửa tên nhân vật</h1>
+    <p style="background-color: #e8f5e9; padding: 10px; border-radius: 4px; border-left: 3px solid #4CAF50;">
+        <strong>📝 Hỗ trợ 2 format:</strong><br>
+        <span style="color: #2ecc71;">● <strong>$</strong>chinese=vietnamese</span> - Dịch từ tiếng Trung<br>
+        <span style="color: #9b59b6;">● <strong>@</strong>source=target</span> - Tên/từ đa ngôn ngữ (multi-word)
+    </p>
+    
+    <div class="tabs">
+        <button class="tab-btn active" data-tab="single">Chỉnh sửa đơn</button>
+        <button class="tab-btn" data-tab="batch">Chỉnh sửa hàng loạt</button>
+    </div>
+
+    <!-- Tab 1: Single editing -->
+    <div id="single" class="tab-content active">
+        <div class="input-group">
+            <label>Nhập text (có thể thêm @ hoặc $ prefix):</label>
+            <input type="text" id="inputText" placeholder="$强=Cường hoặc @Mộ Khói Tím=Mộ Yên Tử">
+            <small style="color: #999;">Viết dạng: <strong>$chinese=vietnamese</strong> hoặc <strong>@tên cũ=tên mới</strong></small>
+        </div>
+        
+        <div class="input-group">
+            <button class="secondary" id="loadBtn">📝 Tải & Chỉnh sửa</button>
+            <span class="status-text" id="statusText"></span>
+        </div>
+
+        <div id="editContent"></div>
+        
+        <div id="suggestionBox">
+            <h3>💡 Gợi ý dịch:</h3>
+            <div id="suggestionList"></div>
+        </div>
+    </div>
+
+    <!-- Tab 2: Batch editing -->
+    <div id="batch" class="tab-content">
+        <div class="input-group">
+            <label>Nhập danh sách (mỗi dòng một entry):</label>
+            <textarea id="batchInput" placeholder="$凝光=Ningguang&#10;$刘佳=Lưu Giai&#10;$刻晴=Keqing&#10;$周阳=Chu Dương&#10;$李岩=Lý Nham"></textarea>
+            <small style="color: #999;">Format khuyến nghị: <strong style="color: #2ecc71;">$source=target</strong>. Dòng trống hoặc chỉ có dấu nháy sẽ tự bỏ qua.</small>
+        </div>
+        
+        <div class="input-group">
+            <button class="secondary" id="processBatchBtn">🔄 Xử lý hàng loạt</button>
+            <span class="status-text" id="batchStatusText"></span>
+        </div>
+
+        <h3>Danh sách đã xử lý:</h3>
+        <div class="batch-list" id="batchList"></div>
+    </div>
+    
+    <div class="button-group">
+        <button class="danger" id="clearBtn">🗑️ Xóa</button>
+        <button id="applyBtn">✓ Lưu & Áp dụng</button>
+        <button class="secondary" id="closeBtn">❌ Đóng</button>
+        <div id="countdownBox" class="countdown-box">⏳ Cửa sổ sẽ tự đóng sau <span id="countdownNum">3</span>s...</div>
+    </div>
+</div>
+<div id="toast" class="toast"></div>
+
