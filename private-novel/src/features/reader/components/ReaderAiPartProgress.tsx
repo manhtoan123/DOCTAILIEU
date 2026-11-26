@@ -1,5 +1,5 @@
 import type {ReactNode} from 'react';
-import './name-discovery.css';
+import '../styles/name-discovery.css';
 
 export function ReaderAiPartProgress({label, done, total, skipped = 0, skippedLabel = 'bỏ qua', detail, children}: {
   label: string;

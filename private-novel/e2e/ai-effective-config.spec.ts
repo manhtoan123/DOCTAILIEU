@@ -23,11 +23,44 @@ test('changing trial source cancels a pending pair and suppresses late results',
  await page.route('**/api/ai/translate',async r=>{calls++;entered=true;const input=r.request().postDataJSON();await gate;await r.fulfill({json:{result:'Kết quả cũ phải bị bỏ.',model:input.model,finishReason:'STOP',inputTokens:1,outputTokens:1}}).catch(()=>{});});
  await trials(page);await page.getByRole('button',{name:'Chạy so sánh A/B',exact:true}).click();await expect.poll(()=>entered).toBe(true);await page.getByLabel('Nguồn thử prompt',{exact:true}).fill('Nguồn thử mới.');release();await expect(page.getByRole('button',{name:'Chạy so sánh A/B',exact:true})).toBeEnabled();await expect(page.getByRole('article',{name:'Kết quả A',exact:true})).toHaveCount(0);expect(calls).toBe(1);
 });
-test('Reader records actual config through reload and never invents provenance for old cache',async({page})=>{
+test('Reader keeps execution metadata in cache without showing Cấu hình thực dùng in AiPanel',async({page})=>{
  await setup(page);await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');await db.books.put({id:'config-ui',title:'Truyện thử cấu hình',author:'',status:'ready',chapterCount:1,charCount:5,createdAt:1,updatedAt:1});await db.chapters.put({id:'config-chapter',bookId:'config-ui',title:'Chương thử',order:0,text:'你好。',revision:1,sourceId:''});});
  await page.route('**/api/ai/translate',r=>{const input=r.request().postDataJSON();return r.fulfill({headers:{'X-AI-Execution':JSON.stringify(execution)},json:{result:'Bản dịch cấu hình.',model:input.model,finishReason:'STOP',inputTokens:1,outputTokens:2}});});
- await page.goto('/read/config-ui/config-chapter');await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.locator('.prose')).toContainText('Bản dịch cấu hình.');await page.getByRole('button',{name:'Tùy chỉnh prompt và model',exact:true}).click();await page.getByText('Cấu hình thực dùng',{exact:true}).click();await expect(page.locator('.ai-execution-details')).toContainText('#aaaaaaaaaaaa');
- await page.reload();await page.getByRole('button',{name:'Tùy chỉnh prompt và model',exact:true}).click();await page.getByText('Cấu hình thực dùng',{exact:true}).click();await expect(page.locator('.ai-execution-details')).toContainText('#aaaaaaaaaaaa');
- await page.goto('/');await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');const rows=await db.settings.where('key').startsWith('ai-reading-cache:').toArray();for(const row of rows){const value=row.value as any;if(value.response){delete value.response.execution;await db.settings.put({...row,value});}}});
- await page.goto('/read/config-ui/config-chapter');await page.getByRole('button',{name:'Tùy chỉnh prompt và model',exact:true}).click();await page.getByText('Cấu hình thực dùng',{exact:true}).click();await expect(page.locator('.ai-execution-details')).toContainText('Chưa lưu cấu hình thực dùng');
+ await page.goto('/read/config-ui/config-chapter');await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.locator('.prose')).toContainText('Bản dịch cấu hình.');await page.getByRole('button',{name:'Tùy chỉnh prompt và model',exact:true}).click();
+ await expect(page.locator('.ai-execution-details')).toHaveCount(0);await expect(page.getByText('Cấu hình thực dùng')).toHaveCount(0);
+ await page.locator('.ai-history-details > summary').click();await expect(page.locator('.ai-history-details')).toContainText('Chương này');
+ await page.reload();const persisted=await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');const rows=await db.settings.where('key').startsWith('ai-reading-cache:').toArray();return (rows[0]?.value as any)?.response?.execution?.promptId;});expect(persisted).toBe('a'.repeat(64));
+});
+
+test('AiPanel shows complete division and request history for current and all prewarm chapters (+1..+3) without overflow',async({page},info)=>{
+ await setup(page);
+ await page.evaluate(async()=>{
+  const {db}=await import('/src/core/db.ts'),{AI_DEFAULTS}=await import('/src/features/ai/services/ai-reading.ts');
+  await db.settings.put({key:'reader-options',value:{preloadAi:true,preloadAiCount:3,autoNext:false,mode:'original'}});
+  await db.settings.put({key:'ai-book-settings:prewarm-hist',value:{...AI_DEFAULTS,model:'gemini-3.8-flash',fallbackModels:[]}});
+  await db.books.put({id:'prewarm-hist',title:'Truyện kiểm tra lịch sử prewarm',author:'',status:'ready',chapterCount:4,charCount:100,createdAt:1,updatedAt:1});
+  await db.chapters.bulkPut([1,2,3,4].map(n=>({id:`ph-${n}`,bookId:'prewarm-hist',title:`Chương ${n}: Tiêu đề ${n}`,order:n-1,text:`第${n}章\n你好世界。`,revision:1,sourceId:''})));
+ });
+ await page.route('**/api/ai/translate',r=>{
+  const input=r.request().postDataJSON();
+  return r.fulfill({json:{result:`Dịch xong: ${input.text.slice(0,5)}`,model:input.model,finishReason:'STOP',inputTokens:5,outputTokens:10}});
+ });
+ await page.goto('/read/prewarm-hist/ph-1');
+ await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
+ await expect(page.locator('.prose')).toContainText('Dịch xong: 第1章');
+ await page.getByRole('button',{name:'Tùy chỉnh prompt và model',exact:true}).click();
+ const panel=page.getByRole('dialog',{name:'Dịch AI',exact:true});
+ await expect(panel.getByText('Cấu hình thực dùng')).toHaveCount(0);
+ await expect(panel.locator('.ai-model-row').filter({hasText:'Chương sau'})).toContainText('Sẵn 3/3 chương',{timeout:15000});
+ await panel.locator('.ai-history-details > summary').click();
+ const historyBox=panel.locator('.ai-history-details');
+ for(const label of ['Chương này','Chương sau (+1)','Chương sau (+2)','Chương sau (+3)']){
+  await expect(historyBox.locator('.ai-division-meta').filter({hasText:label})).toBeVisible();
+ }
+ await historyBox.locator('.ai-division-meta').filter({hasText:'Chương sau (+2)'}).getByText('Lịch sử lượt gọi model',{exact:false}).click();
+ await expect(historyBox.locator('.ai-division-meta').filter({hasText:'Chương sau (+2)'})).toContainText('Đã nhận phản hồi');
+ await historyBox.locator('.ai-division-meta').filter({hasText:'Chương sau (+3)'}).getByText('Lịch sử lượt gọi model',{exact:false}).click();
+ await expect(historyBox.locator('.ai-division-meta').filter({hasText:'Chương sau (+3)'})).toContainText('Đã nhận phản hồi');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.screenshot({path:info.outputPath(`ai-prewarm-history-${info.project.name}.png`),fullPage:true});
 });

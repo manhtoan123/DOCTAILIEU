@@ -1,5 +1,5 @@
 import {useRef, type ReactNode} from 'react';
-import './name-discovery.css';
+import '../styles/name-discovery.css';
 
 export function ReaderAiToolPanel({title, className, closeLabel, closeDisabled, onClose, toolbar, children}: {
   title: string;

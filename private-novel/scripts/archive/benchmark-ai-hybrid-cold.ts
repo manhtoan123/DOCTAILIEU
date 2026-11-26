@@ -1,7 +1,7 @@
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
-import {AiReadingSession,AI_DEFAULTS} from '../src/features/ai/services/ai-reading';
-import {EpubAiSession} from '../src/features/import-export/services/epub-ai';
-import {AiTranslateClientError} from '../src/features/ai/services/ai-translate';
+import {AiReadingSession,AI_DEFAULTS} from '../../src/features/ai/services/ai-reading';
+import {EpubAiSession} from '../../src/features/import-export/services/epub-ai';
+import {AiTranslateClientError} from '../../src/features/ai/services/ai-translate';
 const dir='.dsh-tmp/ai-hybrid',fixture=JSON.parse(readFileSync('.dsh-tmp/model-benchmark/fixture.json','utf8'));
 mkdirSync(dir,{recursive:true});const settings={...AI_DEFAULTS,model:'gemini-2.5-flash',fallbackModels:[],hybrid:{version:1 as const,liteModel:'gemini-3.1-flash-lite' as const,rules:''}};
 const results:unknown[]=[];

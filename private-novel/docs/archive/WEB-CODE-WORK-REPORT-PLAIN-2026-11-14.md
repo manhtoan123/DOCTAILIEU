@@ -34,7 +34,7 @@
 - Chưa đo các kết quả trên điện thoại Android thật, mạng cloud thật hoặc toàn bộ dữ liệu sách của người dùng. Các kết quả mobile hiện có là mô phỏng viewport trong Edge.
 - Đợt ghi nhận có hai bản checkout không trùng nhau: bản đang mở trong thư mục làm việc ở commit `b84f718` và nhiều thay đổi chưa commit; bản sạch dùng để ghi kết quả GitHub ở `0e33424`. `HANDOFF.md` của bản đang mở ghi Pages production `591d1c98`, trong khi báo cáo của bản sạch ghi `97962f61`. Vì vậy cần đối chiếu lại commit nguồn với bản đang chạy trước khi khẳng định mọi mục ở trên cùng nằm trong một bản production hiện hành.
 - Tài liệu này được tạo trong thư mục làm việc hiện tại; **chưa commit hoặc đẩy riêng báo cáo này lên GitHub**.
-- Đối chiếu source, commit, bằng chứng và checklist cho lần AI review sau nằm trong [WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md](WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md).
+- Đối chiếu source, commit, bằng chứng và checklist cho lần AI review sau nằm trong [WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md](../WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md).
 
 ## Kết luận
 

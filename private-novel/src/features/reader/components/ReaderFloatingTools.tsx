@@ -4,13 +4,15 @@ import type {SpeechState} from '../../tts/services/tts';
 interface Props {
  resetKey?:string;focusMode:boolean;canPrevious:boolean;canNext:boolean;canListen:boolean;
  pendingAiListen:string;speech:SpeechState;cursorResumable:boolean;nextAi:AiChapterView;aiOpen:boolean;settingsOpen:boolean;
- onPrevious:()=>void;onNext:()=>void;onStopReading:()=>void;onToggleAi:()=>void;onListen:()=>void;onToggleSettings:()=>void;
+ toggleCount?:number;
+ onPrevious:()=>void;onNext:()=>void;onStopReading:()=>void;onToggleAi:()=>void;onListen:()=>void;onToggleSettings:()=>void;onOpenToc?:()=>void;
 }
 /** Display-only controls: session and player ownership stay in Reader. */
-export function ReaderFloatingTools({resetKey,focusMode,canPrevious,canNext,canListen,pendingAiListen,speech,cursorResumable,nextAi,aiOpen,settingsOpen,onPrevious,onNext,onStopReading,onToggleAi,onListen,onToggleSettings}:Props){
+export function ReaderFloatingTools({resetKey,focusMode,canPrevious,canNext,canListen,pendingAiListen,speech,cursorResumable,nextAi,aiOpen,settingsOpen,toggleCount=0,onPrevious,onNext,onStopReading,onToggleAi,onListen,onToggleSettings,onOpenToc}:Props){
  const [hidden,setHidden]=useState(false);
  const locked=aiOpen||settingsOpen;
  useEffect(()=>{setHidden(false);},[resetKey,locked]);
+ useEffect(()=>{if(toggleCount>0&&!locked)setHidden(old=>!old);},[toggleCount,locked]);
  useEffect(()=>{
   if(locked)return;
   let lastY=Math.max(0,window.scrollY),delta=0;
@@ -38,10 +40,11 @@ export function ReaderFloatingTools({resetKey,focusMode,canPrevious,canNext,canL
   window.addEventListener('pointermove',onPointerMove,{passive:true});
   return()=>window.removeEventListener('pointermove',onPointerMove);
  },[hidden,locked]);
- return <div className={hidden&&!locked?'floating-tools floating-tools-hidden':'floating-tools'}>{focusMode&&<>
+ return <div data-ptr-block="true" className={hidden&&!locked?'floating-tools floating-tools-hidden':'floating-tools'}>{focusMode&&<>
   <button aria-label="Chương trước nhanh" disabled={!canPrevious} onClick={onPrevious}>‹</button>
   <button aria-label="Chương sau nhanh" disabled={!canNext} onClick={onNext}>›</button>
   </>}
+  {onOpenToc&&<button type="button" className="toc-quick-trigger" aria-label="Mở mục lục nhanh" title="Mục lục" onClick={onOpenToc}>☰</button>}
   {(pendingAiListen||speech==='playing'||speech==='paused'||speech==='loading')&&<button aria-label="Dừng đọc nhanh" onClick={onStopReading}>■</button>}<button className="ai-trigger"
    data-prewarm={nextAi.content==='complete'?'ready':nextAi.phase==='running'?'loading':nextAi.phase==='needs_config'?'waiting':nextAi.phase}
    aria-describedby="reader-prewarm-status" aria-label="Tùy chỉnh prompt và model"

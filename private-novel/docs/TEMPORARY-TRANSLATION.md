@@ -33,3 +33,19 @@ Pages `af8b5e7b`, bundle `index-DXRqlxXi.js`. Log và ảnh ở `.dsh-tmp/reader
   - Dùng chung `NameDiscoveryPanel` và `AiNameDiscoveryRun` với trần tối đa 2 key đồng thời (`maxConcurrency = 2`), chạy được cả khi Tủ sách trống (dùng ID phiên tổng hợp). Đổi nguồn hoặc rời trang hủy lượt chạy và bỏ qua phản hồi cũ.
   - Hành động **Thêm vào Name tạm** chỉ gộp dòng đã chọn qua `mergeEntriesIntoNameDraft` (giữ nghĩa đã nhập khi trùng khóa) rồi gọi lại luồng Convert.
   - Kiểm tra: unit `convert-temporary.test.ts` (4/4), `ai-name-discovery.test.ts` (28/28), E2E `temporary-translation.spec.ts` (4/4 desktop + Pixel 7 mô phỏng, AI giả lập, 3 theme), `npm.cmd run build` đạt (`index-OQBLJsr8.js`, `index-GqyLOkEx.css`). Đã deploy Pages `82a2fc58` (rollback `63b938e5`), SHA-256 live khớp `dist/`, smoke production 2/2 với `/api/**` cô lập và AI giả lập. Giới hạn: chưa thử AI upstream thật hoặc Android thật.
+
+
+## Tích hợp STV17, tải URL & Pixiv Novel (v1.8.0)
+
+- **Tập Name mặc định `STV17`**: `/dich-tam` chọn mặc định Tập Name `STV17` (`STV17_NAME_PACK_ID = 'stv17'`) nhưng luôn giữ ô `Danh sách Name tạm` trống khi tải lại trang.
+- **Lưu nhanh vào Tập `STV17`**: Nút `Lưu vào tập STV17` ở thanh Name tạm và hành động `Lưu vào tập "STV17"` trong `NameEditDialog` cập nhật Dexie + phát cầu nối `window.postMessage` (`stv17-pack-updated`) để tiện ích STV17 nhận ngay lập tức, đồng thời đồng bộ 2 chiều qua D1 (`/api/stv17/sync` và `/api/state`).
+- **Tải văn bản từ URL (`Lấy text & Dịch`)**: Ưu tiên tải qua phiên duyệt web của STV17 (`stv17-web-fetch`), sau đó rơi về endpoint có kiểm soát SSRF `POST /api/web-fetch` (hỗ trợ Pixiv novel markup cleanup, `ixdzs8` và trang HTML tiếng Trung GB18030/UTF-8), rồi Convert ngay.
+- **Tích hợp `Pixiv Novel -> File Clipboard` & gửi nhanh `Dịch tạm [Ctrl+Shift+D]`**: Nút trên widget nổi Pixiv và menu chuột phải `Gửi sang Dịch tạm (Thư Phòng)` gửi văn bản kèm tiêu đề/URL qua `thuPhongBridge.js` tới `/dich-tam` để dịch ngay.
+- **Quản lý bản phát hành & Ngoại lệ STV17**: `/settings/about` hiển thị `Stv17ExtensionPanel` tải gói ZIP STV17 từ R2 (`/api/stv17/release`) và chỉnh sửa Ngoại Lệ STV17 đồng bộ 2 chiều.
+
+## Ảnh Pixiv và lưu vào album PIXIV (STV17 v1.8.1)
+
+- Trên điện thoại, bấm nút **STV** ở Pixiv để mở các thao tác, rồi chọn **Dịch tạm**. Tiện ích gửi văn bản, tác giả, URL nguồn và ảnh kèm theo. Dịch tạm nhận ảnh bìa và ảnh minh họa, hiển thị trong phần đọc thử.
+- **Lưu vào album "PIXIV"** đưa văn bản nguồn và ảnh đã tải vào Phòng tối. Truyện có ảnh được lưu thành EPUB có ảnh nhúng. Truyện chỉ có chữ được lưu dạng TXT. Trang báo số ảnh tải lỗi và cho mở truyện hoặc album sau khi lưu.
+- STV17 giữ thay đổi Name và Ngoại lệ chưa được máy chủ xác nhận để đối chiếu ở lượt đồng bộ sau. Pages chuyển preflight của tiện ích tới endpoint STV17 khi Android API đang bật.
+- Pages `cb7627fb`. Kiểm tra build, 54 test STV17, 21 unit Thư Phòng và 12 E2E desktop/Android mô phỏng. Production trả preflight 204, tải ZIP 1.8.1 đúng SHA-256 và chạy thành công luồng EPUB với ảnh mẫu trên hai bố cục. Kiểm thử trình duyệt dùng dữ liệu mẫu và chặn ghi cloud. Chưa kiểm phiên Pixiv đăng nhập hoặc điện thoại thật.

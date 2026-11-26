@@ -11,17 +11,19 @@ import {getPromptStock,readStoredPromptStock} from '../prompt/prompt-stock';
 import {currentPromptChoice} from '../prompt/prompt-list';
 import type {AiPartsProgress} from '../services/ai-parts';
 import {errorText} from '../../../shared/components/common';
-import {AiExecutionView} from './AiExecutionView';
 import {aiModelLabel} from '../services/ai-hybrid-prompt';
 import type {AiPrewarmQueueStatus} from '../services/ai-prewarm-queue';
 import {offlinePreloadManager} from '../services/offline-preload-runner';
 export type ChapterModelView=AiChapterView;
+export interface AiPrewarmChapterView {
+ offset:number;label:string;chapterTitle?:string;view:ChapterModelView;retryAt?:number;
+}
 interface AiJobView {
  target:string;status:string;model?:string;progress?:AiPartsProgress;error?:string;retryIn?:number;
  configuration?:'keys'|'settings';history?:string[];errorCode?:string;requestId?:string;
 }
 interface Props {
- bookId:string;current:ChapterModelView;next:ChapterModelView;job:AiJobView;prewarmQueue?:AiPrewarmQueueStatus;
+ bookId:string;current:ChapterModelView;next:ChapterModelView;prewarmViews?:AiPrewarmChapterView[];job:AiJobView;prewarmQueue?:AiPrewarmQueueStatus;
  preload:boolean;onPreloadChange:(value:boolean)=>void;onClose:()=>void;onOpenSettings:()=>void;
  onSettingsChange:(settings:ReadingAiSettings,defer?:boolean)=>void;notify:(message:string)=>void;
  onStop?:()=>void;onRetry?:()=>void;onPauseRetry?:()=>void;
@@ -31,11 +33,24 @@ interface Props {
 function ModelSummaryRow({label,view,action,extra}:{label:string;view:ChapterModelView;action?:ReactNode;extra?:string}){
  return <div className="ai-model-row" aria-label={label}><span>{label}</span><div className="ai-model-row-main"><div><strong>{view.model||view.label}</strong>{view.model&&<small role="status"><span className={`ai-state-dot${view.phase==='running'?' loading':''}`} aria-hidden="true"/>{view.label}{view.progress?` · ${view.progress.done}/${view.progress.total} phần`:''}{extra?` · ${extra}`:''}</small>}</div>{action}</div></div>;
 }
-function DivisionMeta({label,view}:{label:string;view:ChapterModelView}){
- return <div className="ai-division-meta"><h4>{label}</h4>{view.progress?<small className="ai-division-count">{view.progress.done}/{view.progress.total} phần hoàn tất</small>:view.division?<small className="ai-division-count">{view.division.parts} phần</small>:view.content==='complete'?<small>Chưa lưu thông tin chia phần</small>:<small>{view.label}</small>}{view.division&&view.division.reasons.length>0&&<small className="ai-division-reason">{aiDivisionReasonText(view.division)}</small>}<AiAttemptHistory workId={view.workId} label={label}/></div>;
+function DivisionMeta({label,view,chapterTitle,alwaysShowHistory,retryAt,now}:{label:string;view:ChapterModelView;chapterTitle?:string;alwaysShowHistory?:boolean;retryAt?:number;now:number}){
+ const dotClass=`ai-state-dot${view.phase==='running'?' loading':view.phase==='waiting'||view.phase==='stopped'||view.phase==='needs_config'?' waiting':view.phase==='idle'&&view.content==='absent'?' idle':''}`;
+ const liveWait=retryAt&&retryAt>now&&view.phase==='waiting'?`Chờ thử lại · ${Math.max(1,Math.ceil((retryAt-now)/1000))} giây`:view.label;
+ const stateText=view.model?`${view.model} · ${liveWait}`:liveWait;
+ const showHistory=alwaysShowHistory||Boolean(view.workId)||view.content!=='absent'||view.phase!=='idle';
+ return <div className="ai-division-meta">
+  <div className="ai-division-head"><h4>{label}</h4><span className="ai-division-state"><span className={dotClass} aria-hidden="true"/>{stateText}</span></div>
+  {chapterTitle&&<small className="ai-division-title" title={chapterTitle}>{chapterTitle}</small>}
+  {view.progress?<small className="ai-division-count">{view.progress.done}/{view.progress.total} phần hoàn tất</small>:view.division?<small className="ai-division-count">{view.division.parts} phần</small>:view.content==='complete'?<small>Chưa lưu thông tin chia phần</small>:null}
+  {view.division&&view.division.reasons.length>0&&<small className="ai-division-reason">{aiDivisionReasonText(view.division)}</small>}
+  {showHistory&&<AiAttemptHistory workId={view.workId} label={label}/>}
+ </div>;
 }
-export function AiPanel({bookId,current,next,job,prewarmQueue,preload,onPreloadChange,onClose,onOpenSettings,onSettingsChange,notify,onStop,onRetry,onPauseRetry,onRetranslate,canRetranslate,onOpenOfflinePreload}:Props){
+export function AiPanel({bookId,current,next,prewarmViews,job,prewarmQueue,preload,onPreloadChange,onClose,onOpenSettings,onSettingsChange,notify,onStop,onRetry,onPauseRetry,onRetranslate,canRetranslate,onOpenOfflinePreload}:Props){
  const panel=useRef<HTMLElement>(null),alive=useRef(false),operation=useRef(0),busyRef=useRef(false),[splitOverride,setSplitOverride]=useState<boolean|undefined>(undefined),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [historyOpen,setHistoryOpen]=useState(false),[historyNow,setHistoryNow]=useState(Date.now());
+ const hasCountdown=historyOpen&&(prewarmViews?.some(item=>item.retryAt&&item.retryAt>Date.now())??false);
+ useEffect(()=>{if(!hasCountdown)return;setHistoryNow(Date.now());const timer=setInterval(()=>setHistoryNow(Date.now()),1000);return()=>clearInterval(timer);},[hasCountdown]);
  const offlineRunning=useSyncExternalStore(listener=>offlinePreloadManager.subscribe(listener),()=>offlinePreloadManager.isRunning(bookId));
  const offlineState=useSyncExternalStore(listener=>offlinePreloadManager.subscribe(listener),()=>offlinePreloadManager.getState(bookId));
  useEffect(()=>{alive.current=true;const opener=document.activeElement as HTMLElement|null;panel.current?.querySelector<HTMLButtonElement>('header button')?.focus();void getPromptStock().then(()=>{if(alive.current)setReady(true);}).catch(e=>{if(alive.current)setError(errorText(e));});return()=>{alive.current=false;operation.current++;if(opener?.isConnected)opener.focus();};},[bookId]);
@@ -69,8 +84,7 @@ export function AiPanel({bookId,current,next,job,prewarmQueue,preload,onPreloadC
    <label className="ai-preload-toggle"><span>Dịch sẵn chương sau</span><input type="checkbox" role="switch" aria-label="Dịch sẵn chương kế tiếp" checked={preload} onChange={e=>onPreloadChange(e.target.checked)}/></label>
    <label className="ai-preload-toggle" title="TXT dưới 3.000 ký tự luôn dịch nguyên chương; lựa chọn song song áp dụng từ 3.000 ký tự."><span>Dịch chia phần song song</span><input type="checkbox" role="switch" aria-label="Dịch chia phần song song" checked={splitOverride??!!state?.settings?.splitParts} disabled={busy||!state?.settings} onChange={e=>void toggleSplit(e.target.checked)}/></label>
    <div className="ai-compact-details">
-    <details className="ai-execution-details"><summary>Cấu hình thực dùng</summary><h4>Chương này</h4><AiExecutionView execution={current.execution}/>{next.content!=='absent'&&<><h4>Chương sau</h4><AiExecutionView execution={next.execution}/></>}<p className="muted">Dấu prompt nhận từ server của bản dịch, gồm System/User Prompt và quy tắc xưng hô; không chứa nội dung nguồn hay Name.</p></details>
-    <details className="ai-history-details"><summary>Lịch sử &amp; chi tiết chia phần</summary><DivisionMeta label="Chương này" view={current}/>{next.content!=='absent'&&<DivisionMeta label="Chương sau" view={next}/>}</details>
+    <details className="ai-history-details" open={historyOpen} onToggle={e=>setHistoryOpen(e.currentTarget.open)}><summary>Lịch sử &amp; chi tiết chia phần</summary><DivisionMeta label="Chương này" view={current} alwaysShowHistory now={historyNow}/>{prewarmViews?.length?prewarmViews.map(item=><DivisionMeta key={item.offset} label={item.label} chapterTitle={item.chapterTitle} view={item.view} retryAt={item.retryAt} now={historyNow}/>):!next.unavailable&&(next.content!=='absent'||next.phase!=='idle'||next.workId)&&<DivisionMeta label="Chương sau" view={next} now={historyNow}/>}</details>
    </div>
   </div>
   <footer className="ai-compact-footer">{onOpenOfflinePreload&&<button type="button" onClick={onOpenOfflinePreload}>Tải trước nhiều chương (offline)<span aria-hidden="true">→</span></button>}<button type="button" onClick={onOpenSettings}>Cài đặt dịch AI<span aria-hidden="true">→</span></button></footer>

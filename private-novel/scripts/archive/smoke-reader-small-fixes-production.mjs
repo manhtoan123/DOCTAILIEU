@@ -1,6 +1,6 @@
 import {chromium,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-const origin='https://thu-phong-private.pages.dev';const asset=(await readFile(new URL('../dist/index.html',import.meta.url),'utf8')).match(/src="([^"]+\.js)"/)[1];if(!(await (await fetch(origin)).text()).includes(asset))throw new Error('Canonical bundle not updated');
+const origin='https://thu-phong-private.pages.dev';const asset=(await readFile(new URL('../../dist/index.html',import.meta.url),'utf8')).match(/src="([^"]+\.js)"/)[1];if(!(await (await fetch(origin)).text()).includes(asset))throw new Error('Canonical bundle not updated');
 const browser=await chromium.launch({channel:'msedge'});
 try{for(const viewport of [{width:1280,height:800},{width:412,height:915}]){
  const context=await browser.newContext({viewport});const calls=[],errors=[];

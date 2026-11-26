@@ -1,13 +1,21 @@
 import {LibrarySearchSelect} from '../../library/components/LibrarySearchSelect';
-import {useEffect,useMemo,useRef,useState,type CSSProperties,type MouseEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type ClipboardEvent,type CSSProperties,type MouseEvent} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {defaults,paragraphRanges,type NameEntry,type ReaderSettings} from '../../../core/domain';
 import {db} from '../../../core/db';
+import {apiUrl} from '../../../core/runtime-origin';
 import {errorText} from '../../../shared/components/common';
 import {NavigationLink} from '../../../shared/components/NavigationLink';
 import {download} from '../../import-export/services/backup';
+import {
+  DEFAULT_PIXIV_ALBUM,
+  inferTemporaryBookTitle,
+  saveTemporaryBookToAlbum,
+  type SaveTemporaryBookResult,
+} from '../../import-export/services/save-temporary-book';
 import {applyReaderWordEdits,expandReaderSelection,type ReaderWordEdit} from '../../reader/services/reader-word-edit';
 import {installDefaultDictionaries} from '../../sync-cloud/services/cloud-dictionaries';
+import {syncSharedState} from '../../sync-cloud/services/shared-state-sync';
 import {useConvertBackend} from '../services/convert-server-client';
 import {convertTemporary,lookup,type LanguageLookup} from '../services/language-client';
 import type {Token} from '../services/language';
@@ -21,10 +29,39 @@ import {readerRangeSource,readerTextRange} from '../../reader/services/reader-te
 import {WORD_LOOKUP_SETTINGS_KEY,collectRelatedWordNames,extractWordLookupContext,googleTranslationUrl,normalizeWordLookupSettings,runWordLookup,wordLookupButtonTitle} from '../../reader/services/word-tools';
 import NameEditDialog from './NameEditDialog';
 import {canonicalNameKey,formatNameEntry,parseNameEntry} from '../services/name-format';
-import {mergeEntriesIntoNameDraft} from '../services/name-packs';
+import {
+  ensureStv17NamePack,
+  findStv17NamePack,
+  isStv17NamePack,
+  mergeEntriesIntoNameDraft,
+  parsePackEntries,
+  readNamePacks,
+  STV17_NAME_PACK_ID,
+  STV17_NAME_PACK_TITLE,
+  upsertNamePackEntries,
+  type NamePack,
+} from '../services/name-packs';
 import {filterPrivateScopeNames,readCommonNameValueMap,readNameScope,saveScopedBookNames} from '../services/scoped-names';
 import {saveCommonNames2} from '../services/common-names';
 import {nameAlbumRoot} from '../services/album-name-schema';
+import {
+  announceDichTamReady,
+  getStv17ExtensionInfo,
+  requestStv17WebFetch,
+  subscribeStv17ExtensionInfo,
+  subscribeStv17Incoming,
+  type Stv17ExtensionInfo,
+} from '../services/stv17-bridge';
+import {
+  buildTemporaryPreviewChunks,
+  normalizeIncomingTemporaryImages,
+  parsePastedHtmlWithImages,
+  resolveTemporaryImageSrc,
+  stripImageMarkers,
+  TEMPORARY_IMAGE_MAX_BYTES,
+  TEMPORARY_IMAGE_MAX_COUNT,
+  type TemporaryImage,
+} from '../services/temporary-images';
 import '../styles/temporary-translation.css';
 
 const maxText=1_000_000;
@@ -62,10 +99,41 @@ function setTemporaryName(draft:string,key:string,value?:string){
 
 const exportText=(value:string,name:string)=>download(new Blob([value],{type:'text/plain;charset=utf-8'}),name);
 
-export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>void}){
+export default function TemporaryTranslation({
+  onDictionary,
+  onAbout,
+  onOpenBook,
+  onOpenAlbum,
+  onBookSaved,
+}:{
+  onDictionary:()=>void;
+  onAbout?:()=>void;
+  onOpenBook?:(bookId:string)=>void;
+  onOpenAlbum?:(album:string)=>void;
+  onBookSaved?:()=>void;
+}){
   const backend=useConvertBackend();
   const books=useLiveQuery(()=>db.books.toArray());
+  const packs=useLiveQuery(()=>readNamePacks(),[]);
+  const [selectedPackId,setSelectedPackId]=useState<string>(STV17_NAME_PACK_ID);
   const [selectedBookId,setSelectedBookId]=useState('');
+  const [extInfo,setExtInfo]=useState<Stv17ExtensionInfo>(()=>getStv17ExtensionInfo());
+  const [fetchUrl,setFetchUrl]=useState('');
+  const [sourceUrl,setSourceUrl]=useState('');
+  const [saveTitle,setSaveTitle]=useState('');
+  const [saveAuthor,setSaveAuthor]=useState('');
+  const [saveAlbum,setSaveAlbum]=useState(DEFAULT_PIXIV_ALBUM);
+  const [images,setImages]=useState<TemporaryImage[]>([]);
+  const [savedResult,setSavedResult]=useState<SaveTemporaryBookResult|null>(null);
+
+  const albumSuggestions=useMemo(()=>{
+    const set=new Set<string>([DEFAULT_PIXIV_ALBUM]);
+    for(const book of books??[]){
+      if(book.album)set.add(book.album);
+    }
+    return [...set].sort((a,b)=>a.localeCompare(b,'vi'));
+  },[books]);
+
   const albumGroups=useMemo(()=>{
     const map=new Map<string,{id:string;label:string;count:number;isAlbum:boolean;keywords:string[]}>();
     for(const book of books??[]){
@@ -77,17 +145,69 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     return map;
   },[books]);
 
+  const stv17Pack=useMemo(()=>findStv17NamePack(packs),[packs]);
+  const activePack=useMemo(()=>{
+    if(selectedPackId==='')return undefined;
+    return packs?.find(p=>p.id===selectedPackId)??(selectedPackId===STV17_NAME_PACK_ID?stv17Pack:undefined);
+  },[packs,selectedPackId,stv17Pack]);
+
+  const sortedPacks=useMemo(()=>{
+    const list=[...(packs??[])];
+    return list.sort((a,b)=>{
+      const aStv=isStv17NamePack(a)?0:1;
+      const bStv=isStv17NamePack(b)?0:1;
+      if(aStv!==bStv)return aStv-bStv;
+      return a.title.localeCompare(b.title,'vi');
+    });
+  },[packs]);
+
   const [source,setSource]=useState(''),[nameDraft,setNameDraft]=useState('');
   const [tokens,setTokens]=useState<Token[]>(),[edits,setEdits]=useState<ReaderWordEdit[]>([]);
   const [selected,setSelected]=useState<Token>(),[selectedSource,setSelectedSource]=useState(''),[meaning,setMeaning]=useState('');
   const [wordLookup,setWordLookup]=useState<LanguageLookup>({meanings:[],hanviet:''}),[lookupBusy,setLookupBusy]=useState(false),[lookupError,setLookupError]=useState('');
-  const [busy,setBusy]=useState<'convert'|'file'>(),[status,setStatus]=useState(''),[error,setError]=useState('');
+  const [busy,setBusy]=useState<'convert'|'file'|'fetch'|'save'>(),[status,setStatus]=useState(''),[error,setError]=useState('');
   const [discoveryOpen,setDiscoveryOpen]=useState(false),[sourceVersion,setSourceVersion]=useState(0);
   const [discoveryBaseline,setDiscoveryBaseline]=useState<NameEntry[]>([]);
   const lookupRun=useRef(0),nameMap=useMemo(()=>temporaryNameMap(nameDraft),[nameDraft]);
+  const packNameMap=useMemo(()=>{
+    const map=new Map<string,string>();
+    if(activePack){
+      for(const row of parsePackEntries(activePack.content))map.set(canonicalNameKey(row.key),row.value);
+    }
+    return map;
+  },[activePack]);
+  const stv17NameMap=useMemo(()=>{
+    const map=new Map<string,string>();
+    if(stv17Pack){
+      for(const row of parsePackEntries(stv17Pack.content))map.set(canonicalNameKey(row.key),row.value);
+    }
+    return map;
+  },[stv17Pack]);
+
   const aiControl=useRef<AiPartsControl>({throttled:false,waitUntil:0});
-  const alive=useRef(true),sourceVersionRef=useRef(0);
+  const alive=useRef(true),sourceVersionRef=useRef(0),fetchAbortRef=useRef<AbortController|undefined>(undefined);
+  const imagesRef=useRef<TemporaryImage[]>(images);
+  const sourceTextareaRef=useRef<HTMLTextAreaElement>(null);
+  const sourceRef=useRef(source),nameDraftRef=useRef(nameDraft),selectedPackIdRef=useRef(selectedPackId),selectedBookIdRef=useRef(selectedBookId);
+  const pendingImportTranslateRef=useRef<string|null>(null),handledImportIds=useRef(new Set<string>());
+  imagesRef.current=images;
   sourceVersionRef.current=sourceVersion;
+  sourceRef.current=source;
+  nameDraftRef.current=nameDraft;
+  selectedPackIdRef.current=selectedPackId;
+  selectedBookIdRef.current=selectedBookId;
+
+  const replaceImages=useCallback((next:TemporaryImage[])=>{
+    const nextUrls=new Set(next.map(img=>img.objectUrl).filter((u):u is string=>!!u));
+    for(const old of imagesRef.current){
+      if(old.objectUrl&&!nextUrls.has(old.objectUrl)){
+        URL.revokeObjectURL(old.objectUrl);
+      }
+    }
+    imagesRef.current=next;
+    setImages(next);
+  },[]);
+
   const savedSettings=useLiveQuery(()=>db.settings.get('reader'));
   const savedAiSettings=useLiveQuery(()=>db.settings.get(AI_COMMON_SETTINGS_KEY));
   const savedWordLookup=useLiveQuery(()=>db.settings.get(WORD_LOOKUP_SETTINGS_KEY));
@@ -100,13 +220,23 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
   const wordElement=useRef<HTMLButtonElement>(null);
   const display=useMemo(()=>tokens?(edits.length?applyReaderWordEdits(source,tokens,edits):tokens):undefined,[source,tokens,edits]);
   const output=useMemo(()=>display?.map(token=>token.targetText).join('')??'',[display]);
+  const cleanOutput=useMemo(()=>stripImageMarkers(output),[output]);
   const paragraphs=useMemo(()=>paragraphRanges(output),[output]);
   const blocks=useMemo(()=>readerTokenBlocks(display??[]),[display]);
+  const previewChunks=useMemo(()=>buildTemporaryPreviewChunks(paragraphs,blocks,images),[paragraphs,blocks,images]);
 
   useEffect(()=>{
     alive.current=true;
-    return ()=>{alive.current=false;};
+    return ()=>{
+      alive.current=false;
+      fetchAbortRef.current?.abort();
+      for(const img of imagesRef.current){
+        if(img.objectUrl)URL.revokeObjectURL(img.objectUrl);
+      }
+    };
   },[]);
+
+  useEffect(()=>subscribeStv17ExtensionInfo(setExtInfo),[]);
 
   useEffect(()=>{
     if(backend==='local'){
@@ -127,13 +257,111 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     return ()=>clearTimeout(timer);
   },[selected,selectedSource]);
 
-  function changeSource(value:string){
+  function changeSource(value:string,options:{keepImages?:boolean}={}){
     const nextVersion=sourceVersionRef.current+1;
     sourceVersionRef.current=nextVersion;
     setSourceVersion(nextVersion);
     setDiscoveryOpen(false);
+    setSavedResult(null);
+    if(options.keepImages===false)replaceImages([]);
     setSource(value);setTokens(undefined);setEdits([]);setSelected(undefined);setStatus('');setError('');
   }
+
+  function clearAllSource(){
+    changeSource('',{keepImages:false});
+    setSourceUrl('');
+    setSaveTitle('');
+    setSaveAuthor('');
+  }
+
+  function insertTextAtCursor(currentSource:string,snippet:string):string{
+    const el=sourceTextareaRef.current;
+    if(!el||typeof el.selectionStart!=='number'){
+      return (currentSource?currentSource.trimEnd()+'\n\n':'')+snippet;
+    }
+    const start=el.selectionStart;
+    const end=el.selectionEnd??start;
+    const before=currentSource.slice(0,start);
+    const after=currentSource.slice(end);
+    const prefix=before&&!before.endsWith('\n')?'\n\n':'';
+    const suffix=after&&!after.startsWith('\n')?'\n\n':'';
+    return (before+prefix+snippet+suffix+after).slice(0,maxText);
+  }
+
+  function addImageFiles(fileList:FileList|readonly File[]){
+    const selectedFiles=Array.from(fileList);
+    if(!selectedFiles.length)return;
+    setError('');
+    const existing=imagesRef.current;
+    const additions:TemporaryImage[]=[];
+    let skippedReason='';
+    for(const file of selectedFiles){
+      if(existing.length+additions.length>=TEMPORARY_IMAGE_MAX_COUNT){
+        skippedReason=`Tối đa ${TEMPORARY_IMAGE_MAX_COUNT} ảnh.`;
+        break;
+      }
+      if(!/^image\/(?:png|jpeg|jpg|webp|gif)$/i.test(file.type)){
+        skippedReason='Chỉ hỗ trợ ảnh PNG, JPG, WEBP hoặc GIF.';
+        continue;
+      }
+      if(!file.size||file.size>TEMPORARY_IMAGE_MAX_BYTES){
+        skippedReason='Mỗi ảnh tối đa 8 MiB.';
+        continue;
+      }
+      const id=`tmp-img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+      additions.push({
+        id,
+        objectUrl:URL.createObjectURL(file),
+        alt:file.name.replace(/\.[^.]+$/,'').slice(0,120),
+        kind:'uploaded',
+      });
+    }
+    if(!additions.length){
+      if(skippedReason)setError(skippedReason);
+      return;
+    }
+    replaceImages([...existing,...additions]);
+    const markers=additions.map(img=>`[[IMG:${img.id}]]`).join('\n\n');
+    const nextSource=insertTextAtCursor(sourceRef.current,markers);
+    changeSource(nextSource,{keepImages:true});
+    setStatus(`Đã thêm ${additions.length} ảnh vào Dịch tạm.${skippedReason?' '+skippedReason:''}`);
+  }
+
+  function handleSourcePaste(event:ClipboardEvent<HTMLTextAreaElement>){
+    const dt=event.clipboardData;
+    if(!dt)return;
+    const imageFiles=Array.from(dt.files??[]).filter(f=>/^image\//i.test(f.type));
+    if(imageFiles.length>0){
+      event.preventDefault();
+      addImageFiles(imageFiles);
+      return;
+    }
+    const html=dt.getData('text/html');
+    if(html&&/<img\b/i.test(html)){
+      const parsed=parsePastedHtmlWithImages(
+        html,
+        ()=>`paste-img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`,
+      );
+      if(parsed.images.length>0){
+        event.preventDefault();
+        const combined=[...imagesRef.current,...parsed.images].slice(0,TEMPORARY_IMAGE_MAX_COUNT);
+        replaceImages(combined);
+        const nextSource=insertTextAtCursor(sourceRef.current,parsed.text);
+        changeSource(nextSource,{keepImages:true});
+        setStatus(`Đã dán ${parsed.images.length} ảnh kèm văn bản.`);
+      }
+    }
+  }
+
+  function removeTemporaryImage(imageId:string){
+    const nextImages=imagesRef.current.filter(img=>img.id!==imageId);
+    replaceImages(nextImages);
+    const cleanedLines=sourceRef.current
+      .split('\n')
+      .filter(line=>line.trim().toLowerCase()!==`[[img:${imageId.toLowerCase()}]]`);
+    changeSource(cleanedLines.join('\n'),{keepImages:true});
+  }
+
   async function importFile(file:File,kind:'source'|'names'){
     setBusy('file');setError('');setStatus('');
     try{
@@ -141,23 +369,55 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
       if(file.size>limit*4)throw new Error('Tệp TXT vượt dung lượng của ô nhập.');
       const value=(await file.text()).replace(/^\uFEFF/,'');
       if(value.length>limit)throw new Error(`Tệp TXT vượt ${limit.toLocaleString('vi-VN')} ký tự.`);
-      if(kind==='source')changeSource(value);
+      if(kind==='source'){
+        changeSource(value,{keepImages:false});
+        setSourceUrl('');
+        setSaveTitle(file.name.replace(/\.[^.]+$/,''));
+        setSaveAuthor('');
+      }
       else setNameDraft(value);
       setStatus(`Đã mở ${file.name}.`);
     }catch(err){setError(errorText(err));}
     finally{setBusy(undefined);}
   }
-  async function translate(draft=nameDraft,scroll=false){
-    if(busy||!source.trim()||backend==='unset')return;
+
+  const runConvert=useCallback(async(
+    targetSource:string,
+    draft:string,
+    scroll=false,
+    overridePack?:NamePack,
+    packIdOverride?:string,
+    customStatus?:string,
+  )=>{
+    if(!targetSource.trim()||backend==='unset')return;
     const versionAtStart=sourceVersionRef.current;
     setBusy('convert');setStatus('');setError('');
     try{
       const names=temporaryNames(draft);
-      if(selectedBookId){
-        const scope=await readNameScope(selectedBookId);
-        const existingKeys=new Set(names.map(n=>n.key));
+      const existingKeys=new Set(names.map(n=>n.key));
+
+      const effectivePackId=packIdOverride??selectedPackIdRef.current;
+      let packToUse=overridePack;
+      if(!packToUse&&effectivePackId!==''){
+        const allPacks=await readNamePacks().catch(()=>[]);
+        packToUse=allPacks.find(p=>p.id===effectivePackId)??(effectivePackId===STV17_NAME_PACK_ID?findStv17NamePack(allPacks):undefined);
+      }
+      if(packToUse){
+        for(const entry of parsePackEntries(packToUse.content)){
+          if(!existingKeys.has(entry.key)){
+            existingKeys.add(entry.key);
+            names.push({key:entry.key,value:entry.value});
+          }
+        }
+      }
+
+      if(selectedBookIdRef.current){
+        const scope=await readNameScope(selectedBookIdRef.current);
         for(const sn of scope.rows){
-          if(!existingKeys.has(sn.key))names.push({key:sn.key,value:sn.value});
+          if(!existingKeys.has(sn.key)){
+            existingKeys.add(sn.key);
+            names.push({key:sn.key,value:sn.value});
+          }
         }
       }
       if(backend==='local'){
@@ -167,7 +427,7 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
           await installDefaultDictionaries(msg=>setStatus(msg)).catch(()=>{});
         }
       }
-      const result=await convertTemporary(source,names,{
+      const result=await convertTemporary(targetSource,names,{
         mode:'vietphrase',
         multipleMeanings:false,
         standardizePunctuation:true,
@@ -175,22 +435,211 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
       });
       if(!alive.current||sourceVersionRef.current!==versionAtStart)return;
       setTokens(result);setEdits([]);setSelected(undefined);
-      setStatus('Đã Convert.');
+      setStatus(customStatus??'Đã Convert.');
       if(scroll){
         if(inputs.current)inputs.current.open=false;
         requestAnimationFrame(()=>preview.current?.scrollIntoView({block:'start'}));
       }
     }catch(err){
       if(alive.current&&sourceVersionRef.current===versionAtStart)setError(errorText(err));
+    }finally{
+      if(alive.current)setBusy(undefined);
     }
-    finally{if(alive.current)setBusy(undefined);}
+  },[backend]);
+
+  async function translate(draft=nameDraft,scroll=false,overridePack?:NamePack){
+    if(busy)return;
+    await runConvert(source,draft,scroll,overridePack);
   }
+
+  useEffect(()=>{
+    if(backend!=='unset'&&pendingImportTranslateRef.current){
+      const statusMsg=pendingImportTranslateRef.current;
+      pendingImportTranslateRef.current=null;
+      const stv=findStv17NamePack(packs);
+      void runConvert(sourceRef.current,nameDraftRef.current,true,stv,stv?.id??STV17_NAME_PACK_ID,statusMsg);
+    }
+  },[backend,packs,runConvert]);
+
+  useEffect(()=>{
+    const unsub=subscribeStv17Incoming({
+      onImportText:payload=>{
+        if(payload.id){
+          if(handledImportIds.current.has(payload.id))return;
+          handledImportIds.current.add(payload.id);
+        }
+        const incomingImages=normalizeIncomingTemporaryImages(payload.images);
+        replaceImages(incomingImages);
+        const clipped=payload.text.slice(0,maxText);
+        changeSource(clipped,{keepImages:true});
+        setSourceUrl(payload.sourceUrl||'');
+        if(payload.sourceUrl)setFetchUrl(payload.sourceUrl);
+        setSaveTitle(payload.title||'');
+        setSaveAuthor(payload.authorName||'');
+        const stv=findStv17NamePack(packs);
+        const targetPackId=stv?.id??STV17_NAME_PACK_ID;
+        setSelectedPackId(targetPackId);
+        const imgNote=incomingImages.length>0?` · ${incomingImages.length} ảnh`:'';
+        const label=payload.title?`Đã nhận từ STV17: ${payload.title}${imgNote}`:`Đã nhận nội dung từ STV17${imgNote}`;
+        if(payload.autoTranslate===false||!clipped.trim()){
+          setStatus(label);
+          return;
+        }
+        if(backend==='unset'){
+          pendingImportTranslateRef.current=label+' — Đã Convert.';
+          setStatus(label+'. Hãy chọn đích Convert để dịch.');
+          return;
+        }
+        void runConvert(clipped,nameDraftRef.current,true,stv,targetPackId,label+' — Đã Convert.');
+      },
+      onSyncPullNeeded:()=>{
+        void syncSharedState().catch(()=>{});
+      },
+    });
+    announceDichTamReady();
+    return unsub;
+  },[backend,packs,runConvert,replaceImages]);
+
+  async function fetchUrlAndTranslate(){
+    if(busy)return;
+    const raw=fetchUrl.trim();
+    if(!raw)return;
+    let parsed:URL;
+    try{
+      parsed=new URL(raw);
+      if(parsed.protocol!=='http:'&&parsed.protocol!=='https:')throw new Error('bad');
+    }catch{
+      setError('Link cần bắt đầu bằng https:// hoặc http://.');
+      return;
+    }
+
+    const controller=new AbortController();
+    fetchAbortRef.current=controller;
+    setBusy('fetch');setError('');setStatus('Đang lấy văn bản từ link…');
+    try{
+      let fetchedTitle='';
+      let fetchedAuthor='';
+      let fetchedFinalUrl=parsed.href;
+      let fetchedText='';
+      let fetchedImages:TemporaryImage[]=[];
+      let extError='';
+
+      if(getStv17ExtensionInfo().installed){
+        try{
+          const extRes=await requestStv17WebFetch(parsed.href,controller.signal);
+          if(extRes.ok&&(extRes.text?.trim()||(extRes.images&&extRes.images.length>0))){
+            fetchedText=extRes.text||'';
+            fetchedTitle=extRes.title||'';
+            fetchedAuthor=extRes.authorName||'';
+            fetchedFinalUrl=extRes.finalUrl||parsed.href;
+            fetchedImages=normalizeIncomingTemporaryImages(extRes.images);
+          }else if(extRes.message){
+            extError=extRes.message;
+          }
+        }catch(cause){
+          if(cause instanceof DOMException&&cause.name==='AbortError')throw cause;
+          if(cause instanceof Error)extError=cause.message;
+        }
+      }
+
+      if(!fetchedText&&fetchedImages.length===0){
+        const response=await fetch(apiUrl('/api/web-fetch'),{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          credentials:'same-origin',
+          body:JSON.stringify({url:parsed.href}),
+          signal:controller.signal,
+        });
+        const data=await response.json().catch(()=>({})) as {
+          ok?:boolean;
+          title?:string;
+          authorName?:string;
+          finalUrl?:string;
+          text?:string;
+          images?:import('../services/stv17-bridge').Stv17IncomingImage[];
+          message?:string;
+        };
+        if(!response.ok||!data.ok||(!data.text?.trim()&&!(data.images&&data.images.length>0))){
+          const serverMsg=data.message||`Không tải được nội dung từ link (HTTP ${response.status}).`;
+          throw new Error(extError&&extError!==serverMsg?`${extError} (${serverMsg})`:serverMsg);
+        }
+        fetchedText=data.text||'';
+        fetchedTitle=data.title||'';
+        fetchedAuthor=data.authorName||'';
+        fetchedFinalUrl=data.finalUrl||parsed.href;
+        fetchedImages=normalizeIncomingTemporaryImages(data.images);
+      }
+
+      if(!alive.current||controller.signal.aborted)return;
+      replaceImages(fetchedImages);
+      const clipped=fetchedText.slice(0,maxText);
+      const truncatedNote=fetchedText.length>maxText?' (đã cắt tại giới hạn 1.000.000 ký tự)':'';
+      changeSource(clipped,{keepImages:true});
+      setSourceUrl(fetchedFinalUrl);
+      setSaveTitle(fetchedTitle);
+      setSaveAuthor(fetchedAuthor);
+      const imgNote=fetchedImages.length>0?` · ${fetchedImages.length} ảnh`:'';
+      const doneMsg=`Đã tải${fetchedTitle?`: ${fetchedTitle}`:''}${imgNote}${truncatedNote}`;
+      if(backend==='unset'||!clipped.trim()){
+        setStatus(doneMsg);
+        return;
+      }
+      await runConvert(clipped,nameDraftRef.current,true,activePack,undefined,doneMsg+' — Đã Convert.');
+    }catch(cause){
+      if(alive.current){
+        if(cause instanceof DOMException&&cause.name==='AbortError'){
+          setStatus('Đã hủy lấy văn bản từ link.');
+        }else{
+          setError(errorText(cause));
+          setStatus('');
+        }
+      }
+    }finally{
+      if(alive.current)setBusy(current=>current==='fetch'?undefined:current);
+    }
+  }
+
+  async function saveToAlbum(){
+    if(busy||(!source.trim()&&images.length===0))return;
+    setBusy('save');setError('');setSavedResult(null);
+    setStatus('Đang lưu vào Phòng tối…');
+    try{
+      const result=await saveTemporaryBookToAlbum({
+        text:source,
+        title:saveTitle.trim()||inferTemporaryBookTitle(source),
+        author:saveAuthor,
+        album:saveAlbum.trim()||DEFAULT_PIXIV_ALBUM,
+        sourceUrl,
+        images,
+        onProgress:progress=>{
+          if(alive.current)setStatus(progress.message);
+        },
+      });
+      if(!alive.current)return;
+      setSavedResult(result);
+      onBookSaved?.();
+      const formatLabel=result.format==='epub'?`EPUB · ${result.imageCount} ảnh`:'TXT';
+      const skippedNote=result.failedImageCount>0?` · bỏ qua ${result.failedImageCount} ảnh lỗi/chặn CORS`:'';
+      setStatus(`Đã lưu "${result.title}" vào Phòng tối → Album "${result.album}" (${formatLabel}${skippedNote}).`);
+    }catch(cause){
+      if(alive.current){
+        setError(errorText(cause));
+        setStatus('');
+      }
+    }finally{
+      if(alive.current)setBusy(current=>current==='save'?undefined:current);
+    }
+  }
+
   async function copy(){
-    try{await navigator.clipboard.writeText(output);setStatus('Đã sao chép bản Convert.');setError('');}
+    try{await navigator.clipboard.writeText(cleanOutput);setStatus('Đã sao chép bản Convert.');setError('');}
     catch(err){setError(errorText(err));}
   }
+
   function openNameEditor(token:Token){
-    const key=token.source.trim(),saved=nameMap.get(key);
+    const key=token.source.trim();
+    const canonical=canonicalNameKey(key);
+    const saved=nameMap.get(key)??packNameMap.get(canonical)??stv17NameMap.get(canonical);
     setEditor(false);
     lookupRun.current++;setSelected(token);setSelectedSource(key);
     setWordLookup({meanings:token.meanings,hanviet:token.hanviet});
@@ -222,7 +671,7 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     }catch(err){setLookupError(errorText(err));}
   }
 
-  async function applyMeaning(dest:'temporary'|'album'|'names2'|'inplace',input=meaning){
+  async function applyMeaning(dest:'temporary'|'stv17'|'pack'|'album'|'names2'|'inplace',input=meaning){
     if(!selected||!tokens||busy)return;
     const value=input.trim(),key=canonicalNameKey(selectedSource),{sourceStart,sourceEnd}=selected;
     if(!key||!value||key.length>256||value.length>2048||/[\r\n=]/.test(key)||/[\r\n]/.test(value)){
@@ -234,6 +683,29 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
       if(draft.length>maxNames){setError('Danh sách Name tạm đã đầy.');return;}
       setNameDraft(draft);closeWord();void translate(draft);return;
     }
+    if(dest==='stv17'||dest==='pack'){
+      setBusy('convert');
+      try{
+        const targetPack=dest==='stv17'?await ensureStv17NamePack():activePack;
+        if(!targetPack)throw new Error('Hãy chọn Tập Name trước khi lưu.');
+        const saved=await upsertNamePackEntries(targetPack.id,[{key,value}],{overwrite:true});
+        setSelected(undefined);
+        setEditor(false);
+        void syncSharedState().catch(()=>{});
+        await runConvert(
+          source,
+          nameDraft,
+          false,
+          saved.pack,
+          undefined,
+          `Đã lưu $${key}=${value} vào tập "${targetPack.title}"${isStv17NamePack(targetPack)?' (đồng bộ STV17)':''}.`,
+        );
+      }catch(err){
+        setError(errorText(err));
+        setBusy(undefined);
+      }
+      return;
+    }
     if(dest==='album'){
       if(!selectedBookId){setError('Hãy chọn Album / truyện ở trên trước khi lưu vào Album.');return;}
       setBusy('convert');
@@ -242,10 +714,12 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
         const album=nameAlbumRoot(book?.album);
         await saveScopedBookNames(selectedBookId,`$${key}=${value}`,album??null);
         setSelected(undefined);
-        setStatus(`Đã lưu $${key}=${value} vào Album.`);
-        void translate(nameDraft);
-      }catch(err){setError(errorText(err));}
-      finally{setBusy(undefined);}
+        setEditor(false);
+        await runConvert(source,nameDraft,false,undefined,undefined,`Đã lưu $${key}=${value} vào Album.`);
+      }catch(err){
+        setError(errorText(err));
+        setBusy(undefined);
+      }
       return;
     }
     if(dest==='names2'){
@@ -253,10 +727,12 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
       try{
         await saveCommonNames2(`$${key}=${value}`);
         setSelected(undefined);
-        setStatus(`Đã lưu $${key}=${value} vào Name chung 2.`);
-        void translate(nameDraft);
-      }catch(err){setError(errorText(err));}
-      finally{setBusy(undefined);}
+        setEditor(false);
+        await runConvert(source,nameDraft,false,undefined,undefined,`Đã lưu $${key}=${value} vào Name chung 2.`);
+      }catch(err){
+        setError(errorText(err));
+        setBusy(undefined);
+      }
       return;
     }
     const next=[...edits.filter(edit=>edit.sourceEnd<=sourceStart||edit.sourceStart>=sourceEnd),{sourceStart,sourceEnd,value}];
@@ -274,6 +750,45 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     }}/></label>;
   }
 
+  async function loadPackIntoDraft(){
+    if(!activePack)return;
+    const entries=parsePackEntries(activePack.content);
+    if(!entries.length){setStatus(`Tập "${activePack.title}" chưa có Name nào.`);return;}
+    const merged=mergeEntriesIntoNameDraft(nameDraft,entries,[],maxNames);
+    setNameDraft(merged.draft);
+    setStatus(
+      merged.added>0
+        ?`Đã nạp ${merged.added} Name từ tập "${activePack.title}" vào ô Name tạm.`
+        :`Tất cả Name của tập "${activePack.title}" đã có trong ô Name tạm.`,
+    );
+  }
+
+  async function saveDraftToTargetPack(){
+    if(busy||!nameDraft.trim())return;
+    setError('');
+    try{
+      const entries=temporaryNames(nameDraft);
+      if(!entries.length){setError('Chưa có dòng Name hợp lệ trong ô Name tạm.');return;}
+      const targetPack=activePack??await ensureStv17NamePack();
+      const saved=await upsertNamePackEntries(targetPack.id,entries,{overwrite:true});
+      void syncSharedState().catch(()=>{});
+      if(source.trim()&&backend!=='unset'){
+        await runConvert(
+          source,
+          nameDraft,
+          false,
+          saved.pack,
+          undefined,
+          `Đã lưu ${entries.length} Name vào tập "${targetPack.title}"${isStv17NamePack(targetPack)?' (đồng bộ STV17)':''}.`,
+        );
+      }else{
+        setStatus(`Đã lưu ${entries.length} Name vào tập "${targetPack.title}"${isStv17NamePack(targetPack)?' (đồng bộ STV17)':''}.`);
+      }
+    }catch(cause){
+      setError(errorText(cause));
+    }
+  }
+
   async function loadBookNamesIntoDraft(){
     if(!selectedBookId)return;
     const [scope,commonMap]=await Promise.all([readNameScope(selectedBookId),readCommonNameValueMap()]);
@@ -285,7 +800,7 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
   }
 
   async function openNameDiscovery(){
-    if(!source.trim()||busy==='file')return;
+    if(!source.trim()||busy==='file'||busy==='fetch')return;
     const versionAtStart=sourceVersionRef.current;
     const baseline:NameEntry[]=[];
     const seen=new Set<string>();
@@ -294,6 +809,14 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
       if(!clean||seen.has(clean))continue;
       seen.add(clean);
       baseline.push({id:'temp:'+clean,bookId:'temporary-translation',key:clean,value});
+    }
+    if(activePack){
+      for(const row of parsePackEntries(activePack.content)){
+        const clean=canonicalNameKey(row.key);
+        if(!clean||seen.has(clean))continue;
+        seen.add(clean);
+        baseline.push({id:'pack:'+clean,bookId:'temporary-translation',key:clean,value:row.value});
+      }
     }
     if(selectedBookId){
       try{
@@ -329,31 +852,173 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     };
   }
 
+  const selectedCanonical=canonicalNameKey(selectedSource);
+  const storedChoices=useMemo(()=>{
+    const vals=new Set<string>();
+    const tempVal=nameMap.get(selectedCanonical);
+    const packVal=packNameMap.get(selectedCanonical);
+    const stvVal=stv17NameMap.get(selectedCanonical);
+    if(tempVal)vals.add(tempVal);
+    if(packVal)vals.add(packVal);
+    if(stvVal)vals.add(stvVal);
+    return [...vals];
+  },[nameMap,packNameMap,stv17NameMap,selectedCanonical]);
+
+  const savePackButtonTitle=activePack?.title??STV17_NAME_PACK_TITLE;
+  const targetAlbumLabel=saveAlbum.trim()||DEFAULT_PIXIV_ALBUM;
+
   return <section className="temporary-translation" aria-labelledby="temporary-title">
-    <h1 id="temporary-title">Dịch tạm</h1>
-    <p className="muted">Văn bản và Name tạm được giữ trong trang đến khi bạn rời trang hoặc tải lại.</p>
+    <div className="temporary-header">
+      <h1 id="temporary-title">Dịch tạm</h1>
+      <NavigationLink
+        className="temporary-stv17-pill"
+        href="/settings/about"
+        onNavigate={()=>{
+          if(onAbout){onAbout();return;}
+          window.history.pushState(null,'','/settings/about');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }}
+      >
+        {extInfo.installed?`STV17 v${extInfo.version||'?'} · Đã nối`:'Tải / Cập nhật STV17'}
+      </NavigationLink>
+    </div>
+    <p className="muted">Văn bản và Name tạm được giữ trong trang đến khi bạn rời trang hoặc tải lại. Tập Name mặc định: <strong>{activePack?.title??(selectedPackId===''?'Không dùng':STV17_NAME_PACK_TITLE)}</strong>.</p>
     {backend==='unset'&&<p className="ui-note">Hãy chọn đích Convert trong <NavigationLink href="/settings/dictionary" onNavigate={onDictionary}>Cài đặt → Từ điển</NavigationLink>.</p>}
     <form onSubmit={event=>{event.preventDefault();void translate(nameDraft,true);}}>
       <details className="temporary-inputs" ref={inputs} open>
         <summary>Văn bản và tùy chọn dịch</summary>
-      {books&&books.length>0&&<div className="temporary-options">
-        <div className="temporary-book-option">
+      <div className="temporary-url-bar">
+        <input
+          type="url"
+          aria-label="Link văn bản cần tải"
+          value={fetchUrl}
+          disabled={!!busy}
+          placeholder="Dán link Pixiv hoặc trang web tiếng Trung…"
+          onChange={event=>setFetchUrl(event.target.value)}
+          onKeyDown={event=>{
+            if(event.key==='Enter'){
+              event.preventDefault();
+              void fetchUrlAndTranslate();
+            }
+          }}
+        />
+        {busy==='fetch'?(
+          <button type="button" onClick={()=>fetchAbortRef.current?.abort()}>Hủy tải link</button>
+        ):(
+          <button type="button" disabled={!!busy||!fetchUrl.trim()} onClick={()=>void fetchUrlAndTranslate()}>Lấy text &amp; Dịch</button>
+        )}
+      </div>
+      <div className="temporary-options">
+        <div className="temporary-pack-option">
+          <label>
+            Tập Name:
+            <select
+              aria-label="Tập Name"
+              value={activePack?.id??(selectedPackId===''?'':STV17_NAME_PACK_ID)}
+              disabled={!!busy}
+              onChange={event=>setSelectedPackId(event.target.value)}
+            >
+              <option value="">(Không dùng Tập Name)</option>
+              {!sortedPacks.some(isStv17NamePack)&&<option value={STV17_NAME_PACK_ID}>STV17 (mặc định)</option>}
+              {sortedPacks.map(pack=>{
+                const count=parsePackEntries(pack.content).length;
+                return <option key={pack.id} value={pack.id}>
+                  {pack.title}{isStv17NamePack(pack)?' (mặc định':''}{isStv17NamePack(pack)?` · ${count} mục)`:` (${count} mục)`}
+                </option>;
+              })}
+            </select>
+          </label>
+          {activePack&&parsePackEntries(activePack.content).length>0&&(
+            <button type="button" disabled={!!busy} onClick={()=>void loadPackIntoDraft()}>Nạp vào ô Name tạm</button>
+          )}
+        </div>
+        {books&&books.length>0&&<div className="temporary-book-option">
           <LibrarySearchSelect label="Áp dụng Name riêng:" value={selectedBookId} disabled={!!busy} onChange={setSelectedBookId}
             options={[{value:'',label:'(Không nạp Name riêng)',always:true},
               ...[...albumGroups.values()].sort((a,b)=>a.label.localeCompare(b.label,'vi')).map(g=>({
                 value:g.id,label:g.label+(g.isAlbum?` · ${g.count} truyện`:''),keywords:g.keywords.join(' '),
               }))]}/>
           {selectedBookId&&<button type="button" disabled={!!busy} onClick={()=>void loadBookNamesIntoDraft()}>Nạp vào ô Name tạm</button>}
-        </div>
-      </div>}
+        </div>}
+      </div>
+      <div className="temporary-save-meta">
+        <label>
+          Tiêu đề lưu
+          <input
+            type="text"
+            aria-label="Tiêu đề lưu vào Phòng tối"
+            maxLength={300}
+            value={saveTitle}
+            disabled={!!busy}
+            placeholder={source.trim()?inferTemporaryBookTitle(source):'Tự lấy theo tên truyện'}
+            onChange={event=>{setSaveTitle(event.target.value);setSavedResult(null);}}
+          />
+        </label>
+        <label>
+          Tác giả
+          <input
+            type="text"
+            aria-label="Tác giả lưu vào Phòng tối"
+            maxLength={200}
+            value={saveAuthor}
+            disabled={!!busy}
+            placeholder="Tùy chọn"
+            onChange={event=>{setSaveAuthor(event.target.value);setSavedResult(null);}}
+          />
+        </label>
+        <label>
+          Album (Phòng tối)
+          <input
+            type="text"
+            aria-label="Album lưu trong Phòng tối"
+            list="temporary-album-options"
+            maxLength={120}
+            value={saveAlbum}
+            disabled={!!busy}
+            placeholder={DEFAULT_PIXIV_ALBUM}
+            onChange={event=>{setSaveAlbum(event.target.value);setSavedResult(null);}}
+          />
+          <datalist id="temporary-album-options">
+            {albumSuggestions.map(item=><option key={item} value={item}/>)}
+          </datalist>
+        </label>
+      </div>
       <div className="temporary-columns">
         <div className="panel temporary-panel">
           <label htmlFor="temporary-source">Văn bản gốc</label>
-          <textarea id="temporary-source" value={source} maxLength={maxText} disabled={!!busy} onChange={event=>changeSource(event.target.value)} placeholder="Dán văn bản tiếng Trung"/>
+          <textarea
+            id="temporary-source"
+            ref={sourceTextareaRef}
+            value={source}
+            maxLength={maxText}
+            disabled={!!busy}
+            onChange={event=>changeSource(event.target.value)}
+            onPaste={handleSourcePaste}
+            placeholder="Dán văn bản tiếng Trung (hoặc dán ảnh kèm chữ)"
+          />
+          {images.length>0&&<div className="temporary-image-tray" aria-label="Ảnh đính kèm trong Dịch tạm">
+            <div className="temporary-image-tray-head">
+              <span>Đã đính kèm {images.length} ảnh</span>
+              <button type="button" disabled={!!busy} onClick={()=>{
+                const nextLines=source.split('\n').filter(line=>!images.some(img=>line.trim().toLowerCase()===`[[img:${img.id.toLowerCase()}]]`));
+                changeSource(nextLines.join('\n'),{keepImages:false});
+              }}>Xóa hết ảnh</button>
+            </div>
+            <div className="temporary-image-thumbs">
+              {images.map((img,idx)=><div key={img.id} className="temporary-image-chip">
+                <img src={resolveTemporaryImageSrc(img)} alt={img.alt||`Ảnh ${idx+1}`} loading="lazy" referrerPolicy="no-referrer"/>
+                <button type="button" aria-label={`Bỏ ảnh ${idx+1}`} disabled={!!busy} onClick={()=>removeTemporaryImage(img.id)}>×</button>
+              </div>)}
+            </div>
+          </div>}
           <div className="temporary-actions">
             <button type="submit" className="primary" disabled={!!busy||backend==='unset'||!source.trim()}>Dịch</button>
             {fileInput('source','Mở TXT')}
-            <button type="button" disabled={!!busy||!source} onClick={()=>changeSource('')}>Xóa văn bản</button>
+            <label className="temporary-file">Thêm ảnh<input aria-label="Thêm ảnh" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={!!busy} onChange={event=>{
+              if(event.target.files?.length)addImageFiles(event.target.files);
+              event.target.value='';
+            }}/></label>
+            <button type="button" disabled={!!busy||(!source&&!images.length)} onClick={clearAllSource}>Xóa văn bản</button>
           </div>
         </div>
         <section className="panel temporary-panel temporary-names" aria-labelledby="temporary-names-title">
@@ -361,6 +1026,7 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
           <textarea aria-label="Danh sách Name tạm" value={nameDraft} maxLength={maxNames} disabled={!!busy} placeholder="$张三=Trương Tam" onChange={event=>setNameDraft(event.target.value)}/>
           <div className="temporary-actions">
             <button type="button" className="primary" disabled={!source.trim()||!!busy||backend==='unset'} onClick={()=>void translate()}>Áp dụng Name</button>
+            <button type="button" disabled={!nameDraft.trim()||!!busy} onClick={()=>void saveDraftToTargetPack()}>Lưu vào tập {savePackButtonTitle}</button>
             {fileInput('names','Mở file Name')}
             <button type="button" disabled={!nameDraft||!!busy} onClick={()=>exportText(nameDraft,'name-tam.txt')}>Tải file Name</button>
             <button type="button" disabled={!nameDraft||!!busy} onClick={()=>setNameDraft('')}>Xóa Name tạm</button>
@@ -375,11 +1041,31 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
     } as CSSProperties}>
       <div className="temporary-preview-tools">
         <div className="temporary-actions temporary-preview-actions">
-          <button type="button" disabled={!output||!!busy} onClick={()=>void copy()}>Sao chép</button>
-          <button type="button" disabled={!output||!!busy} onClick={()=>exportText(output,'ban-convert.txt')}>Tải bản Convert TXT</button>
-          <button type="button" className="temporary-discover-btn" disabled={!source.trim()||busy==='file'} onClick={()=>void openNameDiscovery()}>Tìm và dịch Name</button>
+          <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>void copy()}>Sao chép</button>
+          <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>exportText(cleanOutput,'ban-convert.txt')}>Tải bản Convert TXT</button>
+          <button
+            type="button"
+            className="primary temporary-save-album-btn"
+            disabled={(!source.trim()&&!images.length)||!!busy}
+            onClick={()=>void saveToAlbum()}
+          >
+            {busy==='save'?'Đang lưu…':`Lưu vào album "${targetAlbumLabel}"`}
+          </button>
+          <button type="button" className="temporary-discover-btn" disabled={!source.trim()||busy==='file'||busy==='fetch'||busy==='save'} onClick={()=>void openNameDiscovery()}>Tìm và dịch Name</button>
         </div>
-        {(busy||status)&&<p role="status">{busy==='convert'?'Đang Convert…':busy==='file'?'Đang đọc tệp…':status}</p>}
+        {(busy||status)&&<p role="status">{busy==='convert'?'Đang Convert…':busy==='fetch'?'Đang tải văn bản từ link…':busy==='file'?'Đang đọc tệp…':status}</p>}
+        {savedResult&&<div className="temporary-saved-banner">
+          <button type="button" className="primary" onClick={()=>{
+            if(onOpenBook){onOpenBook(savedResult.bookId);return;}
+            window.history.pushState(null,'',`/read/${savedResult.bookId}`);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }}>Mở đọc ngay</button>
+          <button type="button" onClick={()=>{
+            if(onOpenAlbum){onOpenAlbum(savedResult.album);return;}
+            window.history.pushState(null,'',`/phong-toi?album=${encodeURIComponent(savedResult.album)}`);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }}>Mở Album {savedResult.album}</button>
+        </div>}
         {error&&!selected&&<p role="alert">{error}</p>}
       </div>
       {discoveryOpen&&source.trim()&&<NameDiscoveryPanel
@@ -394,10 +1080,42 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
         onClose={()=>setDiscoveryOpen(false)}
       />}
       <ReaderProse settings={settings}>
-        <h1>Chương đọc thử</h1>
-        {tokens?<ReaderParagraphs paragraphs={paragraphs} blocks={blocks} chapterKey="temporary" mode="convert"
-          readerClick={clickWord} selected={selected} waitingForConvert={!!busy} imageMatches={[]} highlightColor={settings.highlightColor}/>:
-          !busy&&<p>Dán văn bản tiếng Trung và bấm Dịch để đọc thử.</p>}
+        <h1>{saveTitle.trim()||'Chương đọc thử'}</h1>
+        {previewChunks.leadingCovers.map(img=><figure key={img.id} className="temporary-inline-image temporary-cover-image">
+          <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh bìa'} loading="lazy" referrerPolicy="no-referrer"/>
+        </figure>)}
+        {tokens?(
+          <>
+            {previewChunks.chunks.map((chunk,chunkIdx)=>chunk.kind==='image'?(
+              <figure key={chunk.key} className="temporary-inline-image">
+                <img src={resolveTemporaryImageSrc(chunk.image)} alt={chunk.image.alt||'Ảnh minh họa'} loading="lazy" referrerPolicy="no-referrer"/>
+              </figure>
+            ):(
+              <ReaderParagraphs
+                key={`chunk-${chunkIdx}-${chunk.startIndex}`}
+                paragraphs={chunk.paragraphs}
+                blocks={chunk.blocks}
+                chapterKey={`temporary-${chunk.startIndex}`}
+                mode="convert"
+                readerClick={clickWord}
+                selected={selected}
+                waitingForConvert={!!busy}
+                imageMatches={[]}
+                highlightColor={settings.highlightColor}
+              />
+            ))}
+          </>
+        ):(
+          <>
+            {images.filter(img=>img.kind!=='cover').map(img=><figure key={img.id} className="temporary-inline-image">
+              <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
+            </figure>)}
+            {!busy&&<p>Dán văn bản tiếng Trung và bấm Dịch để đọc thử.</p>}
+          </>
+        )}
+        {tokens&&previewChunks.trailingImages.map(img=><figure key={img.id} className="temporary-inline-image">
+          <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
+        </figure>)}
       </ReaderProse>
       {selected&&!editor&&<WordPopup source={selectedSource} hanviet={wordLookup.hanviet} meanings={wordLookup.meanings}
         translated={selected.targetText.trim()} custom={meaning} loading={lookupBusy} busy={!!busy} error={lookupError||error}
@@ -428,11 +1146,13 @@ export default function TemporaryTranslation({onDictionary}:{onDictionary:()=>vo
         searchTitle={wordLookupButtonTitle(wordLookupSettings)}
         saveTitle="Lưu vào Name tạm"/>}
       {selected&&editor&&<NameEditDialog bookOnly source={selectedSource} hanviet={meaning||wordLookup.hanviet}
-        meanings={wordLookup.meanings} stored={nameMap.has(canonicalNameKey(selectedSource))?[nameMap.get(canonicalNameKey(selectedSource))!]:[]}
-        loading={lookupBusy} busy={!!busy} error={lookupError||error} canDelete={nameMap.has(canonicalNameKey(selectedSource))}
+        meanings={wordLookup.meanings} stored={storedChoices}
+        loading={lookupBusy} busy={!!busy} error={lookupError||error} canDelete={nameMap.has(selectedCanonical)}
         onSourceChange={setSelectedSource} onApply={value=>void applyMeaning('temporary',value)}
         onDelete={deleteSelectedName} onClose={closeWord} saveLabel="Lưu Name tạm"
         extraSaveActions={[
+          {label:`Lưu vào tập "${STV17_NAME_PACK_TITLE}"`,onApply:value=>void applyMeaning('stv17',value)},
+          ...(activePack&&!isStv17NamePack(activePack)?[{label:`Lưu vào tập "${activePack.title}"`,onApply:(value:string)=>void applyMeaning('pack',value)}]:[]),
           ...(selectedBookId?[{label:'Lưu vào Album',onApply:(value:string)=>void applyMeaning('album',value)}]:[]),
           {label:'Lưu vào Name chung 2',onApply:value=>void applyMeaning('names2',value)}
         ]}/>}

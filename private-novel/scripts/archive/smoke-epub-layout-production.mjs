@@ -1,7 +1,7 @@
 import {chromium,expect} from '@playwright/test';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {layoutHeavyEpub,layoutChapterCount,layoutCss,layoutText} from '../e2e/fixtures/layout-heavy-epub.ts';
+import {layoutHeavyEpub,layoutChapterCount,layoutCss,layoutText} from '../../e2e/fixtures/layout-heavy-epub.ts';
 const origin=process.env.EPUB_SMOKE_ORIGIN||'https://thu-phong-private.pages.dev',expected=readFileSync('dist/index.html','utf8').trim();
 expect((await (await fetch(origin)).text()).trim()).toBe(expected);
 const browser=await chromium.launch({channel:'msedge'}),context=await browser.newContext({viewport:{width:668,height:708},serviceWorkers:'block'});

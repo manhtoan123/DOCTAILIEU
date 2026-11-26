@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
 import {ANDROID_APP_ORIGIN,WEB_APP_ORIGIN} from '../src/core/android-app';
 import {withAndroidAppCors} from '../server/android-app-api';
+import {handleStv17Sync} from '../server/stv17-sync';
 import {handleCloudDeviceAuth,type CloudDeviceEnv} from '../server/cloud-device-auth';
 
 const env={ANDROID_APP_API:'1'};
@@ -36,6 +37,30 @@ describe('Pages API for the Android app',()=>{
     expect(next).not.toHaveBeenCalled();
   });
 
+  it('passes STV17 extension preflight to its own endpoint when the Android API is enabled',async()=>{
+    const origin='chrome-extension://abcdefghijklmnopabcdefghijklmnop';
+    const check=request('/api/stv17/sync',{method:'OPTIONS',headers:{
+      Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type',
+    }});
+    const response=await withAndroidAppCors(check,env,()=>handleStv17Sync(check,env));
+    expect(response.status).toBe(204);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+  });
+
+  it('admits AI translate preflight with log context and exposes execution metadata',async()=>{
+    const next=vi.fn();
+    const check=request('/api/ai/translate',{method:'OPTIONS',headers:{
+      Origin:ANDROID_APP_ORIGIN,
+      'Access-Control-Request-Method':'POST',
+      'Access-Control-Request-Headers':'accept, content-type, x-ai-log-context, x-ai-preview, x-ai-free-keys',
+    }});
+    const preflight=await withAndroidAppCors(check,env,next);
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(ANDROID_APP_ORIGIN);
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('x-ai-log-context');
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('keeps the AI response streaming and exposes retry and request metadata',async()=>{
     let output!:ReadableStreamDefaultController<Uint8Array>;
     const body=new ReadableStream<Uint8Array>({start(controller){output=controller;}});
@@ -46,6 +71,7 @@ describe('Pages API for the Android app',()=>{
     expect((await reader.read()).value).toEqual(new Uint8Array([42]));
     output.close();
     expect(response.headers.get('Access-Control-Expose-Headers')).toContain('X-AI-Request-Id');
+    expect(response.headers.get('Access-Control-Expose-Headers')).toContain('X-AI-Execution');
     expect(response.headers.get('Access-Control-Expose-Headers')).toContain('Retry-After');
     expect(response.headers.get('Vary')).toContain('Origin');
   });

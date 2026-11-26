@@ -23,7 +23,7 @@ Giữ các quyết định đã chốt: hybrid là tùy chọn; nửa đầu kh�
 | Giới hạn dừng | Server 30 giây/request; client 40 giây/request. TXT ngắn 240 giây/24 lượt gọi translator; TXT dài trên 1.800 và EPUB dùng giới hạn ngoài 600 giây/256 lượt. Hybrid còn có giới hạn con. Đây là trần chống chạy mãi, không phải thời gian dịch dự kiến. Cache đọc tối đa 2 giây, ghi 1 giây. |
 | Lưu prompt | Lưu không tự làm lại phiên hiện tại. Prompt mới áp dụng khi retry/chuyển phiên; chỉ sửa nửa sau có thể dùng lại checkpoint nửa đầu nếu nguồn, Name và đầu vào nửa đầu còn khớp. |
 
-Nguồn chính: [ai-reading.ts](../src/ai-reading.ts), [ai-recovery.ts](../src/ai-recovery.ts), [ai-complete.ts](../src/ai-complete.ts), [ai-parts.ts](../src/ai-parts.ts), [ai-hybrid.ts](../src/ai-hybrid.ts), [ai-job.ts](../src/ai-job.ts), [Reader.tsx](../src/ui/Reader.tsx), [server/ai-translate.ts](../server/ai-translate.ts).
+Nguồn chính: [ai-reading.ts](../src/features/ai/services/ai-reading.ts), [ai-recovery.ts](../src/features/ai/services/ai-recovery.ts), [ai-complete.ts](../src/features/ai/services/ai-complete.ts), [ai-parts.ts](../src/features/ai/services/ai-parts.ts), [ai-hybrid.ts](../src/features/ai/services/ai-hybrid.ts), [ai-job.ts](../src/features/ai/services/ai-job.ts), [Reader.tsx](../src/features/reader/components/Reader.tsx), [server/ai-translate.ts](../server/ai-translate.ts).
 
 ## 3. Những điểm đã thấy và điểm cần đo
 

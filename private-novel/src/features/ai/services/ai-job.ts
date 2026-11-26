@@ -4,7 +4,7 @@ import {AiRequestAttempts} from '../types/ai-request-attempts';
 
 export const AI_CHAPTER_LIMITS={durationMs:240_000,sends:24};
 export const EPUB_AI_CHAPTER_LIMITS={durationMs:600_000,sends:256};
-export const AI_CACHE_READ_MS=2000,AI_CACHE_WRITE_MS=1000;
+export const AI_CACHE_READ_MS=5000,AI_CACHE_WRITE_MS=8000;
 export interface AiChapterBudget {id:string;createdAt:number;deadline:number;sends:number;recoveryAt?:number}
 export function createAiChapterBudget(limits=AI_CHAPTER_LIMITS):AiChapterBudget{const createdAt=Date.now();return {id:crypto.randomUUID(),createdAt,deadline:createdAt+limits.durationMs,sends:0};}
 const requestAttempts=new WeakMap<AiChapterBudget,AiRequestAttempts>();

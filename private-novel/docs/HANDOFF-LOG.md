@@ -1,5 +1,7 @@
 # Bàn giao Private Novel Reader
 
+> **Đã đóng băng (nhật ký lịch sử).** KHÔNG tiếp tục ghi chép vào tệp này. Mọi nhật ký mới bắt buộc nối vào [HANDOFF-LOG.md ở gốc repository](../../HANDOFF-LOG.md). Các mục tháng 11 từng ghi nhầm vào đây đã được đối chiếu và bổ sung sang tệp ở gốc ngày 26/11/2026.
+
 Cập nhật: 04/10/2026. Trạng thái: local alpha prototype đang chạy qua test tự động; chưa phải R1 deploy.
 
 ## Đọc trước

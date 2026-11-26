@@ -59,6 +59,17 @@ export class EpubAiSession {
  private hybridMemory=new Map<string,HybridMemory>();
  constructor(private persisted?:AiReadingCache,private translate=aiTranslate,private observeMetrics=true,private recovery=new AiRecovery(),private sharedControl?:AiPartsControl){}
  retain(keys:string[]){const keep=new Set(keys);for(const [key,job] of this.jobs)if(!keep.has(key)){job.cancelled=true;job.handoff.close();job.controller.abort();job.session.clear();this.jobs.delete(key);this.pending.delete(key);}for(const map of [this.cache,this.parts,this.partPlans,this.progress,this.listeners,this.budgets,this.hybridMemory])for(const key of map.keys())if(!keep.has(key))map.delete(key);}
+ cancelPendingExcept(keepPendingKeys:string[],maxCompleted=16){
+  const keepPending=new Set(keepPendingKeys);
+  for(const [key,job] of this.jobs)if(!keepPending.has(key)){job.cancelled=true;job.handoff.close();job.controller.abort();job.session.clear();this.jobs.delete(key);this.pending.delete(key);this.listeners.delete(key);}
+  for(const map of [this.parts,this.partPlans,this.progress,this.listeners,this.hybridMemory])for(const key of map.keys())if(!keepPending.has(key)&&!this.cache.has(key))map.delete(key);
+  while(this.cache.size>maxCompleted){
+   const oldest=[...this.cache.keys()].find(k=>!keepPending.has(k));
+   if(!oldest)break;
+   this.cache.delete(oldest);this.budgets.delete(oldest);
+  }
+  for(const key of this.budgets.keys())if(!keepPending.has(key)&&!this.cache.has(key))this.budgets.delete(key);
+ }
  clear(){this.retain([]);this.completed.clear();}
  get(key:string){return this.cache.get(key);}
  facts(key:string){const hit=this.cache.get(key);return hit?aiResultFacts(hit):undefined;}

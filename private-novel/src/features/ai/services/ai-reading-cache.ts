@@ -25,6 +25,16 @@ interface PartEntry {version:'parts-1';bookId:string;chapterId:string;digest:str
 export const validAiPartId=(id:string)=>/^\d{1,4}(?:\/[01])*$/.test(id);
 const encoder=new TextEncoder();
 const rowSizeCache=new Map<string,{accessedAt:number;size:number}>();
+const contentKeyIndex=new Map<string,string>();
+function rememberContentKey(contentDigest:string|undefined,cacheKey:string){
+  if(!contentDigest)return;
+  if(contentKeyIndex.size>=256&&!contentKeyIndex.has(contentDigest))contentKeyIndex.delete(contentKeyIndex.keys().next().value!);
+  contentKeyIndex.set(contentDigest,cacheKey);
+}
+function forgetContentKeys(removedKeys:Set<string>){
+  if(!removedKeys.size||!contentKeyIndex.size)return;
+  for(const [cd,ck] of contentKeyIndex)if(removedKeys.has(ck))contentKeyIndex.delete(cd);
+}
 function bytes(value:unknown):number{try{return encoder.encode(JSON.stringify(value)).byteLength;}catch{return Infinity;}}
 function cachedRowBytes(row:Row,known?:CacheEntry|PartEntry):number{
   if(!known)return bytes(row);
@@ -71,10 +81,10 @@ function request<T>(value:IDBRequest<T>):Promise<T>{return new Promise((resolve,
 function cancelled(signal?:AbortSignal){if(signal?.aborted)throw new DOMException('Cancelled','AbortError');}
 async function digest(key:string):Promise<string>{return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(key))),n=>n.toString(16).padStart(2,'0')).join('');}
 /** Native completion/abort settles the promise only after commit/rollback, including late abort. */
-async function transaction<T>(operation:(tx:IDBTransaction)=>Promise<T>,signal?:AbortSignal):Promise<T>{
+async function transaction<T>(operation:(tx:IDBTransaction)=>Promise<T>,signal?:AbortSignal,mode:IDBTransactionMode='readwrite'):Promise<T>{
   cancelled(signal);await db.open();cancelled(signal);
   return new Promise<T>((resolve,reject)=>{
-    const tx=db.backendDB().transaction(['settings','books','chapters'],'readwrite');let result:T;let failure:unknown;
+    const tx=db.backendDB().transaction(['settings','books','chapters'],mode);let result:T;let failure:unknown;
     const abort=()=>{try{tx.abort();}catch{/* Already completed; caller checks signal again. */}};
     const clean=()=>signal?.removeEventListener('abort',abort);
     tx.oncomplete=()=>{clean();if(signal?.aborted)reject(new DOMException('Cancelled','AbortError'));else resolve(result);};
@@ -90,8 +100,8 @@ async function current(tx:IDBTransaction,source:AiReadingSource):Promise<boolean
   return book?.status==='ready'&&!book.hiddenChapterIds?.includes(source.id)&&chapter?.bookId===source.bookId&&chapter.revision===source.revision&&chapter.text===source.text;
 }
 function rows(tx:IDBTransaction,prefix=CACHE_ROOT):Promise<Row[]>{return request(tx.objectStore('settings').getAll(IDBKeyRange.bound(prefix,prefix+'\uffff')));}
-async function saveRow(tx:IDBTransaction,row:Row,signal?:AbortSignal):Promise<boolean>{
- const store=tx.objectStore('settings'),all=await rows(tx),existing=all.find(r=>r.key===row.key);if(existing&&!knownEntry(existing))return false;
+async function saveRow(tx:IDBTransaction,row:Row,signal?:AbortSignal,preloaded?:Row[]):Promise<{saved:boolean;removed:Set<string>}>{
+ const store=tx.objectStore('settings'),all=preloaded??await rows(tx),existing=all.find(r=>r.key===row.key);if(existing&&!knownEntry(existing))return {saved:false,removed:new Set()};
  const retained=all.filter(r=>r.key!==row.key);
  const rowSize=bytes(row);
  let size=rowSize,count=retained.length+1;
@@ -103,10 +113,11 @@ async function saveRow(tx:IDBTransaction,row:Row,signal?:AbortSignal):Promise<bo
  }
  removable.sort((a,b)=>Number(b.part)-Number(a.part)||a.time-b.time||a.row.key.localeCompare(b.row.key));
  const remove:string[]=[];for(const old of removable){if(count<=AI_READING_CACHE_MAX_RECORDS&&size<=AI_READING_CACHE_MAX_BYTES)break;remove.push(old.row.key);count--;size-=old.size;}
- if(count>AI_READING_CACHE_MAX_RECORDS||size>AI_READING_CACHE_MAX_BYTES)return false;
- cancelled(signal);for(const key of remove){rowSizeCache.delete(key);await request(store.delete(key));}cancelled(signal);await request(store.put(row));
+ if(count>AI_READING_CACHE_MAX_RECORDS||size>AI_READING_CACHE_MAX_BYTES)return {saved:false,removed:new Set()};
+ const removedSet=new Set(remove);
+ cancelled(signal);for(const key of remove){rowSizeCache.delete(key);await request(store.delete(key));}forgetContentKeys(removedSet);cancelled(signal);await request(store.put(row));
  const savedKnown=knownEntry(row);if(savedKnown)rowSizeCache.set(row.key,{accessedAt:savedKnown.accessedAt,size:rowSize});
- return true;
+ return {saved:true,removed:removedSet};
 }
 
 /** Optional local cache. Failure is a miss; never prevents a successful translation being shown. */
@@ -129,18 +140,47 @@ async function readCompletedCache(source:AiReadingSource,settings:ReadingAiSetti
         }
       },signal);cancelled(signal);return result;
     }
-    // Fast path for model-independent completed chapter reuse: avoid ~180 SHA-256 hashes when
-    // no entry exists for this (bookId, chapterId) or when contentDigest matches directly.
-    const contentDigest=mayReuseCompletedAi(settings)?await digest(completedAiIdentity(source,settings,names)):undefined;cancelled(signal);
+    const reuse=mayReuseCompletedAi(settings);
+    const exactKeys=[...new Set([aiReadingKey(source,settings,names,false),legacyAiReadingKey(source,settings,names)])];
+    const [exactHashes,contentDigest]=await Promise.all([
+      Promise.all(exactKeys.map(key=>digest(key))),
+      reuse?digest(completedAiIdentity(source,settings,names)):Promise.resolve(undefined),
+    ]);cancelled(signal);
+    const exactKeySet=new Set(exactHashes.map(hash=>AI_READING_CACHE_PREFIX+hash));
+    const hintKey=contentDigest?contentKeyIndex.get(contentDigest):undefined;
+    const candidateKeys=hintKey&&!exactKeySet.has(hintKey)?[...exactKeySet,hintKey]:[...exactKeySet];
+    const fast=await transaction(async tx=>{
+      if(!await current(tx,source))return {alive:false as const};
+      const store=tx.objectStore('settings');
+      for(const candidateKey of candidateKeys){
+        const row=await request(store.get(candidateKey)) as Row|undefined,cached=row&&entry(row);
+        if(!cached||cached.bookId!==source.bookId||cached.chapterId!==source.id)continue;
+        const isExact=exactKeySet.has(candidateKey);
+        const ok=isExact?(validReadingResult(cached.response,settings)||reuse&&validCompletedAi(cached.response)):(reuse&&!!contentDigest&&cached.contentDigest===contentDigest&&validCompletedAi(cached.response));
+        if(!ok)continue;
+        const nextRow:CacheEntry={...cached,...(reuse&&contentDigest&&!cached.contentDigest?{contentDigest}:{}),accessedAt:Math.max(Date.now(),cached.accessedAt)};
+        cancelled(signal);await request(store.put({key:row!.key,value:nextRow}));
+        return {alive:true as const,hit:cached.response,key:row!.key,contentDigest:nextRow.contentDigest};
+      }
+      return {alive:true as const};
+    },signal);cancelled(signal);
+    if(!fast.alive)return undefined;
+    if(fast.hit){
+      rememberContentKey(fast.contentDigest,fast.key);
+      return fast.hit;
+    }
+    if(hintKey&&contentDigest&&contentKeyIndex.get(contentDigest)===hintKey)contentKeyIndex.delete(contentDigest);
+    // Cold-start scan in 'readonly' mode so read-only queries do not block concurrent writes.
     const chapterRows=await transaction(async tx=>{
       if(!await current(tx,source))return null;
-      const store=tx.objectStore('settings');
       const v1Rows=await rows(tx,AI_READING_CACHE_PREFIX);
       const matches:{row:Row;cached:CacheEntry}[]=[];
       let bestHit:{row:Row;cached:CacheEntry}|undefined;
       for(const row of v1Rows){
         const cached=entry(row);
-        if(!cached||cached.bookId!==source.bookId||cached.chapterId!==source.id)continue;
+        if(!cached)continue;
+        if(cached.contentDigest)rememberContentKey(cached.contentDigest,row.key);
+        if(cached.bookId!==source.bookId||cached.chapterId!==source.id)continue;
         if(contentDigest&&cached.contentDigest===contentDigest){
           if(validCompletedAi(cached.response)&&(!bestHit||cached.accessedAt>bestHit.cached.accessedAt)){
             bestHit={row,cached};
@@ -148,14 +188,20 @@ async function readCompletedCache(source:AiReadingSource,settings:ReadingAiSetti
         }
         if(!cached.contentDigest)matches.push({row,cached});
       }
-      if(bestHit){
-        cancelled(signal);await request(store.put({key:bestHit.row.key,value:{...bestHit.cached,accessedAt:Math.max(Date.now(),bestHit.cached.accessedAt)}}));
-        return {hit:bestHit.cached.response};
-      }
-      return {legacy:matches};
-    },signal);cancelled(signal);
+      return {bestHit,legacy:matches};
+    },signal,'readonly');cancelled(signal);
     if(!chapterRows)return undefined;
-    if('hit' in chapterRows)return chapterRows.hit;
+    if(chapterRows.bestHit){
+      const hit=chapterRows.bestHit;
+      rememberContentKey(contentDigest,hit.row.key);
+      await transaction(async tx=>{
+        if(!await current(tx,source))return;
+        const row=await request(tx.objectStore('settings').get(hit.row.key)) as Row|undefined,cached=row&&entry(row);
+        if(!cached)return;
+        cancelled(signal);await request(tx.objectStore('settings').put({key:row!.key,value:{...cached,accessedAt:Math.max(Date.now(),cached.accessedAt)}}));
+      },signal).catch(()=>{});
+      return hit.cached.response;
+    }
     if(!chapterRows.legacy.length)return undefined;
     // Legacy fallback only when pre-existing entries for this chapter lack contentDigest.
     const candidates=completedAiCandidates(settings);
@@ -171,6 +217,7 @@ async function readCompletedCache(source:AiReadingSource,settings:ReadingAiSetti
         const reusable=!!settings.autoModels&&mayReuseCompletedAi(candidate)&&validCompletedAi(cached.response);
         if(!reusable&&!validReadingResult(cached.response,candidate))continue;
         cancelled(signal);await request(store.put({key:row!.key,value:{...cached,...(contentDigest?{contentDigest}:{}),accessedAt:Date.now()}}));
+        if(contentDigest)rememberContentKey(contentDigest,row!.key);
         return cached.response;
       }
     },signal);cancelled(signal);return result;
@@ -179,14 +226,12 @@ async function readCompletedCache(source:AiReadingSource,settings:ReadingAiSetti
 export const readAiReadingCache=(source:AiReadingSource,settings:ReadingAiSettings,names:Names,signal?:AbortSignal)=>readCompletedCache(source,settings,names,signal,false);
 /** Reader-only preference reuse. Part caches and internal translation stages stay exact. */
 export async function readCompletedAiReadingCache(source:AiReadingSource,settings:ReadingAiSettings,names:Names,signal?:AbortSignal){
-  // The usual hit must not serialize/hash the whole chapter for every model.
-  const exact=await readAiReadingCache(source,settings,names,signal);
-  if(exact||signal?.aborted)return exact;
-  const reused=await readCompletedCache(source,settings,names,signal,true);
-  if(reused||signal?.aborted)return reused;
-  // Explicit offline preloaded chapter survives offline Name edits without re-translating.
-  if(!mayReuseCompletedAi(settings))return undefined;
-  return offlinePreloadStore.getChapterForReader(source,signal);
+  if(mayReuseCompletedAi(settings)){
+    const reused=await readCompletedCache(source,settings,names,signal,true);
+    if(reused||signal?.aborted)return reused;
+    return offlinePreloadStore.getChapterForReader(source,signal);
+  }
+  return readAiReadingCache(source,settings,names,signal);
 }
 
 export async function writeAiReadingCache(source:AiReadingSource,settings:ReadingAiSettings,names:Names,result:AiTranslateClientResponse,signal?:AbortSignal):Promise<boolean>{
@@ -198,21 +243,23 @@ export async function writeAiReadingCache(source:AiReadingSource,settings:Readin
       mayReuseCompletedAi(settings)?digest(completedAiIdentity(source,settings,names)):Promise.resolve(undefined),
     ]);
     cancelled(signal);
+    const cacheKey=AI_READING_CACHE_PREFIX+hash;
     const saved=await transaction(async tx=>{
       if(!await current(tx,source))return false;
-      const cacheKey=AI_READING_CACHE_PREFIX+hash;
+      const all=await rows(tx);
       let newest=Date.now();
       if(contentDigest){
-        for(const existingRow of await rows(tx,AI_READING_CACHE_PREFIX)){
+        for(const existingRow of all){
           const existing=entry(existingRow);
           if(existing&&existing.bookId===source.bookId&&existing.chapterId===source.id&&existing.accessedAt>=newest)newest=existing.accessedAt+1;
         }
       }
       const row:Row={key:cacheKey,value:{version:1,bookId:source.bookId,chapterId:source.id,digest:hash,...(contentDigest?{contentDigest}:{}),accessedAt:newest,response:completed} satisfies CacheEntry};
-      const savedRow=await saveRow(tx,row,signal);
+      const {saved:savedRow,removed}=await saveRow(tx,row,signal,all);
       if(savedRow){
         const store=tx.objectStore('settings');
-        for(const partRow of await rows(tx,AI_PART_CACHE_PREFIX)){
+        for(const partRow of all){
+          if(removed.has(partRow.key))continue;
           const part=partEntry(partRow);
           if(part&&part.bookId===source.bookId&&part.chapterId===source.id){
             cancelled(signal);rowSizeCache.delete(partRow.key);await request(store.delete(partRow.key));
@@ -221,7 +268,10 @@ export async function writeAiReadingCache(source:AiReadingSource,settings:Readin
       }
       return savedRow;
     },signal);cancelled(signal);
-    if(saved&&mayReuseCompletedAi(settings))void offlinePreloadStore.updateChapterIfPresent(source,settings,names,completed,signal).catch(()=>{});
+    if(saved){
+      rememberContentKey(contentDigest,cacheKey);
+      if(mayReuseCompletedAi(settings))void offlinePreloadStore.updateChapterIfPresent(source,settings,names,completed,signal).catch(()=>{});
+    }
     return saved;
   }catch{return false;}
 }
@@ -242,7 +292,7 @@ export async function readAiParts(source:AiReadingSource,settings:ReadingAiSetti
     }
    }
    return [...found.values()];
-  },signal);cancelled(signal);return result;
+  },signal,'readonly');cancelled(signal);return result;
  }catch{return [];}
 }
 export async function writeAiPart(source:AiReadingSource,settings:ReadingAiSettings,names:Names,plan:string,id:string,result:AiTranslateClientResponse,signal?:AbortSignal):Promise<boolean>{
@@ -250,11 +300,11 @@ export async function writeAiPart(source:AiReadingSource,settings:ReadingAiSetti
   source={...source};const completed=response(result);if(!completed||completed.halves||!validAiPartId(id)||!(readingPartModels(settings).includes(completed.model)||settings.modelMode==='auto'&&isAiModelId(completed.model)))return false;
   cancelled(signal);const hash=await digest(JSON.stringify([aiReadingKey(source,settings,names),plan]));cancelled(signal);
   const row:Row={key:AI_PART_CACHE_PREFIX+hash+':'+id,value:{version:'parts-1',bookId:source.bookId,chapterId:source.id,digest:hash,partId:id,accessedAt:Date.now(),response:completed} satisfies PartEntry};
-  const saved=await transaction(async tx=>{if(!await current(tx,source))return false;return saveRow(tx,row,signal);},signal);cancelled(signal);return saved;
+  const saved=await transaction(async tx=>{if(!await current(tx,source))return false;return (await saveRow(tx,row,signal)).saved;},signal);cancelled(signal);return saved;
  }catch{return false;}
 }
 
 /** Only known cache records for this book; unrelated settings and unknown formats survive. */
 export async function clearBookAiReadingCache(bookId:string):Promise<void>{
-  try{await transaction(async tx=>{for(const row of await rows(tx)){const cached=knownEntry(row);if(cached?.bookId===bookId)await request(tx.objectStore('settings').delete(row.key));}});}catch{/* Disposable cache; source guard still prevents hits for deleted books. */}
+  try{await transaction(async tx=>{const removed=new Set<string>();for(const row of await rows(tx)){const cached=knownEntry(row);if(cached?.bookId===bookId){removed.add(row.key);rowSizeCache.delete(row.key);await request(tx.objectStore('settings').delete(row.key));}}forgetContentKeys(removed);});}catch{/* Disposable cache; source guard still prevents hits for deleted books. */}
 }

@@ -21,7 +21,7 @@
 | Tủ sách và nhập truyện | Album tác giả → series → truyện → chương; ba kiểu xem, TXT/EPUB, bổ sung chương | [Bản đồ code](private-novel/src/README.md#module-theo-nghiệp-vụ) |
 | Reader và vị trí đọc | URL số theo vị trí mục lục, định vị chương hiện tại, bookmark tách dịch sẵn | [Reader UX](private-novel/docs/UI-READER-UX-PLAN.md), [URL số](private-novel/docs/NUMERIC-READER-URL-M0.md) |
 | Dịch AI | Dịch cả/chia phần, tiến độ và lý do chia, tối đa hai key cùng chương, tự phục hồi/Dừng | [Chỉ mục AI](private-novel/docs/README.md#tra-cứu-theo-tính-năng) |
-| Name và Convert | Kho chung theo Album tác giả, thêm Name từ đoạn AI, tra cụm qua server/cache/local fallback | [Kho Name](private-novel/docs/ALBUM-NAMES-M0.md), [Convert server](private-novel/docs/SERVER-CONVERT-FREE-M0.md) |
+| Name và Convert | Kho chung theo Album tác giả, thêm Name từ đoạn AI, Convert cục bộ với PackedIndex v2 | [Kho Name](private-novel/docs/ALBUM-NAMES-M0.md), [Convert cục bộ](private-novel/docs/LOCAL-CONVERT-ONLY.md), [PackedIndex v2](private-novel/docs/DICTIONARY-PACKED-CACHE.md) |
 | Nghe sách | CapCut v2, 10 giọng Việt, bộ đệm tối đa ba request, cache audio riêng và giữ mốc | [TTS hiện hành và giới hạn](private-novel/docs/TTS-AUTONOMY-M0.md), [kết nối phiên](private-novel/docs/CAPCUT-TTS-SETUP.md) |
 | Dữ liệu và đồng bộ | File nguồn, backup/restore, CAS, xung đột và khôi phục chương | [Chỉ mục dữ liệu](private-novel/docs/README.md#tra-cứu-theo-tính-năng) |
 
@@ -38,7 +38,9 @@ DOCTAILIEU/
   DECISIONS.md                     quyết định kỹ thuật, chỉ ghi thêm
   WEB-READER-IMPLEMENTATION-PLAN.md  chỉ mục phạm vi làm việc
   private-novel/                   ứng dụng, backend, tests và tài liệu
+  stv17/                           tiện ích trình duyệt STV17 (Pixiv / Dịch tạm)
   .github/workflows/               CI
+  local-data/                      dữ liệu cá nhân cục bộ, không đưa vào Git
   .dsh-tmp/                        kết quả cục bộ, không đưa vào Git
 ```
 

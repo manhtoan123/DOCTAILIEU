@@ -6,19 +6,21 @@ Chạy từ thư mục `private-novel/`. Các script giữ nguyên đường d�
 
 | Nhóm tên | Dùng khi nào |
 |---|---|
-| `smoke-*-production.mjs` | Kiểm luồng sau triển khai; đọc route mock, URL, fixture và cleanup của đúng script trước khi chạy |
-| `smoke-cloud-local.mjs` | Kiểm luồng cloud với môi trường local được cấu hình trong script |
+| `run-tests.mjs`, `hash-password.mjs`, `publish-android-release.mjs`, `publish-stv17-release.mjs`, `android-dictionaries.ts` | 5 script cốt lõi nối trực tiếp với `package.json` (`test`, `test:watch`, `test:e2e`, `auth:hash`, `android:release:*`, `stv17:release`) và `vite.config.ts`; giữ cố định tại gốc `scripts/` |
+| `smoke-*-production.mjs` | Kiểm luồng sau triển khai còn tham chiếu; đọc route mock, URL, fixture và cleanup của đúng script trước khi chạy |
+| `smoke-cloud-local.mjs`, `smoke-dictionary-persistence.mjs` | Kiểm luồng cloud hoặc độ bền từ điển ở môi trường local được cấu hình trong script |
 | `benchmark-*.mjs`, `benchmark-*.ts` | Đo Convert/AI, so prompt/model; có thể gọi AI thật và dùng quota |
 | `probe-*.mjs`, `retest-*.ts` | Chẩn đoán một giả thuyết hoặc lỗi riêng; không phải suite bắt buộc |
 | `measure-tts-gaps.mjs`, `check-tts-*.mjs` | Đo khoảng nghỉ và kiểm luồng TTS |
 | `audit-chapter-splits.ts`, `compare-chapter-preview.ts` | Kiểm chia chương/preview |
 | `plan-library-import.mjs` | Chuẩn bị nhập thư viện theo cấu hình của script |
 | `setup-cloud-device.mjs`, `seed-default-dictionaries.mjs`, `cleanup-cloud-smoke.mjs` | Thao tác thiết bị, từ điển hoặc cleanup; đọc phạm vi dữ liệu trước khi dùng |
-| `hash-password.mjs` | Công cụ hash qua `npm.cmd run auth:hash`, dùng khi yêu cầu cấu hình liên quan |
 | `configure-capcut-session.mjs` | Kiểm file phiên cục bộ; chỉ gửi vào Pages secret khi có `--publish`; không nhận cookie qua chat/Git |
 | `smoke-capcut-runtime.mjs`, `smoke-album-names-runtime.mjs` | Regression workerd/D1 cục bộ có upstream/fixture cô lập; đọc script trước khi chạy |
-| `prepare/export/pack/profile-server-convert-probe.mjs` | Chuỗi chuẩn bị/đóng gói/đo corpus Convert; dữ liệu đầu ra nằm ngoài Git, không chạy nối tiếp tự động |
+| `prepare/export/pack/profile-server-convert-probe.mjs`, `lib/server-convert-{cases,corpus}.mjs` | Chuỗi chuẩn bị/đóng gói/đo corpus Convert và module thư viện dùng chung; dữ liệu đầu ra nằm ngoài Git, không chạy nối tiếp tự động |
 | `smoke-server-convert-worker.mjs`, `benchmark-server-convert-remote.mjs` | Kiểm/đo Worker Convert; phân biệt cấu hình local và remote, không gọi remote chỉ để lưu Git |
+| `sql/rollback-catalog-meta.sql` | SQL rollback cho migration `0024_catalog_meta.sql` (tham chiếu từ [AI-LOG-M0.md](../docs/AI-LOG-M0.md)) |
+| `archive/` | 25 script smoke/benchmark một lần không còn tham chiếu ở `package.json`, CI, test hay tài liệu hiện hành (22 `smoke-*-production.mjs` + `benchmark-ai-hybrid-cold.ts`, `benchmark-ai-models.ts`, `summarize-ai-model-benchmark.mjs`); giữ lại để tham khảo lịch sử |
 
 Các file `.ts` không có chung một runner trong `package.json`; dùng lệnh đã ghi trong tài liệu của tính năng và kiểm imports/env trước khi chạy. Không suy ra rằng mọi script chạy được bằng cùng một lệnh `node`.
 

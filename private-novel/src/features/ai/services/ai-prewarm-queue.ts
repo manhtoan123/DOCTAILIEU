@@ -53,6 +53,13 @@ export interface AiPrewarmQueueOptions<TChapter extends AiPrewarmChapterItem, TR
   onFirstProgress?: (progress: AiPartsProgress) => void;
   onFirstReady?: (chapter: TChapter, key: string, result: TResult) => void;
   onFirstError?: (error: unknown, key?: string) => void;
+  onTarget?: (offset: number, chapter: TChapter, key: string) => void;
+  onItemStopped?: (offset: number, key: string) => void;
+  onItemModel?: (offset: number, key: string, model: string) => void;
+  onItemProgress?: (offset: number, key: string, progress: AiPartsProgress) => void;
+  onItemReady?: (offset: number, chapter: TChapter, key: string, result: TResult) => void;
+  onItemRetry?: (offset: number, key: string, error: unknown, delayMs: number) => void;
+  onItemError?: (offset: number, key: string | undefined, error: unknown) => void;
   onQueueChange?: (status: AiPrewarmQueueStatus) => void;
   onRetainedChange?: (keys: string[]) => void;
 }
@@ -116,10 +123,12 @@ export async function runAiPrewarmQueue<
 
       targetKey = options.computeKey(chapter);
       if (isStopped(targetKey)) {
+        options.onItemStopped?.(offset, targetKey);
         if (isFirst) options.onFirstStopped?.(targetKey);
         break;
       }
 
+      options.onTarget?.(offset, chapter, targetKey);
       if (isFirst) options.onFirstTarget?.(chapter, targetKey);
       retainWith(targetKey);
 
@@ -140,17 +149,20 @@ export async function runAiPrewarmQueue<
             onModel: model => {
               if (!alive()) return;
               lastModel = model;
+              options.onItemModel?.(offset, targetKey!, model);
               if (isFirst) options.onFirstModel?.(model);
               options.onQueueChange?.({ readyCount, totalCount, activeOffset: offset, activeModel: model });
             },
             onProgress: progress => {
               if (!alive()) return;
+              options.onItemProgress?.(offset, targetKey!, progress);
               if (isFirst) options.onFirstProgress?.(progress);
             },
           }, { offset, readyCount, totalCount, attempt, renewBudget });
 
           if (!alive() || isStopped(targetKey)) return;
           readyCount++;
+          options.onItemReady?.(offset, chapter, targetKey, result);
           if (isFirst) options.onFirstReady?.(chapter, targetKey, result);
           options.onQueueChange?.({
             readyCount,
@@ -161,21 +173,25 @@ export async function runAiPrewarmQueue<
         } catch (error) {
           if (!alive()) return;
           if (isStopped(targetKey)) {
+            options.onItemStopped?.(offset, targetKey);
             if (isFirst) options.onFirstStopped?.(targetKey);
             return;
           }
           if (isFirst) {
+            options.onItemError?.(offset, targetKey, error);
             options.onFirstError?.(error, targetKey);
             return;
           }
           const plan = options.retryPlan?.(error, attempt, targetKey);
           if (!plan) {
             // Keep N+1 ready; stop advancing further lookahead on non-recoverable background error.
+            options.onItemError?.(offset, targetKey, error);
             options.onQueueChange?.({ readyCount, totalCount });
             return;
           }
           attempt++;
           renewBudget = plan.renewBudget;
+          options.onItemRetry?.(offset, targetKey, error, plan.delay);
           options.onQueueChange?.({
             readyCount,
             totalCount,
@@ -189,6 +205,7 @@ export async function runAiPrewarmQueue<
       }
     } catch (error) {
       if (!alive()) return;
+      options.onItemError?.(offset, targetKey, error);
       if (isFirst) {
         options.onFirstError?.(error, targetKey);
       } else {

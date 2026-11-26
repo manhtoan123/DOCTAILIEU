@@ -1,10 +1,10 @@
 // User-authorized comparison of ONE selected chapter. No keys, cloud writes or fallback.
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {AiReadingSession,AI_DEFAULTS} from '../src/features/ai/services/ai-reading';
-import {AiTranslateClientError,filterNamesForText} from '../src/features/ai/services/ai-translate';
-import {AI_MODELS} from '../src/features/ai/types/ai-models';
-import {splitAiText} from '../src/features/ai/services/ai-parts';
+import {AiReadingSession,AI_DEFAULTS} from '../../src/features/ai/services/ai-reading';
+import {AiTranslateClientError,filterNamesForText} from '../../src/features/ai/services/ai-translate';
+import {AI_MODELS} from '../../src/features/ai/types/ai-models';
+import {splitAiText} from '../../src/features/ai/services/ai-parts';
 const origin='https://thu-phong-private.pages.dev',dir='.dsh-tmp/model-benchmark';
 const extra=['gemini-2.5-pro','gemini-2.5-flash-lite','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-4-argon'];
 const models=[...AI_MODELS.map(m=>m.id),...extra];

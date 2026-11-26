@@ -1,12 +1,14 @@
 export type NamePair={key:string;value:string};
 /** `$` is the Name-list marker, not part of a newly stored source key. */
-export const canonicalNameKey=(key:string)=>key.trim().replace(/^\$+/,'').trim();
+export const canonicalNameKey=(key:string)=>key.trim().replace(/^[\$@]+/,'').trim();
 export const displayNameKey=(key:string)=>'$'+canonicalNameKey(key);
 export const formatNameEntry=(key:string,value:string)=>`${displayNameKey(key)}=${value}`;
+const NAME_CONTROL_RE=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 export function parseNameEntry(line:string):[string,string]|null{
  const text=line.replace(/^\uFEFF/,'').trim(),at=text.indexOf('=');
  if(at<1)return null;
- const key=canonicalNameKey(text.slice(0,at));return key&&!key.startsWith('#')?[key,text.slice(at+1).trim()]:null;
+ const key=canonicalNameKey(text.slice(0,at)),val=text.slice(at+1).trim();
+ return key&&!key.startsWith('#')&&!NAME_CONTROL_RE.test(key)&&!NAME_CONTROL_RE.test(val)?[key,val]:null;
 }
 export function formatNameList(rows:readonly NamePair[]){
  return [...rows].sort((a,b)=>canonicalNameKey(b.key).length-canonicalNameKey(a.key).length||canonicalNameKey(a.key).localeCompare(canonicalNameKey(b.key))).map(row=>formatNameEntry(row.key,row.value)).join('\n');

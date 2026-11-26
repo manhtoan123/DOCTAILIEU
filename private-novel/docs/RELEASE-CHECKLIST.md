@@ -1,6 +1,6 @@
 # Release gates hiện hành — chưa phát hành
 05/10/2026. R0 đọc/Convert, chưa bắt buộc TTS; R1 thêm auth/private deploy.
-Bằng chứng: VALIDATION-2026-10-05.md; lịch sử: HANDOFF-LOG.md.
+Bằng chứng: archive/VALIDATION-2026-10-05.md; lịch sử: HANDOFF-LOG.md.
 
 | Gate | Trạng thái |
 |---|---|

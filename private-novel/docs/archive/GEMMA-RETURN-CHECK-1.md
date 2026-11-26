@@ -2,7 +2,7 @@
 
 Phạm vi: chẩn đoán `gemma-4-26b-a4b-it` trên production hiện hành; không đổi cấu hình, bản dịch hoặc tiến trình của người dùng. Không sửa/deploy runtime trong lượt này.
 
-Đây là báo cáo baseline trước khi sửa. Theo yêu cầu tiếp theo của người dùng, streaming đã được triển khai và nghiệm thu trong [AI-ACTIVITY-STREAM-1](AI-ACTIVITY-STREAM-1.md); nhận định “chưa sửa/deploy” phía trên chỉ áp dụng lượt chẩn đoán ban đầu.
+Đây là báo cáo baseline trước khi sửa. Theo yêu cầu tiếp theo của người dùng, streaming đã được triển khai và nghiệm thu trong [AI-ACTIVITY-STREAM-1](../AI-ACTIVITY-STREAM-1.md); nhận định “chưa sửa/deploy” phía trên chỉ áp dụng lượt chẩn đoán ban đầu.
 
 ## Bằng chứng
 

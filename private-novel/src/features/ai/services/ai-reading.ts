@@ -66,6 +66,20 @@ export class AiReadingSession {
   private hybridMemory=new Map<string,HybridMemory>();
   constructor(private translate:AiReadingTranslate=aiTranslate,private persisted?:AiReadingCache,private onQuota?:(delay:number,pause:boolean)=>void,private observeMetrics=true,sharedRecovery?:AiRecovery,private sharedControl?:AiPartsControl,private planOutput=true){if(sharedRecovery)this.recovery=sharedRecovery;}
   retain(keys:string[]){this.resultFacts.retain(keys);const keep=new Set(keys);if(this.polishRun&&!keep.has(this.polishRun.key))this.polishRun=undefined;for(const [key,job] of this.pending)if(!keep.has(key)){this.clearPreview(key);job.handoff.close();job.controller.abort();this.pending.delete(key);}for(const map of [this.cache,this.parts,this.partPlans,this.progress,this.listeners,this.budgets,this.hybridMemory])for(const key of map.keys())if(!keep.has(key))map.delete(key);}
+  /** Cancel in-flight jobs not in `keepPendingKeys`, while retaining completed translations/facts/budgets in RAM. */
+  cancelPendingExcept(keepPendingKeys:string[],maxCompleted=16){
+    const keepPending=new Set(keepPendingKeys);
+    if(this.polishRun&&!keepPending.has(this.polishRun.key)&&!this.cache.has(this.polishRun.key))this.polishRun=undefined;
+    for(const [key,job] of this.pending)if(!keepPending.has(key)){this.clearPreview(key);job.handoff.close();job.controller.abort();this.pending.delete(key);this.listeners.delete(key);}
+    for(const map of [this.parts,this.partPlans,this.progress,this.listeners,this.hybridMemory])for(const key of map.keys())if(!keepPending.has(key)&&!this.cache.has(key))map.delete(key);
+    while(this.cache.size>maxCompleted){
+      const oldest=[...this.cache.keys()].find(k=>!keepPending.has(k));
+      if(!oldest)break;
+      this.cache.delete(oldest);this.budgets.delete(oldest);
+    }
+    for(const key of this.budgets.keys())if(!keepPending.has(key)&&!this.cache.has(key))this.budgets.delete(key);
+    this.resultFacts.retain([...this.cache.keys(),...keepPending]);
+  }
   /** Keep a live Convert plan across explicit model changes. Only whole roots
    * can cross that boundary. Child recovery remains tied to its request model. */
   preparePolishRun(source:AiReadingSource,settings:ReadingAiSettings,resume:boolean){

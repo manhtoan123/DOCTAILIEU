@@ -58,7 +58,7 @@ import {paperBackground,readPaperAppearance,savePaperAppearance,type PaperAppear
 import {DisplaySettings,ReaderPanel,ReaderHelp} from './ReaderTools';
 import {isAndroidApp} from '../../../core/runtime-origin';
 import {ReaderParagraphs,ReaderProse,readerTokenBlocks,readerClickedWord} from './ReaderProse';
-import {AiPanel} from '../../ai/components/AiPanel';import {offlinePreloadManager} from '../../ai/services/offline-preload-runner';import {backgroundAiManager} from '../../ai/services/background-ai-manager';
+import {AiPanel,type AiPrewarmChapterView} from '../../ai/components/AiPanel';import {offlinePreloadManager} from '../../ai/services/offline-preload-runner';import {backgroundAiManager} from '../../ai/services/background-ai-manager';
 import {aiModelLabel,aiResultModelLabel} from '../../ai/services/ai-hybrid-prompt';
 import {AiReadingSession,aiReadingKey,AI_DEFAULTS,aiBookSettingsKey,queueAiSettings,type ReadingAiSettings,type AiReadingSource} from '../../ai/services/ai-reading';
 import {runAiPrewarmQueue,normalizePrewarmCount,DEFAULT_PREWARM_CHAPTER_COUNT,type PrewarmChapterCount,type AiPrewarmQueueStatus} from '../../ai/services/ai-prewarm-queue';
@@ -75,6 +75,7 @@ import {readTtsCursor,writeTtsCursor,clearTtsCursor,matchingTtsCursor,ttsHash,ty
 // previous reader finish before the next reader hydrates or persists changes.
 const queueReaderSettings=<T,>(operation:()=>PromiseLike<T>)=>queueAiSettings('reader',operation);
 type ForegroundAiAttempt={key:string;promise?:Promise<AiTranslateClientResponse>;onModel:(model:string)=>void;onProgress:(progress:AiPartsProgress)=>void;errorHandled?:boolean};
+type PrewarmSlotRuntime={key?:string;status:'idle'|'loading'|'ready'|'retrying'|'error'|'stopped';model?:string;progress?:AiPartsProgress;division?:AiTranslateClientResponse['division'];error?:string;errorCode?:string;retryAt?:number};
 export default function Reader({bookId,initialChapterId,backLabel='← Tủ sách',backHref='/',onBack,onBookInfo,onAiSettings,onChapterChange,notify}:{bookId:string;initialChapterId?:string;backLabel?:string;backHref?:string;onBack:()=>void;onBookInfo:()=>void;onAiSettings?:()=>void;onChapterChange?:(id:string,chapterNumber?:number)=>void;notify:(s:string)=>void}){
   const book=useLiveQuery(()=>db.books.get(bookId),[bookId]);
   const list=useLiveQuery(async()=>{const hidden=new Set((await db.books.get(bookId))?.hiddenChapterIds??[]);const items:Pick<Chapter,'id'|'title'|'order'|'displayTitle'>[]=[];await db.chapters.where('bookId').equals(bookId).each(c=>{if(hidden.has(c.id))return;items.push({id:c.id,title:c.title,order:c.order,displayTitle:c.displayTitle});});return items.sort((a,b)=>a.order-b.order);},[bookId]);
@@ -93,6 +94,13 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const [paper,setPaper]=useState(readPaperAppearance);
   const changePaper=(next:PaperAppearance)=>{setPaper(next);savePaperAppearance(next);};
   const [settings,setSettingsState]=useState<ReaderSettings>(defaults);const[tool,setTool]=useState<''|'settings'|'speech'|'help'|'ai'>('');const[focusMode,setFocusMode]=useState(false);const[toc,setToc]=useState(false);const[tocFilter,setTocFilter]=useState('');const[tocPage,setTocPage]=useState(0);
+  const [chromeToggleCount,setChromeToggleCount]=useState(0);
+  const [ttsSleepMode,setTtsSleepMode]=useState<0|15|30|60|-1>(0);
+  const [ttsSleepDeadline,setTtsSleepDeadline]=useState<number|null>(null);
+  const chooseTtsSleep=(modeValue:0|15|30|60|-1)=>{
+    setTtsSleepMode(modeValue);
+    setTtsSleepDeadline(modeValue>0?Date.now()+modeValue*60000:null);
+  };
   const [keepScreenAwake,setKeepScreenAwake]=useState(()=>isAndroidApp&&localStorage.getItem('android-reader-keep-awake')==='1');
   useEffect(()=>{
     if(!isAndroidApp||!keepScreenAwake)return;
@@ -119,6 +127,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   useEffect(()=>{if(!settingsHydrated||!observedReaderSettings)return;const next={...defaults,...observedReaderSettings.value as ReaderSettings};if(JSON.stringify(next)!==JSON.stringify(settingsValue.current)){captureAnchor();settingsEdited.current=false;settingsValue.current=next;setSettingsState(next);}},[observedReaderSettings,settingsHydrated]);
   // Cursor restore may only choose the mode while the reader has not been touched.
   const modeTouched=useRef(false);
+  const [progressLoadedBook,setProgressLoadedBook]=useState('');
   const resumedReading=useRef<{chapterId:string;mode:'raw'|'ai'}|undefined>(undefined);
   const [aiActiveModel,setAiActiveModel]=useState('');
   const [aiModelNotice,setAiModelNotice]=useState<{key:string;text:string}>();
@@ -152,6 +161,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   useEffect(()=>{if(!aiLoaded||!savedAiSettings)return;const next=savedAiSettings.settings;if(JSON.stringify(aiSettings)!==JSON.stringify(next)){if(mode==='ai')setSavedPromptSession({chapterId,retry:aiRetry,settings:requestAiSettings});setAiSettings(next);}},[aiLoaded,savedAiSettings,aiSettings,mode,chapterId,aiRetry,requestAiSettings]);
   const [preloadAi,setPreloadAi]=useState(true);const [preloadAiCount,setPreloadAiCount]=useState<PrewarmChapterCount>(DEFAULT_PREWARM_CHAPTER_COUNT);const [aiBufferTier,setAiBufferTier]=useState<AiBufferTierConfig>(DEFAULT_AI_BUFFER_TIER);const [prewarmQueue,setPrewarmQueue]=useState<{key:string;status:AiPrewarmQueueStatus}>();const lookaheadKeys=useRef<string[]>([]);const [preloadError,setPreloadError]=useState('');
   const [nextAiState,setNextAiState]=useState<{key:string;status:'idle'|'loading'|'ready'|'error';execution?:AiTranslateClientResponse['execution'];division?:AiTranslateClientResponse['division']}>({key:'',status:'idle'});
+  const [prewarmSlots,setPrewarmSlots]=useState<{owner:string;items:Record<number,PrewarmSlotRuntime>}>({owner:'',items:{}});
   const [convertAiNext,setConvertAiNext]=useState<{bookId:string;chapterId:string;nextId:string}>();
   const convertPrewarm=useRef<{context:string;key:string;source:AiReadingSource}|undefined>(undefined);
   const foregroundPrewarm=useRef<{context:string;key:string;source:AiReadingSource}|undefined>(undefined);
@@ -161,7 +171,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const aiSession=useRef<AiReadingSession|null>(null);if(!aiSession.current)aiSession.current=backgroundAiManager.getReaderSessions().aiSession;
   useEffect(()=>{let alive=true;void queueAiSettings(aiBookSettingsKey(bookId),()=>readReaderAiPreferences(bookId)).then(row=>{if(alive){setAiSettings(row.settings);setAiLoadError('');setAiLoaded(true);}}).catch(e=>{if(alive)setAiLoadError('Không đọc được prompt: '+errorText(e));});return()=>{alive=false;backgroundAiManager.onReaderLeave();};},[bookId,aiHydrateRetry]);
   const readerOptions=useLiveQuery(()=>db.settings.get('reader-options'),[]);
-  useEffect(()=>{if(readerOptions){const value=readerOptions.value as {autoNext?:boolean;preloadAi?:boolean;preloadAiCount?:unknown;aiBufferTier?:unknown};if(typeof value.autoNext==='boolean')setAutoNext(value.autoNext);if(typeof value.preloadAi==='boolean')setPreloadAi(value.preloadAi);setPreloadAiCount(normalizePrewarmCount(value.preloadAiCount));setAiBufferTier(normalizeAiBufferTier(value.aiBufferTier));}},[readerOptions]);
+  useEffect(()=>{if(readerOptions){const value=readerOptions.value as {autoNext?:boolean;preloadAi?:boolean;preloadAiCount?:unknown;aiBufferTier?:unknown};if(typeof value.autoNext==='boolean')setAutoNext(value.autoNext);if(typeof value.preloadAi==='boolean')setPreloadAi(value.preloadAi);setPreloadAiCount(normalizePrewarmCount(value.preloadAiCount));const nextTier=normalizeAiBufferTier(value.aiBufferTier);setAiBufferTier(old=>old.enabled===nextTier.enabled&&old.high===nextTier.high&&old.mid===nextTier.mid&&old.fast===nextTier.fast?old:nextTier);}},[readerOptions]);
   const changeReaderOptions=(patch:Partial<{autoNext:boolean;preloadAi:boolean}>)=>{if(patch.autoNext!==undefined)setAutoNext(patch.autoNext);if(patch.preloadAi!==undefined)setPreloadAi(patch.preloadAi);void queueAiSettings('reader-options',async()=>{const old=(await db.settings.get('reader-options'))?.value as object|undefined;await db.settings.put({key:'reader-options',value:{autoNext:true,preloadAi:true,...old,...patch}});}).catch(e=>notify(errorText(e)));};
   const[snapshot,setSnapshot]=useState<{id:string;revision:number;text:string;signature:string;tokens:Token[];backend:typeof backend}>();
   const[conversionError,setConversionError]=useState('');const[converting,setConverting]=useState(false);const[tempWordEdits,setTempWordEdits]=useState<{chapterId:string;revision:number;sourceStart:number;sourceEnd:number;value:string}[]>([]);const[ttsTextOverride,setTtsTextOverride]=useState('');const[ttsEditor,setTtsEditor]=useState(false);const[ttsDraft,setTtsDraft]=useState<string[]>([]);
@@ -246,7 +256,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     return()=>{alive=false;settingsAlive.current=false;};
   },[]);
   useEffect(()=>{if(settingsHydrated&&settingsEdited.current)persistSettings(settings);},[settings,settingsHydrated,persistSettings]);
-  useEffect(()=>{if(list&&!list.length){stopReading();setChapterId('');return;}let alive=true;void db.progress.get(bookId).then(p=>{if(alive&&list?.length){const targetId=list.some(c=>c.id===initialChapterId)?initialChapterId!:(p?.reading||p?.mode==='ai')&&list.some(c=>c.id===p?.chapterId)?p!.chapterId:list.some(c=>c.id===restoredCursor.current?.chapterId)?restoredCursor.current!.chapterId:list.some(c=>c.id===p?.chapterId)?p!.chapterId:list[0].id;const openBgAi=backgroundAiManager.shouldOpenInAiMode(bookId,targetId);if(openBgAi)resumedReading.current={chapterId:targetId,mode:'ai'};else if(p?.reading&&list.some(c=>c.id===p.chapterId)&&(!initialChapterId||initialChapterId===p.chapterId))resumedReading.current={chapterId:p.chapterId,mode:p.mode==='ai'?'ai':'raw'};if(!modeTouched.current&&(openBgAi||((!initialChapterId||initialChapterId===p?.chapterId)&&p?.mode==='ai'&&list.some(c=>c.id===p.chapterId))))setMode('ai');else if(!modeTouched.current&&resumedReading.current?.mode!=='ai')setMode(settingsValue.current.defaultMode||'raw');setChapterId(old=>list.some(c=>c.id===old)?old:targetId);}}).catch(e=>{if(alive)notify(errorText(e));});return()=>{alive=false;};},[bookId,list,initialChapterId,notify]);
+  useEffect(()=>{if(list&&!list.length){stopReading();setChapterId('');setProgressLoadedBook(bookId);return;}let alive=true;void db.progress.get(bookId).then(p=>{if(alive&&list?.length){const targetId=list.some(c=>c.id===initialChapterId)?initialChapterId!:(p?.reading||p?.mode==='ai')&&list.some(c=>c.id===p?.chapterId)?p!.chapterId:list.some(c=>c.id===restoredCursor.current?.chapterId)?restoredCursor.current!.chapterId:list.some(c=>c.id===p?.chapterId)?p!.chapterId:list[0].id;const openBgAi=backgroundAiManager.shouldOpenInAiMode(bookId,targetId);if(openBgAi)resumedReading.current={chapterId:targetId,mode:'ai'};else if(p?.reading&&list.some(c=>c.id===p.chapterId)&&(!initialChapterId||initialChapterId===p.chapterId))resumedReading.current={chapterId:p.chapterId,mode:p.mode==='ai'?'ai':'raw'};if(!modeTouched.current&&(openBgAi||((!initialChapterId||initialChapterId===p?.chapterId)&&p?.mode==='ai'&&list.some(c=>c.id===p.chapterId))))setMode('ai');else if(!modeTouched.current&&resumedReading.current?.mode!=='ai')setMode(settingsValue.current.defaultMode||'raw');setChapterId(old=>list.some(c=>c.id===old)?old:targetId);}}).catch(e=>{if(alive)notify(errorText(e));}).finally(()=>{if(alive&&list?.length)setProgressLoadedBook(bookId);});return()=>{alive=false;};},[bookId,list,initialChapterId,notify]);
   useEffect(()=>{readerAlive.current=true;return()=>{readerAlive.current=false;cancelScheduledSpeech();lookupReqId.current++;selection.current=undefined;checkpointRef.current();playerRef.current?.stop();};},[]);
   useEffect(()=>{closeSelection();},[chapterId,chapter?.revision,mode]);
   const previousSource=useRef<{id:string;revision:number;text:string}|undefined>(undefined);
@@ -293,13 +303,35 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const foregroundPrewarmContext=JSON.stringify([aiKey,nextListedId,nextRequestAiSettings]);
   useEffect(()=>{setConvertAiNext(old=>old&&(old.bookId!==bookId||old.chapterId!==chapterId)?undefined:old);},[bookId,chapterId]);useEffect(()=>backgroundAiManager.onChapterStopped(key=>{aiStoppedTargets.current.add(key);if(key===aiKey){setAiError('Đã dừng dịch. Các phần đã hoàn thành sẽ được dùng khi thử lại.');}}),[aiKey]);
   const aiReady=!!aiKey&&aiText?.key===aiKey;
-  const modelLookupKey=JSON.stringify([aiKey,nextListedId,nextRequestAiSettings]);
-  const [modelCache,setModelCache]=useState<{key:string;current?:string;next?:string;currentDivision?:AiTranslateClientResponse['division'];nextDivision?:AiTranslateClientResponse['division'];currentExecution?:AiTranslateClientResponse['execution'];nextExecution?:AiTranslateClientResponse['execution']}>();
+  const upcomingChapters=useMemo(()=>{
+    if(!list?.length)return [];
+    if(backgroundAi){
+      const startIdx=list.findIndex(c=>c.id===convertAiNext!.nextId);
+      return startIdx>=0?list.slice(startIdx,startIdx+preloadAiCount):[];
+    }
+    const idx=list.findIndex(c=>c.id===chapterId);
+    return idx>=0?list.slice(idx+1,idx+1+preloadAiCount):[];
+  },[list,backgroundAi,convertAiNext,chapterId,preloadAiCount]);
+  const upcomingListedIds=useMemo(()=>upcomingChapters.map(c=>c.id),[upcomingChapters]);
+  const modelLookupKey=JSON.stringify([aiKey,upcomingListedIds,nextRequestAiSettings]);
+  const [modelCache,setModelCache]=useState<{key:string;current?:string;next?:string;currentDivision?:AiTranslateClientResponse['division'];nextDivision?:AiTranslateClientResponse['division'];currentExecution?:AiTranslateClientResponse['execution'];nextExecution?:AiTranslateClientResponse['execution'];upcoming?:Record<number,{model:string;division?:AiTranslateClientResponse['division'];key:string}>}>();
   useEffect(()=>{
     if(tool!=='ai'||!currentAiSource||!aiLoaded||liveAiNames===undefined)return;const stop=new AbortController();let alive=true;setModelCache({key:modelLookupKey});const timer=setTimeout(()=>stop.abort(),2000);
-    const read=async(source:AiReadingSource,epub:boolean,settings:ReadingAiSettings,target:'current'|'next')=>{const hit=await readCompletedAiReadingCache(source,epub?epubAiStorageSettings(settings):settings,nameSnapshots.current.peek(source,settings,liveAiNames??[]),stop.signal);if(alive&&!stop.signal.aborted&&hit)setModelCache(old=>({...old,key:modelLookupKey,[target]:aiResultModelLabel(hit),[target+'Division']:aiResultFacts(hit).division,[target+'Execution']:hit.execution}));};
-    const next=nextListedId?activeChapter(bookId,nextListedId).then(c=>c?.bookId===bookId?read({bookId,id:c.id,revision:c.revision,text:c.text},!!c.epub,nextRequestAiSettings,'next'):undefined):Promise.resolve();
-    void Promise.allSettled([read(currentAiSource,!!chapter?.epub,requestAiSettings,'current'),next]).finally(()=>clearTimeout(timer));
+    const readCurrent=async()=>{const hit=await readCompletedAiReadingCache(currentAiSource,chapter?.epub?epubAiStorageSettings(requestAiSettings):requestAiSettings,nameSnapshots.current.peek(currentAiSource,requestAiSettings,liveAiNames??[]),stop.signal);if(alive&&!stop.signal.aborted&&hit)setModelCache(old=>({...old,key:modelLookupKey,current:aiResultModelLabel(hit),currentDivision:aiResultFacts(hit).division,currentExecution:hit.execution}));};
+    const readUpcoming=upcomingListedIds.map((id,offset)=>activeChapter(bookId,id).then(async c=>{
+      if(!c||c.bookId!==bookId||!alive||stop.signal.aborted)return;
+      const source={bookId,id:c.id,revision:c.revision,text:c.text};
+      const peekedNames=nameSnapshots.current.peek(source,nextRequestAiSettings,liveAiNames??[]);
+      const key=aiReadingKey(source,nextRequestAiSettings,peekedNames);
+      const sessionForChapter=c.epub?epubSession.current:aiSession.current;
+      const ramHit=sessionForChapter?.get(key);
+      const hit=ramHit??await readCompletedAiReadingCache(source,c.epub?epubAiStorageSettings(nextRequestAiSettings):nextRequestAiSettings,peekedNames,stop.signal);
+      if(!alive||stop.signal.aborted||!hit)return;
+      const division=sessionForChapter?.facts(key)?.division??aiResultFacts(hit).division;
+      const model=aiResultModelLabel(hit);
+      setModelCache(old=>({...old,key:modelLookupKey,...(offset===0?{next:model,nextDivision:division,nextExecution:hit.execution}:{}),upcoming:{...old?.upcoming,[offset]:{model,division,key}}}));
+    }));
+    void Promise.allSettled([readCurrent(),...readUpcoming]).finally(()=>clearTimeout(timer));
     return()=>{alive=false;clearTimeout(timer);stop.abort();};
   },[tool,modelLookupKey,aiLoaded,liveAiNames===undefined]);
   const aiPreview=aiParts?.key===aiKey?aiParts.state:undefined;
@@ -325,12 +357,16 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   },[mode,backgroundAi,backgroundContext,foregroundPrewarmContext,nextRequestAiSettings,names]);
   useEffect(()=>{retranslateBackupRef.current=undefined;forceRetranslateRef.current=0;},[chapterId,chapter?.revision]);
   useEffect(()=>{
+    if(mode==='ai'||backgroundAi||!chapterId)return;
+    if(progressLoadedBook===bookId||modeTouched.current)backgroundAiManager.onReaderNonAiMode(bookId,chapterId);
+  },[mode,backgroundAi,bookId,chapterId,progressLoadedBook]);
+  useEffect(()=>{
     const attemptKey=JSON.stringify([aiKey,aiRetry,aiRetranslateNonce]);
     const continuing=mode==='ai'&&foregroundAttempt.current?.key===attemptKey;
     const nextGeneration=aiNextStopGeneration.current;
     let alive=true;const prewarmAbort=new AbortController();if(!continuing){setAiError('');setAiFailureCode('');setAiFailureId('');setAiHistory([]);setAiActiveModel('');setAiParts(undefined);}setPreloadError('');setAiPreloadCode('');setNextAiState({key:aiKey,status:'idle'});
     if(mode!=='ai')foregroundAttempt.current=undefined;
-    if(mode!=='ai'&&!backgroundAi){backgroundAiManager.onReaderNonAiMode(bookId,chapterId);return;}if(!currentAiSource)return; /* Keep pending prewarm through the live chapter lookup gap. */if(!aiLoaded||liveAiNames===undefined)return;
+    if(mode!=='ai'&&!backgroundAi)return;if(!currentAiSource)return; /* Keep pending prewarm through the live chapter lookup gap. */if(!aiLoaded||liveAiNames===undefined)return;
     const session=chapter?.epub?epubSession.current!:aiSession.current!,source=currentAiSource;let requestedNextKey:string|undefined;
     const failed=(e:unknown,isPrewarm:boolean)=>{
       const error=e as {name?:string;code?:string;requestId?:string};
@@ -353,7 +389,16 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
       return listModels.length?listModels:undefined;
     };
     const runPrewarm=(upcomingIds:string[],isConvertBg:boolean)=>{
+      setPrewarmSlots({owner:aiKey,items:{}});
       if(!upcomingIds.length){setPrewarmQueue({key:aiKey,status:{readyCount:0,totalCount:0}});return Promise.resolve();}
+      const patchPrewarmSlot=(offset:number,patch:Partial<PrewarmSlotRuntime>)=>{
+        if(!alive)return;
+        setPrewarmSlots(old=>{
+          const items=old.owner===aiKey?old.items:{};
+          const prev=items[offset]??{status:'idle' as const};
+          return {owner:aiKey,items:{...items,[offset]:{...prev,...patch}}};
+        });
+      };
       setNextAiState({key:aiKey,status:'loading'});setAiNextProgress(undefined);setAiNextModel('');setAiNextHistory([]);setAiPreloadId('');
       const prewarmRef=isConvertBg?convertPrewarm:foregroundPrewarm;
       const prewarmCtx=isConvertBg?backgroundContext:foregroundPrewarmContext;
@@ -368,6 +413,13 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
         computeKey:next=>{const nextSource={bookId,id:next.id,revision:next.revision,text:next.text};const nextNames=nameSnapshots.current.get(nextSource,nextRequestAiSettings,aiNamesSnapshot.current.names);return aiReadingKey(nextSource,nextRequestAiSettings,nextNames);},
         retain:keys=>{aiSession.current!.retain(keys);epubSession.current!.retain(keys);},
         onRetainedChange:keys=>{lookaheadKeys.current=keys.filter(k=>k!==aiKey);},
+        onTarget:(offset,_ch,key)=>patchPrewarmSlot(offset,{key,status:'loading',error:undefined,errorCode:undefined,retryAt:undefined}),
+        onItemStopped:(offset,key)=>patchPrewarmSlot(offset,{key,status:'stopped',retryAt:undefined}),
+        onItemModel:(offset,key,model)=>patchPrewarmSlot(offset,{key,model:aiModelLabel(model),status:'loading',retryAt:undefined}),
+        onItemProgress:(offset,key,progress)=>patchPrewarmSlot(offset,{key,progress,division:progress.division,status:'loading'}),
+        onItemReady:(offset,ch,key,result)=>patchPrewarmSlot(offset,{key,status:'ready',model:aiResultModelLabel(result),division:(ch.epub?epubSession.current:aiSession.current)?.facts(key)?.division??result.division,progress:undefined,error:undefined,errorCode:undefined,retryAt:undefined}),
+        onItemRetry:(offset,key,error,delayMs)=>patchPrewarmSlot(offset,{key,status:'retrying',error:errorText(error),errorCode:(error as {code?:string})?.code??'',retryAt:Date.now()+delayMs}),
+        onItemError:(offset,key,error)=>patchPrewarmSlot(offset,{...(key?{key}:{}),status:'error',error:errorText(error),errorCode:(error as {code?:string})?.code??'',retryAt:undefined}),
         onFirstTarget:(next,nextKey)=>{requestedNextKey=nextKey;prewarmRef.current={context:prewarmCtx,key:nextKey,source:{bookId,id:next.id,revision:next.revision,text:next.text}};},
         onFirstStopped:()=>{setPreloadError('Đã dừng dịch sẵn. Nhấn tiếp tục khi muốn dịch phần còn thiếu.');setNextAiState({key:aiKey,status:'error'});},
         requestChapter:async(next,nextKey,{onModel,onProgress},ctx)=>{
@@ -712,19 +764,32 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     if(!identity){playerRef.current!.start(speechText,option as TikTokVoice,{rate:settings.ttsRate,pitch:settings.ttsPitch,flex:1},saved?{...saved,grouping:saved.grouping??'natural'}:undefined);return;}
     const cursor:TtsCursor={version:1,...identity,voiceId:option.id,rate:settings.ttsRate,offset:saved?.offset??0,audioTime:saved?.audioTime??0,grouping:saved?saved.grouping??(settings.ttsFlex>0?'natural':'sentence'):'natural',updatedAt:Date.now()};activeCursor.current=cursor;lastCheckpoint.current=`${cursor.offset}:${cursor.audioTime}`;playerRef.current!.start(speechText,option as TikTokVoice,{rate:settings.ttsRate,pitch:settings.ttsPitch,flex:1},saved?{...saved,grouping:cursor.grouping}:undefined);
   }
+  useEffect(()=>{
+    if(!ttsSleepDeadline)return;
+    const ms=Math.max(0,ttsSleepDeadline-Date.now());
+    const timer=setTimeout(()=>{
+      stopReading();
+      setTtsSleepMode(0);
+      setTtsSleepDeadline(null);
+      notify('Đã dừng đọc theo hẹn giờ.');
+    },ms);
+    return()=>clearTimeout(timer);
+  },[ttsSleepDeadline,notify]);
   endedRef.current=()=>{
     const available=mode==='convert'&&polishedText!==undefined&&listeningSource.current?.owner!==cursorOwner?(listeningSource.current?.text??speechText):mode!=='ai'?speechText:(ttsTextOverride?speechText:((aiReady?aiConversion?.text??aiText?.text??'':aiPreview?.text??'')||speechText));
     const started=listeningSource.current;
-    const action=aiSpeechEndAction({aiReady:mode!=='ai'?true:aiReady,availableLength:available.length,availableText:available,...(mode==='ai'&&!ttsTextOverride&&started?.owner===cursorOwner?{previousText:started.text}:{}),spokenEnd:lastSpokenEnd.current,autoNext,hasNext:!!list?.[currentIndex+1]});
+    const action=aiSpeechEndAction({aiReady:mode!=='ai'?true:aiReady,availableLength:available.length,availableText:available,...(mode==='ai'&&!ttsTextOverride&&started?.owner===cursorOwner?{previousText:started.text}:{}),spokenEnd:lastSpokenEnd.current,autoNext:ttsSleepMode===-1?false:autoNext,hasNext:!!list?.[currentIndex+1]});
     partialEnded.current=false;setPartialWait(false);
     if(action.action==='advance'){changeChapter(list![currentIndex+1].id,true);return;}
     if(action.action==='continue'){
       if(startedPartial.current){scheduleTtsContinuation(action.from);return;}
+      if(ttsSleepMode===-1){setTtsSleepMode(0);notify('Đã dừng đọc khi hết chương.');return;}
       // A full-chapter playback already covered its own list; preserve the old end behaviour.
       if(autoNext&&list?.[currentIndex+1])changeChapter(list[currentIndex+1].id,true);
       return;
     }
-    if(mode==='ai'&&partialListen.current&&!aiReady){partialEnded.current=true;setPartialWait(true);}
+    if(mode==='ai'&&partialListen.current&&!aiReady){partialEnded.current=true;setPartialWait(true);return;}
+    if(ttsSleepMode===-1){setTtsSleepMode(0);notify('Đã dừng đọc khi hết chương.');}
   };
   useEffect(()=>{
     if(!partialEnded.current||mode!=='ai'||!partialListen.current)return;
@@ -914,12 +979,59 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
   const nextOwned=nextAiState.key===aiKey;
   const currentWorkId=(chapter?.epub?epubSession.current:aiSession.current)?.workId(aiKey);
   const nextAttemptKey=nextOwned?(backgroundAi?convertPrewarm.current:foregroundPrewarm.current)?.key:undefined;
-  const nextWorkId=nextAttemptKey?(epubSession.current?.workId(nextAttemptKey)??aiSession.current?.workId(nextAttemptKey)):undefined;
+  const nextSlotKey=nextAttemptKey??(prewarmSlots.owner===aiKey?prewarmSlots.items[0]?.key:undefined)??cachedModels?.upcoming?.[0]?.key;
+  const nextWorkId=nextSlotKey?(epubSession.current?.workId(nextSlotKey)??aiSession.current?.workId(nextSlotKey)):undefined;
   const currentAiView=aiChapterView({workId:currentWorkId,model:aiReady?aiText.modelsSummary:cachedModels?.current||(mode==='ai'?aiActiveModel:undefined),facts:aiReady?{division:aiText.division,execution:aiText.execution}:mode==='ai'&&aiPreview?{division:aiPreview.division}:{division:cachedModels?.currentDivision,execution:cachedModels?.currentExecution},progress:mode==='ai'?aiPreview:undefined,complete:aiReady||!!cachedModels?.current,running:mode==='ai'&&!aiReady&&!aiError&&!aiLoadError,stopped:aiStoppedTargets.current.has(aiKey),online:aiOnline,error:aiLoadError||aiError,configuration:aiFailureAction(aiFailureCode),retryAt:!aiRetryIsPrewarm.current?aiRetryAt:undefined,now:Date.now()});
   const nextAiView=aiChapterView({workId:nextWorkId,model:nextOwned&&aiNextModel?aiNextModel:cachedModels?.next,facts:nextOwned&&nextAiState.status==='ready'?{division:nextAiState.division,execution:nextAiState.execution}:nextOwned&&nextAiState.status==='loading'?{division:aiNextProgress?.division}:{division:cachedModels?.nextDivision,execution:cachedModels?.nextExecution},progress:nextOwned?aiNextProgress:undefined,complete:nextOwned&&nextAiState.status==='ready'||!!cachedModels?.next,running:nextOwned&&nextAiStatus==='loading',stopped:nextOwned&&aiPausedNextOwner.current===aiKey,online:aiOnline,error:nextOwned?preloadError:undefined,configuration:nextOwned?aiFailureAction(aiPreloadCode):undefined,retryAt:nextOwned&&aiRetryIsPrewarm.current?aiRetryAt:undefined,now:Date.now(),off:!preloadAi&&!backgroundAi,unavailable:!list?.[currentIndex+1]});
+  const prewarmViews:AiPrewarmChapterView[]=upcomingChapters.map((ch,offset)=>{
+    const label=upcomingChapters.length===1?'Chương sau':`Chương sau (+${offset+1})`;
+    const chapterTitle=ch.displayTitle||ch.title;
+    if(offset===0){
+      const firstRetry=prewarmSlots.owner===aiKey?prewarmSlots.items[0]?.retryAt:undefined;
+      return {offset,label,chapterTitle,view:nextAiView,retryAt:firstRetry??(nextOwned&&aiRetryIsPrewarm.current&&aiRetryAt?aiRetryAt:undefined)};
+    }
+    const slot=prewarmSlots.owner===aiKey?prewarmSlots.items[offset]:undefined;
+    const cached=cachedModels?.upcoming?.[offset];
+    const slotKey=slot?.key??cached?.key;
+    const slotWorkId=slotKey?(epubSession.current?.workId(slotKey)??aiSession.current?.workId(slotKey)):undefined;
+    const ramHit=slotKey?(epubSession.current?.get(slotKey)??aiSession.current?.get(slotKey)):undefined;
+    const ramFacts=slotKey?(epubSession.current?.facts(slotKey)??aiSession.current?.facts(slotKey)):undefined;
+    const view=aiChapterView({
+      workId:slotWorkId,
+      model:slot?.model||(ramHit?aiResultModelLabel(ramHit):undefined)||cached?.model,
+      facts:slot?.status==='ready'?{division:slot.division??ramFacts?.division}:slot?.status==='loading'?{division:slot.progress?.division}:{division:ramFacts?.division??cached?.division},
+      progress:slot?.status==='loading'?slot.progress:undefined,
+      complete:slot?.status==='ready'||!!ramHit||!!cached?.model,
+      running:slot?.status==='loading',
+      stopped:slot?.status==='stopped'||(slotKey?aiStoppedTargets.current.has(slotKey):false),
+      online:aiOnline,
+      error:slot?.status==='retrying'||slot?.status==='error'?slot.error:undefined,
+      configuration:slot?.errorCode?aiFailureAction(slot.errorCode):undefined,
+      retryAt:slot?.status==='retrying'?slot.retryAt:undefined,
+      now:Date.now(),
+      off:!preloadAi&&!backgroundAi,
+    });
+    return {offset,label,chapterTitle,view,retryAt:slot?.status==='retrying'?slot.retryAt:undefined};
+  });
   const activeAiView=panelNext?nextAiView:currentAiView;
   const paperGrain=settings.theme==='sepia'&&!settings.background;
-  return <div data-paper-grain={paperGrain||undefined} className={`reader theme-${settings.theme} ${focusMode?'reader-focus':''}`} style={{'--tts-highlight':settings.highlightColor,...(paperGrain?{'--paper-tone':paperBackground(paper.warmth),'--paper-cover':(100-paper.grain)+'%'}:{}),...(settings.background?{'--paper':settings.background}:{}),...(settings.textColor?{'--ink':settings.textColor}:{})} as CSSProperties}>
+  const bgLower=(settings.background??'').trim().toLowerCase();
+  const canvasPreset=bgLower==='#d5e8d4'?'sage':bgLower==='#000000'?'oled':undefined;
+  const overlayActiveOnDown=useRef(false);
+  function onReaderSurfaceClick(event:React.MouseEvent<HTMLDivElement>){
+    if(window.innerWidth>768)return;
+    if(overlayActiveOnDown.current||tool||namePanel||toc||edit!==null||ttsEditor||selected||pickedText||aiNameExcerpt!==undefined||polishInput||nameDiscovery)return;
+    const start=pointerStart.current;
+    if(start&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>8)return;
+    const sel=window.getSelection();
+    if(sel&&!sel.isCollapsed)return;
+    const target=event.target as Element|null;
+    if(!target)return;
+    if(target.closest('a,button,input,select,textarea,summary,label,details,.word-token,.stv-word-popup,.reader-panel,.reader-text-actions,.dialog,.overlay,.floating-tools,.reader-header,.reader-book-heading,.reader-actions,.chapter-navigation,.reader-status-stack,.epub-frame,.notice,.ai-stream-banner'))return;
+    if(mode!=='raw'&&target.closest('[data-paragraph]'))return;
+    setChromeToggleCount(count=>count+1);
+  }
+  return <div data-paper-grain={paperGrain||undefined} data-canvas-preset={canvasPreset} onPointerDownCapture={()=>{overlayActiveOnDown.current=!!(tool||namePanel||toc||edit!==null||ttsEditor||selected||pickedText||aiNameExcerpt!==undefined||polishInput||nameDiscovery);}} onClick={onReaderSurfaceClick} className={`reader theme-${settings.theme} ${focusMode?'reader-focus':''}`} style={{'--tts-highlight':settings.highlightColor,...(paperGrain?{'--paper-tone':paperBackground(paper.warmth),'--paper-cover':(100-paper.grain)+'%'}:{}),...(settings.background?{'--paper':settings.background}:{}),...(settings.textColor?{'--ink':settings.textColor}:{})} as CSSProperties}>
     <header className="reader-header"><NavigationLink href={backHref} onNavigate={()=>{save(true);onBack();}}>{backLabel}</NavigationLink></header>
     <div className="reader-book-heading"><h1><ConvertedTitle text={book?.title||''} bookId={bookId} displayTitle={book?.displayTitle} skipConvert={mode==='raw'}/></h1><NavigationLink className="chapter-title-menu" href={readerRoutePath({kind:'book',bookId})} aria-label="Mở thông tin và mục lục truyện" onNavigate={()=>{save(true);onBookInfo();}}><ConvertedTitle text={chapter?.title||'Đang mở…'} bookId={bookId} displayTitle={chapter?.displayTitle} skipConvert={mode==='raw'}/></NavigationLink></div>
     <ChapterNavigation bookId={bookId} top previousId={currentIndex>0?list?.[currentIndex-1]?.id:undefined} nextId={list?.[currentIndex+1]?.id} onChapterChange={changeChapter} onOpenToc={openToc}/>
@@ -942,7 +1054,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     <ChapterNavigation bookId={bookId} previousId={currentIndex>0?list?.[currentIndex-1]?.id:undefined} nextId={list?.[currentIndex+1]?.id} onChapterChange={changeChapter} onOpenToc={openToc}/>
     </ReaderProse>
     </div>
-    {tool==='speech'&&<ReaderPanel title="Nghe sách" kind="speech" onClose={()=>setTool('')}><p className="muted">Câu đang đọc được gửi đến {usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut qua máy chủ của thư phòng':'gateway TikTok cộng đồng'}. Có {tiktokVoices.filter(v=>v.available).length} giọng tiếng Việt.</p><div className="tts-bar"><button className="primary" disabled={!chapter||speech==='loading'||(mode==='ai'&&!speechText.trim())} onClick={()=>speech==='playing'?playerRef.current?.pause():speech==='paused'?playerRef.current?.resume():handleListen()}>{speech==='playing'?'Ⅱ Tạm dừng':speech==='paused'?'▶ Tiếp tục':speech==='loading'?`Đang tải ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}…`:`▶ Nghe ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}`}</button><button aria-label="Dừng đọc" onClick={()=>stopReading()}>■</button><button onClick={openTtsEditor}>Câu ({ttsSentenceDraft(speechText).length})</button><label>Giọng<select aria-label="Giọng đọc" value={tiktokVoices.some(v=>v.available&&v.id===settings.voiceId)?settings.voiceId:tiktokVoices[0].id} onChange={e=>{stopReading();setSettings(s=>({...s,voiceId:e.target.value}));}}>{tiktokVoices.filter(v=>v.available).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Tốc độ<input aria-label="Tốc độ đọc" type="range" min="0.5" max="5" step="0.1" value={settings.ttsRate} onChange={e=>{stopReading();setSettings(s=>({...s,ttsRate:+e.target.value}));}}/></label><output>{settings.ttsRate}</output><label>Màu highlight<input aria-label="Màu làm nổi bật văn bản" type="color" value={settings.highlightColor} onChange={e=>setSettings(s=>({...s,highlightColor:e.target.value}))}/></label><button disabled={!settingsHydrated} onClick={()=>persistSettings(settings)}>Lưu cài đặt</button><label className="check"><input type="checkbox" checked={autoNext} onChange={e=>{changeReaderOptions({autoNext:e.target.checked});}}/>Qua chương</label><details className="reader-display-advanced" style={{gridColumn:'1 / -1'}}><summary>Nâng cao</summary><button type="button" className={(settings.ttsVolumeBoost??1)>1?'primary':undefined} aria-pressed={(settings.ttsVolumeBoost??1)>1} onClick={()=>setSettings(s=>({...s,ttsVolumeBoost:(s.ttsVolumeBoost??1)>1?1:2}))}>Volume Booster (200%): {(settings.ttsVolumeBoost??1)>1?'Bật':'Tắt'}</button></details><small>{usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok TTS'} · tiếng Việt. Audio giữ phiên được tạo trên máy, không tải qua mạng.</small></div><p className="muted">Tốc độ được điều chỉnh trên thiết bị. Khi sửa câu đọc, highlight trên bản gốc tạm tắt để tránh tô sai đoạn.</p></ReaderPanel>}
+    {tool==='speech'&&<ReaderPanel title="Nghe sách" kind="speech" onClose={()=>setTool('')}><p className="muted">Câu đang đọc được gửi đến {usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut qua máy chủ của thư phòng':'gateway TikTok cộng đồng'}. Có {tiktokVoices.filter(v=>v.available).length} giọng tiếng Việt.</p><div className="tts-bar"><button className="primary" disabled={!chapter||speech==='loading'||(mode==='ai'&&!speechText.trim())} onClick={()=>speech==='playing'?playerRef.current?.pause():speech==='paused'?playerRef.current?.resume():handleListen()}>{speech==='playing'?'Ⅱ Tạm dừng':speech==='paused'?'▶ Tiếp tục':speech==='loading'?`Đang tải ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}…`:`▶ Nghe ${usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok'}`}</button><button aria-label="Dừng đọc" onClick={()=>stopReading()}>■</button><button onClick={openTtsEditor}>Câu ({ttsSentenceDraft(speechText).length})</button><label>Giọng<select aria-label="Giọng đọc" value={tiktokVoices.some(v=>v.available&&v.id===settings.voiceId)?settings.voiceId:tiktokVoices[0].id} onChange={e=>{stopReading();setSettings(s=>({...s,voiceId:e.target.value}));}}>{tiktokVoices.filter(v=>v.available).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Tốc độ<input aria-label="Tốc độ đọc" type="range" min="0.5" max="5" step="0.1" value={settings.ttsRate} onChange={e=>{stopReading();setSettings(s=>({...s,ttsRate:+e.target.value}));}}/></label><output>{settings.ttsRate}</output><div className="tts-sleep-row" role="group" aria-label="Hẹn giờ tắt đọc"><span>Hẹn giờ</span>{([[0,'Tắt'],[15,'15p'],[30,'30p'],[60,'60p'],[-1,'Hết chương']] as const).map(([val,label])=><button key={val} type="button" aria-pressed={ttsSleepMode===val} onClick={()=>chooseTtsSleep(val)}>{label}</button>)}</div><label>Màu highlight<input aria-label="Màu làm nổi bật văn bản" type="color" value={settings.highlightColor} onChange={e=>setSettings(s=>({...s,highlightColor:e.target.value}))}/></label><button disabled={!settingsHydrated} onClick={()=>persistSettings(settings)}>Lưu cài đặt</button><label className="check"><input type="checkbox" checked={autoNext} onChange={e=>{changeReaderOptions({autoNext:e.target.checked});}}/>Qua chương</label><details className="reader-display-advanced" style={{gridColumn:'1 / -1'}}><summary>Nâng cao</summary><button type="button" className={(settings.ttsVolumeBoost??1)>1?'primary':undefined} aria-pressed={(settings.ttsVolumeBoost??1)>1} onClick={()=>setSettings(s=>({...s,ttsVolumeBoost:(s.ttsVolumeBoost??1)>1?1:2}))}>Volume Booster (200%): {(settings.ttsVolumeBoost??1)>1?'Bật':'Tắt'}</button></details><small>{usesCapcutTts(import.meta.env.VITE_TTS_GATEWAY)?'CapCut':'TikTok TTS'} · tiếng Việt. Audio giữ phiên được tạo trên máy, không tải qua mạng.</small></div><p className="muted">Tốc độ được điều chỉnh trên thiết bị. Khi sửa câu đọc, highlight trên bản gốc tạm tắt để tránh tô sai đoạn.</p></ReaderPanel>}
     {toc&&<ReaderToc bookId={bookId} chapterId={chapterId} currentChapter={chapter} skipConvert={mode==='raw'} filtered={filtered} filter={tocFilter} page={tocPage} listRef={tocListRef} onClose={()=>setToc(false)} onFilterChange={value=>{setTocFilter(value);setTocPage(0);}} onPageChange={setTocPage} onChapterChange={changeChapter}/>}
     {edit!==null&&<Modal title="Sửa nội dung chương" onClose={()=>setEdit(null)} wide><p className="muted">Sửa bản lưu trong ứng dụng. File nguồn giữ nguyên. EPUB giữ các đoạn và mục lục gốc; TXT có thể đặt con trỏ để tách chương.</p><textarea ref={editRef} aria-label="Nội dung chương" rows={18} value={edit} onChange={e=>setEdit(e.target.value)}/><footer><button disabled={!!chapter?.epub} onClick={()=>void saveEdit(editRef.current?.selectionStart)}>Tách tại con trỏ</button><button className="primary" onClick={()=>void saveEdit()}>Lưu thay đổi</button></footer></Modal>}
     {pickedText&&<div className="reader-text-actions" role="group" aria-label="Văn bản đã chọn">
@@ -964,7 +1076,7 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
     {tool==='settings'&&<ReaderPanel title="Cài đặt hiển thị" onClose={()=>setTool('')}><DisplaySettings settings={settings} setSettings={setSettings} paper={paper} onPaperChange={changePaper} onNames={openNames} onSpeech={()=>setTool('speech')} onHelp={()=>setTool('help')}/>{isAndroidApp&&<label className="check"><input type="checkbox" checked={keepScreenAwake} onChange={event=>{const enabled=event.target.checked;setKeepScreenAwake(enabled);localStorage.setItem('android-reader-keep-awake',enabled?'1':'0');}}/>Giữ sáng màn hình khi đọc</label>}</ReaderPanel>}
     {tool==='help'&&<ReaderPanel title="Hướng dẫn thao tác" kind="help" onClose={()=>setTool('')}><ReaderHelp/></ReaderPanel>}
     {preloadError&&mode==='ai'&&<p role="status" className="notice">Chương sau: {nextAiView.label}</p>}
-    {tool==='ai'&&<AiPanel job={{target:panelNext?'Chương sau':'Chương đang đọc',status:activeAiView.label,model:panelNext?aiNextModel:aiActiveModel,progress:panelProgress,error:panelError,configuration:panelAction,history:panelNext?aiNextHistory:aiHistory,errorCode:panelNext?aiPreloadCode:aiFailureCode,requestId:panelNext?aiPreloadId:aiFailureId,retryIn:aiRetryAt&&aiRetryIsPrewarm.current===panelNext?Math.max(1,aiRetryIn):undefined}} onStop={panelRunning?pauseAiRecovery:undefined} onRetry={panelError&&panelAction!=='settings'?()=>retryAi(panelNext):undefined} onPauseRetry={aiRetryAt?pauseAiRecovery:undefined} onRetranslate={retranslateChapter} canRetranslate={!!currentAiSource&&(aiReady||!!cachedModels?.current||mode==='ai')} onOpenOfflinePreload={()=>{save(true);offlinePreloadManager.requestPanelOpen(bookId);onBookInfo();}} current={currentAiView} next={nextAiView} prewarmQueue={prewarmQueue?.key===aiKey?prewarmQueue.status:undefined} onOpenSettings={()=>{save(true);onAiSettings?.();}} preload={preloadAi} onPreloadChange={value=>{if(!value&&panelNext)pauseAiRecovery();if(value){aiPausedNextOwner.current='';if(foregroundPrewarm.current)aiStoppedTargets.current.delete(foregroundPrewarm.current.key);}changeReaderOptions({preloadAi:value});}} bookId={bookId} onSettingsChange={(value,defer)=>{if(readerAlive.current){if(defer&&mode==='ai')setSavedPromptSession({chapterId,retry:aiRetry,settings:requestAiSettings});else{setSavedPromptSession(undefined);stopReading();}setAiSettings(value);}}} onClose={()=>setTool('')} notify={notify}/>}
+    {tool==='ai'&&<AiPanel job={{target:panelNext?'Chương sau':'Chương đang đọc',status:activeAiView.label,model:panelNext?aiNextModel:aiActiveModel,progress:panelProgress,error:panelError,configuration:panelAction,history:panelNext?aiNextHistory:aiHistory,errorCode:panelNext?aiPreloadCode:aiFailureCode,requestId:panelNext?aiPreloadId:aiFailureId,retryIn:aiRetryAt&&aiRetryIsPrewarm.current===panelNext?Math.max(1,aiRetryIn):undefined}} onStop={panelRunning?pauseAiRecovery:undefined} onRetry={panelError&&panelAction!=='settings'?()=>retryAi(panelNext):undefined} onPauseRetry={aiRetryAt?pauseAiRecovery:undefined} onRetranslate={retranslateChapter} canRetranslate={!!currentAiSource&&(aiReady||!!cachedModels?.current||mode==='ai')} onOpenOfflinePreload={()=>{save(true);offlinePreloadManager.requestPanelOpen(bookId);onBookInfo();}} current={currentAiView} next={nextAiView} prewarmViews={prewarmViews} prewarmQueue={prewarmQueue?.key===aiKey?prewarmQueue.status:undefined} onOpenSettings={()=>{save(true);onAiSettings?.();}} preload={preloadAi} onPreloadChange={value=>{if(!value&&panelNext)pauseAiRecovery();if(value){aiPausedNextOwner.current='';if(foregroundPrewarm.current)aiStoppedTargets.current.delete(foregroundPrewarm.current.key);}changeReaderOptions({preloadAi:value});}} bookId={bookId} onSettingsChange={(value,defer)=>{if(readerAlive.current){if(defer&&mode==='ai')setSavedPromptSession({chapterId,retry:aiRetry,settings:requestAiSettings});else{setSavedPromptSession(undefined);stopReading();}setAiSettings(value);}}} onClose={()=>setTool('')} notify={notify}/>}
     {ttsEditor&&<Modal title="Sửa câu đọc trong phiên" onClose={()=>setTtsEditor(false)} wide><p className="muted">Chỉ thay nội dung gửi đến TTS trong chương hiện tại. Bản truyện đã lưu không thay đổi.</p><div className="sentence-editor">{ttsDraft.map((text,i)=><label key={i}>Câu {i+1}<textarea rows={2} value={text} onChange={e=>setTtsDraft(old=>old.map((value,index)=>index===i?e.target.value:value))}/></label>)}</div><footer><button onClick={()=>{setTtsTextOverride('');setTtsEditor(false);stopReading();}}>Dùng bản truyện</button><button onClick={saveTtsDraft}>Áp dụng cho phiên</button></footer></Modal>}
     {(waitingForConvert||(!waitingForConvert&&aiModelNotice?.key===aiKey&&(mode==='ai'||backgroundAi))||(backgroundAi&&!waitingForConvert&&nextAiStatus!=='ready')||!!speechNotice||!!syncedProgressPrompt)&&<div className="reader-status-stack">
       {syncedProgressPrompt&&<div className="reader-convert-status" role="status"><span>Mốc đọc mới từ thiết bị khác: {syncedProgressPrompt.chapterTitle}</span><div className="reader-status-actions"><button type="button" onClick={jumpToSyncedProgress}>Chuyển đến</button><button type="button" onClick={dismissSyncedProgress}>Giữ trang này</button></div></div>}
@@ -973,6 +1085,6 @@ export default function Reader({bookId,initialChapterId,backLabel='← Tủ sác
       {backgroundAi&&!waitingForConvert&&nextAiStatus!=='ready'&&<div className="reader-convert-status" role="status"><span>Chương sau: {nextAiView.label}</span><div className="reader-status-actions">{aiLoadError||preloadError?<button onClick={()=>retryAi(true)}>Thử lại chương sau</button>:nextAiStatus==='loading'&&<button onClick={()=>{pauseAiRecovery();setConvertAiNext(undefined);}}>Dừng chương sau</button>}</div></div>}
       {speechNotice&&<div className="reader-convert-status" role="status">{speechNotice}</div>}
     </div>}
-    <ReaderFloatingTools resetKey={chapterId} focusMode={focusMode} canPrevious={currentIndex>0} canNext={!!list?.[currentIndex+1]} canListen={!!chapter&&settingsHydrated} pendingAiListen={pendingAiListen||(partialWait?chapterId:'')} speech={speech} cursorResumable={cursorResumable} nextAi={nextAiView} aiOpen={tool==='ai'} settingsOpen={tool==='settings'} onPrevious={()=>changeChapter(list![currentIndex-1].id)} onNext={()=>changeChapter(list![currentIndex+1].id)} onStopReading={()=>stopReading()} onToggleAi={toggleAi} onListen={handleListen} onToggleSettings={()=>toggleTool('settings')}/>
+    <ReaderFloatingTools resetKey={chapterId} focusMode={focusMode} canPrevious={currentIndex>0} canNext={!!list?.[currentIndex+1]} canListen={!!chapter&&settingsHydrated} pendingAiListen={pendingAiListen||(partialWait?chapterId:'')} speech={speech} cursorResumable={cursorResumable} nextAi={nextAiView} aiOpen={tool==='ai'} settingsOpen={tool==='settings'} toggleCount={chromeToggleCount} onPrevious={()=>changeChapter(list![currentIndex-1].id)} onNext={()=>changeChapter(list![currentIndex+1].id)} onStopReading={()=>stopReading()} onToggleAi={toggleAi} onListen={handleListen} onToggleSettings={()=>toggleTool('settings')} onOpenToc={openToc}/>
   </div>;
 }

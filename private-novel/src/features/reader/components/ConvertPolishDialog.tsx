@@ -13,8 +13,8 @@ import {PolishPartsBar} from './PolishPartsBar';
 import {PolishTerms} from './PolishTerms';
 import {combinePolishTerms,type PolishTerm} from '../../ai/services/polish-output';
 import type {AiPartsProgress} from '../../ai/services/ai-parts';
-import './convert-polish.css';
-import './name-discovery.css';
+import '../styles/convert-polish.css';
+import '../styles/name-discovery.css';
 export interface ConvertPolishInput {bookId:string;chapterId:string;revision:number;text:string;original:string;pairs:PolishPair[];model:string;splitParts?:boolean;nodes?:string[]}
 export default function ConvertPolishDialog({input,onClose,cancelRef}:{input:ConvertPolishInput;onClose:()=>void;cancelRef?:{current:(()=>void)|undefined}}){
  const runAbort=useRef<AbortController|undefined>(undefined);

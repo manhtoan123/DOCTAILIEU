@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {db,deleteBook} from '../src/core/db';
 import {AI_DEFAULTS,type AiReadingSource} from '../src/features/ai/services/ai-reading';
-import {AI_READING_CACHE_PREFIX,AI_READING_CACHE_MAX_BYTES,readAiReadingCache,writeAiReadingCache,clearBookAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {AI_READING_CACHE_PREFIX,AI_READING_CACHE_MAX_BYTES,readAiReadingCache,readCompletedAiReadingCache,writeAiReadingCache,clearBookAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
 
 const source:AiReadingSource={bookId:'book',id:'chapter',revision:1,text:'林儿来到这里。'};
 const result={result:'Lâm Nhi đến đây.',model:AI_DEFAULTS.model,finishReason:'STOP',inputTokens:10,outputTokens:20};
@@ -144,4 +144,23 @@ it('drops optional alignment when its size would prevent caching a valid near-li
  expect(await readAiReadingCache(source,AI_DEFAULTS,names)).toEqual(nearLimit);
  const row=(await cachedRows())[0];const value=row.value as any;value.response.textMap=textMap;await db.settings.put({...row,value});
  expect(await readAiReadingCache(source,AI_DEFAULTS,names)).toEqual(nearLimit);
+});
+
+it('reopens buffer-tier completed chapters (current + 3 prewarmed) across DB reopen and splitParts toggles',async()=>{
+ await db.delete();await db.open();
+ await db.books.put({id:'tier-book',title:'Tier Book',author:'',createdAt:1,updatedAt:1,status:'ready',charCount:400,chapterCount:4});
+ const sources=Array.from({length:4},(_,i)=>({bookId:'tier-book',id:`tier-ch-${i+1}`,revision:1,text:`第${i+1}章\n林儿来到这里。`}));
+ await db.chapters.bulkPut(sources.map((s,i)=>({...s,order:i,title:`Ch ${i+1}`,sourceId:'orig'})));
+ const autoSettings={...AI_DEFAULTS,modelMode:'auto' as const,splitParts:true,autoModels:['gemma-4-26b-a4b-it']};
+ const models=['gemma-4-26b-a4b-it','gemma-4-31b-it','gemini-4-hydrogen','gemini-4-hydrogen'];
+ for(const [i,s] of sources.entries()){
+  expect(await writeAiReadingCache(s,autoSettings,names,{result:`Dịch chương ${i+1}`,model:models[i],finishReason:'STOP',inputTokens:10,outputTokens:20})).toBe(true);
+ }
+ db.close();await db.open();
+ const toggledSettings={...autoSettings,splitParts:false};
+ for(const [i,s] of sources.entries()){
+  const hit=await readCompletedAiReadingCache(s,toggledSettings,names);
+  expect(hit?.result).toBe(`Dịch chương ${i+1}`);
+  expect(hit?.model).toBe(models[i]);
+ }
 });

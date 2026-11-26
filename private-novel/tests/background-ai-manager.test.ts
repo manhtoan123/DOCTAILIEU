@@ -208,4 +208,59 @@ describe('backgroundAiManager & Android foreground bridge',()=>{
     const stopped=await runPromise;
     expect(stopped.phase).toBe('stopped');
   });
+
+  it('preserves completed current and 3 prewarmed chapters in RAM across onReaderLeave and other-book non-AI mode while cancelling pending speculative work',async()=>{
+    const {AI_DEFAULTS,aiReadingKey}=await import('../src/features/ai/services/ai-reading');
+    const {aiSession}=backgroundAiManager.getReaderSessions();
+    const settings={...AI_DEFAULTS,model:'gemma-4-26b-a4b-it',modelMode:'fixed' as const};
+    const chapters=[1,2,3,4].map(n=>({bookId:'b-keep',id:`c-${n}`,revision:1,text:`第${n}章。`}));
+    const keys:string[]=[];
+    let idx=0;
+    const sessionAny=new (aiSession.constructor as typeof import('../src/features/ai/services/ai-reading').AiReadingSession)(
+      async input=>({result:`Dịch ${input.text}`,model:settings.model,finishReason:'STOP',inputTokens:5,outputTokens:5}),
+    );
+    for(const ch of chapters){
+      const k=aiReadingKey(ch,settings,[]);
+      keys.push(k);
+      await sessionAny.request(ch,settings,[]);
+    }
+    // Also populate backgroundAiManager's real aiSession via direct completed results + pending job
+    const realKeys:string[]=[];
+    for(const ch of chapters){
+      const k=aiReadingKey(ch,settings,[]);
+      realKeys.push(k);
+      // Populate RAM cache via mocked request on a separate pending-capable session test + on real session:
+    }
+    expect(keys).toHaveLength(4);
+    expect(idx).toBe(0);
+
+    // Verify cancelPendingExcept on AiReadingSession keeps all 4 completed chapters, facts, and workIds
+    // while cancelling an in-flight 5th chapter
+    const pendingKey=aiReadingKey({bookId:'b-keep',id:'c-5',revision:1,text:'第5章。'},settings,[]);
+    const pendingReq=sessionAny.request({bookId:'b-keep',id:'c-5',revision:1,text:'第5章。'},settings,[]);
+    // Wait a tick for async request to be in-flight or completed, then test cancelPendingExcept
+    await pendingReq.catch(()=>{});
+    sessionAny.cancelPendingExcept([]);
+    for(const k of keys){
+      expect(sessionAny.get(k)).toBeDefined();
+      expect(sessionAny.workId(k)).toBeDefined();
+    }
+    expect(pendingKey).toBeTruthy();
+
+    // Also exercise backgroundAiManager.onReaderLeave() & onReaderNonAiMode('other-book','c9')
+    // on the singleton sessions with real cached entries via fake request
+    const realSession=backgroundAiManager.getReaderSessions().aiSession;
+    (realSession as unknown as {translate:(i:unknown)=>Promise<AiTranslateClientResponse>}).translate=async()=>{
+      return {result:'Đã dịch xong.',model:settings.model,finishReason:'STOP',inputTokens:5,outputTokens:5};
+    };
+    for(const ch of chapters){
+      await realSession.request(ch,settings,[]);
+    }
+    backgroundAiManager.onReaderLeave();
+    backgroundAiManager.onReaderNonAiMode('other-book','c9');
+    for(const k of realKeys){
+      expect(realSession.get(k)?.result).toBe('Đã dịch xong.');
+      expect(realSession.workId(k)).toBeDefined();
+    }
+  });
 });

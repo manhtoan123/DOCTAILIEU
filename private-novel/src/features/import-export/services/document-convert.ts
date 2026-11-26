@@ -18,7 +18,7 @@ export async function prepareDocument(file:File,signal:AbortSignal,onProgress?:(
  for(const [i,section] of converted.sections.entries()){throwIfImportAborted(signal);sanitizeEpubChapter(`<html><body>${section.html}</body></html>`,`section${i}.xhtml`);}
  return packageDocument(converted,cleanTitle(file.name));
 }
-export function packageDocument(doc:ConvertedDocument,title:string):File{
+export function packageDocument(doc:ConvertedDocument,title:string,author?:string):File{
  if(!doc.sections.length||doc.sections.length>2000)throw Error('Tài liệu không có nội dung hoặc quá 2.000 phần.');
  const entries:Record<string,Uint8Array>={mimetype:strToU8('application/epub+zip'),'META-INF/container.xml':strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')};
  for(const [path,data] of Object.entries(doc.assets)){if(!/^image\d+\.(png|jpeg|jpg|gif|webp)$/.test(path)||data.length>8*1048576)throw Error('Ảnh tài liệu vượt giới hạn.');entries[path]=data;}
@@ -29,7 +29,8 @@ export function packageDocument(doc:ConvertedDocument,title:string):File{
  if(entries['nav.xhtml'].length>524288)throw Error('Mục lục tài liệu vượt 512 KiB; hãy rút ngắn tiêu đề chương.');
  if(doc.sections.some((_,i)=>entries[`section${i}.xhtml`].length>1048576))throw Error('Bố cục một chương vượt 1 MiB; chưa nhập dữ liệu.');
  manifest.push('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>');
- entries['book.opf']=strToU8(`<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><meta name="private-novel-document" content="1"/><dc:title>${xmlEscape(title)}</dc:title></metadata><manifest>${manifest.join('')}</manifest><spine>${spine.join('')}</spine></package>`);
+ const creatorTag=author?.trim()?`<dc:creator>${xmlEscape(author.trim().slice(0,300))}</dc:creator>`:'';
+ entries['book.opf']=strToU8(`<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><meta name="private-novel-document" content="1"/><dc:title>${xmlEscape(title)}</dc:title>${creatorTag}</metadata><manifest>${manifest.join('')}</manifest><spine>${spine.join('')}</spine></package>`);
  if(Object.values(entries).reduce((n,v)=>n+v.length,0)>128*1048576)throw Error('Nội dung chuyển đổi vượt 128 MiB.');
  return new File([new Uint8Array(zipSync(entries,{level:0}))],`${title}.epub`,{type:'application/epub+zip'});
 }

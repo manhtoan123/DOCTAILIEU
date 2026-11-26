@@ -16,7 +16,8 @@
     "build:android": "npm run build -- --mode android --outDir .dsh-tmp/android/web",
     "android:sync": "npm run build:android && cap sync android",
     "android:release:ota": "node scripts/publish-android-release.mjs --ota",
-    "android:release:apk": "node scripts/publish-android-release.mjs --apk"
+    "android:release:apk": "node scripts/publish-android-release.mjs --apk",
+    "stv17:release": "node scripts/publish-stv17-release.mjs"
   },
   "dependencies": {
     "@capacitor/android": "7.6.10",

@@ -3,7 +3,7 @@ import {chromium,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 const origin='https://thu-phong-private.pages.dev',id='11111111-1111-4111-8111-111111111111',chapterId='22222222-2222-4222-8222-222222222222';
-const asset=(await readFile(new URL('../dist/index.html',import.meta.url),'utf8')).match(/src="([^"]+\.js)"/)[1];
+const asset=(await readFile(new URL('../../dist/index.html',import.meta.url),'utf8')).match(/src="([^"]+\.js)"/)[1];
 if(!(await(await fetch(origin)).text()).includes(asset))throw Error('Canonical bundle not updated');
 const live=await fetch(origin+'/api/state?after=0');const metadata=await live.json();if(live.status!==200||!Array.isArray(metadata.rows))throw Error('Shared endpoint unavailable');
 console.log(JSON.stringify({endpointHTTP:live.status,records:metadata.rows.length,cursor:metadata.cursor}));

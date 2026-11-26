@@ -503,8 +503,8 @@ class BackgroundAiManager {
   onReaderLeave(){
     const keep=this.chapter?.phase==='running'?[this.chapter.key]:this.stagedChapter?[this.stagedChapter.key]:[];
     if(this.stagedChapter)this.promoteStaged(this.stagedChapter.key);
-    this.sessions.aiSession.retain(keep);
-    this.sessions.epubSession.retain(keep);
+    this.sessions.aiSession.cancelPendingExcept(keep);
+    this.sessions.epubSession.cancelPendingExcept(keep);
   }
 
   onReaderNonAiMode(bookId:string,chapterId:string){
@@ -512,16 +512,16 @@ class BackgroundAiManager {
     if(active){
       if(active.bookId===bookId&&active.chapterId===chapterId){
         this.cancelChapterTask(active.key);
-        this.sessions.aiSession.retain([]);
-        this.sessions.epubSession.retain([]);
+        this.sessions.aiSession.cancelPendingExcept([]);
+        this.sessions.epubSession.cancelPendingExcept([]);
         return;
       }
-      this.sessions.aiSession.retain([active.key]);
-      this.sessions.epubSession.retain([active.key]);
+      this.sessions.aiSession.cancelPendingExcept([active.key]);
+      this.sessions.epubSession.cancelPendingExcept([active.key]);
       return;
     }
-    this.sessions.aiSession.retain([]);
-    this.sessions.epubSession.retain([]);
+    this.sessions.aiSession.cancelPendingExcept([]);
+    this.sessions.epubSession.cancelPendingExcept([]);
   }
 
   resetForTests(){

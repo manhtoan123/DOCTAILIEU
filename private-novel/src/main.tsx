@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import {initializeCloudDevice} from './features/sync-cloud/services/cloud-device';
 import './shared/styles/reader-fonts.css';
+import './shared/styles/tokens.css';
 import './shared/styles/style.css';
 import './features/reader/styles/stv-layout.css';
 import './features/names-convert/styles/convert-panel.css';

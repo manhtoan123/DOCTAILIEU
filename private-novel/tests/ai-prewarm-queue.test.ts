@@ -173,6 +173,70 @@ describe('sequential prewarm queue (1..3 chapters)', () => {
     await running;
     expect(waitAborted).toBe(true);
   });
+
+  it('emits per-offset item callbacks for targets, models, progress, retries, errors, stops, and ready results', async () => {
+    const events: string[] = [];
+    let retried = false;
+
+    await runAiPrewarmQueue({
+      currentKey: 'key-0',
+      upcomingIds: ['c1', 'c2', 'c3'],
+      isAlive: () => true,
+      isStopped: key => key === 'key-c3',
+      loadChapter: async id => ({ id, bookId: 'b1', revision: 1, text: `Text ${id}` }),
+      computeKey: ch => `key-${ch.id}`,
+      retain: () => {},
+      requestChapter: async (ch, _key, { onModel, onProgress }) => {
+        onModel(ch.id === 'c1' ? 'gemma-4-26b-a4b-it' : 'gemma-4-31b-it');
+        onProgress({ total: 2, done: 1, active: [0], parallel: 1, text: 'part-1', leafProgress: { done: 1, total: 2 } });
+        if (ch.id === 'c2' && !retried) {
+          retried = true;
+          throw new Error('503 overloaded');
+        }
+        return done(`Translated ${ch.id}`, ch.id === 'c1' ? 'gemma-4-26b-a4b-it' : 'gemma-4-31b-it');
+      },
+      retryPlan: () => ({ delay: 2500, renewBudget: false }),
+      wait: async () => {},
+      onTarget: (offset, ch, key) => events.push(`target:${offset}:${ch.id}:${key}`),
+      onItemModel: (offset, key, model) => events.push(`model:${offset}:${key}:${model}`),
+      onItemProgress: (offset, key, p) => events.push(`progress:${offset}:${key}:${p.leafProgress?.done}/${p.leafProgress?.total}`),
+      onItemRetry: (offset, key, _err, delay) => events.push(`retry:${offset}:${key}:${delay}`),
+      onItemReady: (offset, ch, key, res) => events.push(`ready:${offset}:${ch.id}:${key}:${res.model}`),
+      onItemStopped: (offset, key) => events.push(`stopped:${offset}:${key}`),
+    });
+
+    expect(events).toEqual([
+      'target:0:c1:key-c1',
+      'model:0:key-c1:gemma-4-26b-a4b-it',
+      'progress:0:key-c1:1/2',
+      'ready:0:c1:key-c1:gemma-4-26b-a4b-it',
+      'target:1:c2:key-c2',
+      'model:1:key-c2:gemma-4-31b-it',
+      'progress:1:key-c2:1/2',
+      'retry:1:key-c2:2500',
+      'model:1:key-c2:gemma-4-31b-it',
+      'progress:1:key-c2:1/2',
+      'ready:1:c2:key-c2:gemma-4-31b-it',
+      'stopped:2:key-c3',
+    ]);
+
+    const errorEvents: string[] = [];
+    await runAiPrewarmQueue({
+      currentKey: 'key-0',
+      upcomingIds: ['c1', 'c2'],
+      isAlive: () => true,
+      isStopped: () => false,
+      loadChapter: async id => ({ id, bookId: 'b1', revision: 1, text: `Text ${id}` }),
+      computeKey: ch => `key-${ch.id}`,
+      retain: () => {},
+      requestChapter: async ch => {
+        if (ch.id === 'c2') throw new Error('fatal');
+        return done('ok');
+      },
+      onItemError: (offset, key, error) => errorEvents.push(`error:${offset}:${key}:${(error as Error).message}`),
+    });
+    expect(errorEvents).toEqual(['error:1:key-c2:fatal']);
+  });
 });
 
 describe('server key pool rotation on pre-chunk SSE drop and in-band SSE error', () => {

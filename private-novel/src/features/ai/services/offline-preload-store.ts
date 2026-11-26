@@ -241,6 +241,32 @@ export class OfflinePreloadStore {
     return saved===true;
   }
 
+  async getVisibleChapterFlags(bookId:string,chapterIds:string[],signal?:AbortSignal):Promise<Record<string,{ai:boolean;audio:boolean}>>{
+    const out:Record<string,{ai:boolean;audio:boolean}>={};
+    if(!bookId||!chapterIds.length)return out;
+    try{
+      const dbRef=await this.open();
+      if(!dbRef||signal?.aborted)return out;
+      await new Promise<void>(resolve=>{
+        const tx=dbRef.transaction(['chapters','audio'],'readonly');
+        const chStore=tx.objectStore('chapters');
+        const auIndex=tx.objectStore('audio').index('chapterKey');
+        for(const chapterId of chapterIds){
+          const cKey=offlineChapterKey(bookId,chapterId);
+          out[chapterId]={ai:false,audio:false};
+          const cReq=chStore.getKey(cKey);
+          cReq.onsuccess=()=>{if(cReq.result!==undefined)out[chapterId].ai=true;};
+          const aReq=auIndex.getKey(cKey);
+          aReq.onsuccess=()=>{if(aReq.result!==undefined)out[chapterId].audio=true;};
+        }
+        tx.oncomplete=()=>resolve();
+        tx.onerror=()=>resolve();
+        tx.onabort=()=>resolve();
+      });
+    }catch{/* Best-effort UI badge query */}
+    return out;
+  }
+
   async getChapterEntry(bookId:string,chapterId:string,signal?:AbortSignal):Promise<OfflineChapterRecord|undefined>{
     const key=offlineChapterKey(bookId,chapterId);
     const row=await this.runTx<unknown>('chapters','readonly',(store,done)=>{

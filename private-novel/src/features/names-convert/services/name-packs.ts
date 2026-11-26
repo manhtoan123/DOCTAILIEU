@@ -1,11 +1,33 @@
 import {db} from '../../../core/db';
 import {uid} from '../../../core/domain';
+import {SHARED_STATE_MAX_ROW_BYTES} from '../../sync-cloud/services/shared-state-schema';
 import {canonicalNameKey,formatNameEntry,formatNameList,parseNameEntry} from './name-format';
+import {notifyStv17PackChanged} from './stv17-bridge';
 
 export const NAME_PACKS_KEY='name-packs:v1';
+export const STV17_NAME_PACK_ID='stv17';
+export const STV17_NAME_PACK_TITLE='STV17';
 export const NAME_PACK_MAX_TITLE=120;
 export const NAME_PACK_MAX_COUNT=200;
 export const NAME_PACK_MAX_CHARS=2*1048576;
+export const NAME_PACK_SYNC_MAX_BYTES=SHARED_STATE_MAX_ROW_BYTES;
+
+function assertNamePackSyncBytes(pack:NamePack){
+  const bytes=new TextEncoder().encode(JSON.stringify({kind:'name-pack',key:pack.id,value:pack})).length;
+  if(bytes>NAME_PACK_SYNC_MAX_BYTES){
+    throw new Error('Tập Name vượt giới hạn đồng bộ 900 KB. Hãy rút gọn hoặc tách tập.');
+  }
+}
+
+export function isStv17NamePack(pack:Pick<NamePack,'id'|'title'>|undefined):boolean{
+  if(!pack)return false;
+  return pack.id===STV17_NAME_PACK_ID||pack.title.trim().toUpperCase()===STV17_NAME_PACK_TITLE;
+}
+
+export function findStv17NamePack(packs:readonly NamePack[]|undefined):NamePack|undefined{
+  if(!packs?.length)return undefined;
+  return packs.find(p=>p.id===STV17_NAME_PACK_ID)||packs.find(p=>isStv17NamePack(p));
+}
 
 export interface NamePack {
   id:string;
@@ -97,6 +119,7 @@ export async function createNamePack(title:string,content=''):Promise<NamePack>{
       content:normalized.content,
       updatedAt:Date.now(),
     };
+    assertNamePackSyncBytes(created);
     await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:[...store.packs,created]}});
     return created;
   });
@@ -105,7 +128,7 @@ export async function createNamePack(title:string,content=''):Promise<NamePack>{
 /** Save updated content for an existing Name pack without affecting any book or Album. */
 export async function saveNamePackContent(id:string,text:string):Promise<{pack:NamePack;count:number}>{
   const normalized=normalizeNamePackContent(text);
-  return db.transaction('rw',db.settings,async()=>{
+  const saved=await db.transaction('rw',db.settings,async()=>{
     const row=await db.settings.get(NAME_PACKS_KEY);
     const store=row?validateNamePackStore(row.value):{version:1 as const,packs:[]};
     const index=store.packs.findIndex(pack=>pack.id===id);
@@ -115,10 +138,123 @@ export async function saveNamePackContent(id:string,text:string):Promise<{pack:N
       content:normalized.content,
       updatedAt:Date.now(),
     };
+    assertNamePackSyncBytes(updated);
     const nextPacks=store.packs.map((pack,idx)=>idx===index?updated:pack);
     await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:nextPacks}});
     return {pack:updated,count:normalized.count};
   });
+  if(isStv17NamePack(saved.pack)){
+    notifyStv17PackChanged(saved.pack,'replace');
+  }
+  return saved;
+}
+
+/** Ensure the default STV17 Name pack exists in db.settings and return it. */
+export async function ensureStv17NamePack():Promise<NamePack>{
+  return db.transaction('rw',db.settings,async()=>{
+    const row=await db.settings.get(NAME_PACKS_KEY);
+    const store=row?validateNamePackStore(row.value):{version:1 as const,packs:[]};
+    const existing=findStv17NamePack(store.packs);
+    if(existing)return existing;
+    if(store.packs.length>=NAME_PACK_MAX_COUNT)throw new Error(`Tối đa ${NAME_PACK_MAX_COUNT} Tập Name.`);
+    const created:NamePack={
+      id:STV17_NAME_PACK_ID,
+      title:STV17_NAME_PACK_TITLE,
+      content:'',
+      updatedAt:Date.now(),
+    };
+    await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:[...store.packs,created]}});
+    return created;
+  });
+}
+
+/** Upsert Name entries into a Name pack and notify STV17 bridge when editing the STV17 pack. */
+export async function upsertNamePackEntries(
+  id:string,
+  incoming:readonly {key:string;value:string}[],
+  options:{overwrite?:boolean}={},
+):Promise<{pack:NamePack;added:number;updated:number}>{
+  const overwrite=options.overwrite!==false;
+  const cleanIncoming:{key:string;value:string}[]=[];
+  for(const item of incoming){
+    const key=canonicalNameKey(item.key);
+    const value=item.value.trim();
+    if(!key||!value||key.length>256||value.length>4096||/[\r\n=]/.test(key)||/[\r\n]/.test(value)){
+      throw new Error('Tên hoặc nghĩa không hợp lệ (tối đa 256 / 4.096 ký tự trên một dòng).');
+    }
+    cleanIncoming.push({key,value});
+  }
+  const result=await db.transaction('rw',db.settings,async()=>{
+    const row=await db.settings.get(NAME_PACKS_KEY);
+    const store=row?validateNamePackStore(row.value):{version:1 as const,packs:[]};
+    let index=store.packs.findIndex(pack=>pack.id===id);
+    if(index<0&&id===STV17_NAME_PACK_ID){
+      index=store.packs.findIndex(pack=>isStv17NamePack(pack));
+    }
+    const targetPack=index>=0?store.packs[index]:id===STV17_NAME_PACK_ID?{
+      id:STV17_NAME_PACK_ID,
+      title:STV17_NAME_PACK_TITLE,
+      content:'',
+      updatedAt:Date.now(),
+    }:undefined;
+    if(!targetPack)throw new Error('Tập Name không còn tồn tại.');
+    const map=new Map<string,string>();
+    for(const entry of parsePackEntries(targetPack.content)){
+      map.set(canonicalNameKey(entry.key),entry.value);
+    }
+    let added=0;
+    let updated=0;
+    for(const item of cleanIncoming){
+      const existed=map.has(item.key);
+      if(!existed){
+        map.set(item.key,item.value);
+        added++;
+      }else if(overwrite&&map.get(item.key)!==item.value){
+        map.set(item.key,item.value);
+        updated++;
+      }
+    }
+    const rows=[...map].map(([key,value])=>({key,value}));
+    const nextContent=rows.length?formatNameList(rows):'';
+    if(nextContent.length>NAME_PACK_MAX_CHARS)throw new Error('Tập Name tối đa 2 MB.');
+    const nextPack:NamePack={...targetPack,content:nextContent,updatedAt:Date.now()};
+    assertNamePackSyncBytes(nextPack);
+    const nextPacks=index>=0
+      ?store.packs.map((pack,idx)=>idx===index?nextPack:pack)
+      :[...store.packs,nextPack];
+    await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:nextPacks}});
+    return {pack:nextPack,added,updated};
+  });
+  if(isStv17NamePack(result.pack)){
+    notifyStv17PackChanged(result.pack,overwrite?'upsert':'replace',cleanIncoming);
+  }
+  return result;
+}
+
+/** Delete a Name entry from a Name pack and notify STV17 bridge when editing the STV17 pack. */
+export async function deleteNamePackEntry(id:string,key:string):Promise<NamePack>{
+  const cleanKey=canonicalNameKey(key);
+  if(!cleanKey)throw new Error('Khóa Name không hợp lệ.');
+  const updatedPack=await db.transaction('rw',db.settings,async()=>{
+    const row=await db.settings.get(NAME_PACKS_KEY);
+    const store=row?validateNamePackStore(row.value):{version:1 as const,packs:[]};
+    const index=store.packs.findIndex(pack=>pack.id===id);
+    if(index<0)throw new Error('Tập Name không còn tồn tại.');
+    const current=store.packs[index];
+    const remaining=parsePackEntries(current.content).filter(entry=>canonicalNameKey(entry.key)!==cleanKey);
+    const nextPack:NamePack={
+      ...current,
+      content:remaining.length?formatNameList(remaining):'',
+      updatedAt:Date.now(),
+    };
+    const nextPacks=store.packs.map((pack,idx)=>idx===index?nextPack:pack);
+    await db.settings.put({key:NAME_PACKS_KEY,value:{version:1,packs:nextPacks}});
+    return nextPack;
+  });
+  if(isStv17NamePack(updatedPack)){
+    notifyStv17PackChanged(updatedPack,'replace');
+  }
+  return updatedPack;
 }
 
 /** Parse valid, deduplicated Name entries from a pack's text content. */

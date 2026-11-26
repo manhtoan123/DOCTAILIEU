@@ -1,6 +1,6 @@
 # Ưu tiên phục chế UI và hành vi Sáng Tác Việt
 
-> **Kế hoạch tham chiếu ngày 05/10/2026.** Thứ tự ưu tiên và quy trình bên dưới không thay thế [AGENTS hiện hành](AGENTS.md) hoặc [HANDOFF](HANDOFF.md). Tra cứu triển khai mới tại [chỉ mục tài liệu](private-novel/docs/README.md).
+> **Kế hoạch tham chiếu ngày 05/10/2026.** Thứ tự ưu tiên và quy trình bên dưới không thay thế [AGENTS hiện hành](../../../AGENTS.md) hoặc [HANDOFF](../../../HANDOFF.md). Tra cứu triển khai mới tại [chỉ mục tài liệu](../README.md).
 
 Yêu cầu hiện hành 05/10/2026: ưu tiên UI/tính năng như sangtacviet.vip; Convert đối chiếu vietphrase.zxc.io.vn; sửa từ lưu cố định. Hoàn thành từng luồng, rồi hỏi người dùng về hướng mở rộng. Không dùng số test hoặc giao diện gần giống để tự tuyên bố clone100%.
 

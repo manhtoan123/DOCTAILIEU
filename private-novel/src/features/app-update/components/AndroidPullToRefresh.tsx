@@ -8,7 +8,7 @@ const MAX_PULL_PX = 108;
 
 function isBlockedTarget(target:EventTarget|null):boolean{
   if(!(target instanceof Element))return false;
-  if(target.closest('input,textarea,select,[contenteditable="true"],.overlay,.dialog,.reader-panel'))return true;
+  if(target.closest('input,textarea,select,[contenteditable="true"],[data-ptr-block],.overlay,.dialog,.reader-panel,.book-action-sheet,.book-action-overlay,.stv-word-popup,.bg-activity-card,.reader-text-actions,.sidebar nav,.floating-tools'))return true;
   let el:Element|null=target;
   while(el&&el!==document.documentElement&&el!==document.body){
     if(el.scrollTop>0&&el.scrollHeight>el.clientHeight)return true;

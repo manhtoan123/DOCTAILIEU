@@ -28,6 +28,7 @@ interface LibraryBookCardProps {
   selected?:boolean;
   onToggle?:()=>void;
   hideActions?:boolean;
+  progressPercent?:number;
 }
 
 // Chỉ hiển thị dữ liệu; App quyết định cách mở, sửa và xóa truyện.
@@ -50,6 +51,7 @@ export function LibraryBookCard({
   selected=false,
   onToggle,
   hideActions=false,
+  progressPercent,
 }: LibraryBookCardProps) {
   const originalTitle=stripSxsyTitleLabels(book.title);
   const visibleTitle=stripSxsyTitleLabels(displayTitle)||originalTitle||'Truyện mới';
@@ -66,9 +68,11 @@ export function LibraryBookCard({
     </article>;
   }
 
+  const pct=typeof progressPercent==='number'&&progressPercent>0?Math.min(100,Math.max(1,Math.round(progressPercent))):0;
   const description = [
     book.author,
     book.chapterCount > 0 ? `${book.chapterCount} chương` : '',
+    pct > 0 ? `Đã đọc ${pct}%` : '',
     statusLabel,
   ].filter(Boolean).join(' · ');
 
@@ -82,6 +86,7 @@ export function LibraryBookCard({
         aria-label={`Thông tin ${visibleTitle}`}
       >
         {book.cover ? <CoverImage value={book.cover} title={visibleTitle}/> : <strong>{visibleTitle}</strong>}
+        {pct>0&&<span className="cover-progress-bar" aria-hidden="true"><i style={{width:`${pct}%`}}/></span>}
       </NavigationLink>
       <div className="book-detail">
         <h3>

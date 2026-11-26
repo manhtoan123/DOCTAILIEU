@@ -2,7 +2,7 @@
 
 Trạng thái: mã và build local đã kiểm chứng; chưa deploy. Production vẫn giữ bản ghi trong HANDOFF. Chưa có Android thật hoặc kiểm nghe bằng tai.
 
-Đánh giá bổ sung: lượt 12 đoạn kéo dài khoảng **39,2 giây**; chưa phải kiểm nghe lâu. Khoảng ngắt dưới đây đo `ended → playing`, chưa bao gồm khoảng lặng bên trong MP3. Phương án nghiệm thu tiếp: [TTS-COMPLETION-PLAN.md](TTS-COMPLETION-PLAN.md).
+Đánh giá bổ sung: lượt 12 đoạn kéo dài khoảng **39,2 giây**; chưa phải kiểm nghe lâu. Khoảng ngắt dưới đây đo `ended → playing`, chưa bao gồm khoảng lặng bên trong MP3. Phương án nghiệm thu tiếp: [TTS-COMPLETION-PLAN.md](../TTS-COMPLETION-PLAN.md).
 
 ## Thay đổi
 

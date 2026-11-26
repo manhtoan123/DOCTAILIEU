@@ -30,7 +30,7 @@ const normalized=(current:SharedRecord|undefined,d:Descriptor)=>current??{...d,v
 const immutableAppend=(r:Descriptor)=>r.kind==='chapter-append'||r.kind==='chapter-append-packet';
 const ignoredAppendKey=(id:string)=>'shared-append-ignored:'+id;
 async function ignoredAppend(id:string,hash:string,revision:number|undefined){const ignored=(await db.settings.get(ignoredAppendKey(id)))?.value as {hash?:string;revision?:number}|undefined;return ignored?.hash===hash&&ignored?.revision===revision;}
-function recordHash(record:SharedRecord){let value=record.value;if(value&&['progress','tts-cursor','name-pack'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}return ttsHash(JSON.stringify({...record,value}));}
+function recordHash(record:SharedRecord){let value=record.value;if(value&&['progress','tts-cursor','name-pack','stv17-excludes'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}return ttsHash(JSON.stringify({...record,value}));}
 function publish(next:SharedSyncStatus){status=next;if(typeof window!=='undefined')window.dispatchEvent(new Event(SHARED_STATE_EVENT));}
 export function sharedSyncStatus(){return status;}
 interface PendingChapterState {record:SharedRecord;id:string;baseRevision:number;operationId:string;ack?:SharedStateRow}
@@ -102,7 +102,7 @@ async function request(url:string,init?:RequestInit,timeoutMs=30000){
  let data;try{data=JSON.parse(text);}catch{throw new Error('Kho đồng bộ chưa sẵn sàng.');}return {response,data};
 }
 function locked<T>(operation:()=>Promise<T>):Promise<T>{return queueAiSettings(SHARED_STATE_KEY,operation);}
-function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='ai-fallback'?'ai-fallback-settings':record.kind==='name-pack'?'name-packs:v1':record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
+function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='ai-fallback'?'ai-fallback-settings':record.kind==='name-pack'?'name-packs:v1':record.kind==='stv17-excludes'?'stv17-excludes:v1':record.kind==='book-source'?'book-source:'+record.bookId:record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
 async function collectNameAlbums(record:SharedRecord,before:SharedRecord|undefined,roots:Set<string>){
  if(record.kind==='album-name')roots.add(parseAlbumNameKey(record.key)[0]);
  if(record.kind==='name'||record.kind==='book'){
@@ -129,7 +129,8 @@ async function receiveRows(rows:SharedStateRow[]){
   const latest=await readLocalSharedRecord(row.record),changed=sharedJson(latest)!==expected;
   const downloaded=(await db.settings.get('shared-download-baseline:'+row.record.bookId))?.value as {book:unknown;names:Record<string,string>}|undefined;const initial=row.record.kind==='book'?downloaded?.book:row.record.kind==='name'&&downloaded&&Object.hasOwn(downloaded.names,row.record.key)?downloaded.names[row.record.key]:undefined;
   const knownInitial=initial!==undefined&&JSON.stringify(before?.value)===JSON.stringify(initial);
-  const dirty=changed||currentHash!==remoteHash&&(base?currentHash!==base.hash:before!==undefined&&!knownInitial);
+  const emptyStv17Seed=!base&&row.record.kind==='name-pack'&&row.record.value!==null&&!!before?.value&&typeof before.value==='object'&&!Array.isArray(before.value)&&((before.value as {id?:unknown;title?:unknown;content?:unknown}).id==='stv17'||typeof (before.value as {title?:unknown}).title==='string'&&((before.value as {title:string}).title.trim().toUpperCase()==='STV17'))&&(before.value as {content?:unknown}).content==='';
+  const dirty=changed||currentHash!==remoteHash&&(base?currentHash!==base.hash:before!==undefined&&!knownInitial&&!emptyStv17Seed);
   const progressChoice=row.record.kind==='progress'&&latest?.value&&row.record.value?await chooseReadingProgress(latest.value as Progress,row.record.value as Progress):undefined;
   let conflict=progressChoice===undefined?dirty||prepareFailed:prepareFailed;
   if(!conflict&&progressChoice!=='local'&&(currentHash!==remoteHash||changed))try{

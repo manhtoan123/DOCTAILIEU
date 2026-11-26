@@ -1,6 +1,7 @@
 import {syncOrigin} from '../../../core/runtime-origin';
 import {db,deleteBook,readyChapters,refreshChapterCounts} from '../../../core/db';
 import {uid,type Book,type Chapter,type SourceFile} from '../../../core/domain';
+import {hashBlob} from './backup';
 import {importFiles,type ImportStatus} from './importer';
 import {ttsHash} from '../../tts/services/tts-cursor';
 import {validateSharedRecord,SHARED_STATE_MAX_ROW_BYTES,type SharedRecord} from '../../sync-cloud/services/shared-state-schema';
@@ -140,4 +141,116 @@ export async function applyAppendRecord(record:SharedRecord,prepared:PreparedApp
  if(!oldSource)await db.sources.add({...value.source,bookId:record.bookId!,blob:new Blob([]),dataStatus:'missing'});
  const count=complete?prepared.before.length:prepared.before.length+prepared.chapters.length,chars=complete?prepared.before.reduce((n,c)=>n+c.text.length,0):prepared.before.reduce((n,c)=>n+c.text.length,0)+value.chars;
  await refreshChapterCounts(record.bookId!);await db.settings.put({key:APPEND_PREFIX+record.bookId+':'+record.key,value:record});
+}
+
+function splitLongWebChapterText(text:string,limit=120_000):string[]{
+ const clean=normalize(text);
+ if(!clean)return [];
+ if(clean.length<=limit)return [clean];
+ const parts:string[]=[];
+ let pos=0;
+ while(pos<clean.length){
+  let end=Math.min(clean.length,pos+limit);
+  if(end<clean.length){
+   const cut=clean.lastIndexOf('\n',end);
+   if(cut>pos+Math.floor(limit/2))end=cut+1;
+  }
+  const slice=clean.slice(pos,end).trim();
+  if(slice)parts.push(slice);
+  pos=end;
+ }
+ return parts;
+}
+
+/** Append fetched web chapters using the standard chapter-append manifest & SHA-verified SourceFile pipeline. */
+export async function appendWebChapters(
+ bookId:string,
+ chaptersInput:readonly {title:string;text:string}[],
+ sourceLabel:string,
+ signal?:AbortSignal,
+):Promise<number>{
+ check(signal);
+ const book=await db.books.get(bookId);
+ if(book?.status!=='ready'||book.epub)throw Error('Chỉ cập nhật chương cho truyện TXT đang có trên thiết bị.');
+ const before=await readyChapters(bookId);
+ if(!before.length)throw Error('Truyện chưa có chương gốc để đối chiếu nối tiếp.');
+ check(signal);
+
+ const knownTitles=new Set(before.flatMap(chapterTitles));
+ const knownBodies=new Set<string>();
+ const bodyKey=(raw:string)=>ttsHash(normalize(raw).replace(/\s+/gu,' '));
+ for(const c of before){
+  check(signal);
+  knownBodies.add(await bodyKey(c.text));
+ }
+
+ const expanded:{title:string;text:string}[]=[];
+ for(let i=0;i<chaptersInput.length;i++){
+  check(signal);
+  const rawTitle=String(chaptersInput[i].title||'').replace(/\s+/g,' ').trim()||`Chương ${before.length+expanded.length+1}`;
+  const rawText=normalize(chaptersInput[i].text);
+  if(!rawText)continue;
+  const titleNorm=titleKey(rawTitle);
+  const bHash=await bodyKey(rawText);
+  if(knownTitles.has(titleNorm)||knownBodies.has(bHash))continue;
+  knownTitles.add(titleNorm);
+  knownBodies.add(bHash);
+  const parts=splitLongWebChapterText(rawText);
+  parts.forEach((part,partIdx)=>{
+   const title=parts.length>1?`${rawTitle} (${partIdx+1}/${parts.length})`:rawTitle;
+   expanded.push({title,text:part});
+  });
+ }
+
+ if(!expanded.length)throw Error('Không có chương mới hợp lệ (các chương đã tồn tại hoặc trống).');
+
+ const sourceText=expanded.map(ch=>`${ch.title}\n\n${ch.text}`).join('\n\n');
+ const blob=new Blob([sourceText],{type:'text/plain;charset=utf-8'});
+ const sha256=await hashBlob(blob);
+ check(signal);
+
+ const cleanLabel=String(sourceLabel||'web-update.txt').trim();
+ const sourceId=uid();
+ const source:SourceFile={
+  id:sourceId,
+  bookId:book.id,
+  name:(cleanLabel.split('/').filter(Boolean).pop()||'web-update.txt').slice(0,120),
+  relativePath:cleanLabel.slice(0,240)||'web-update.txt',
+  encoding:'utf-8',
+  sha256,
+  bytes:blob.size,
+  blob,
+ };
+
+ const baseOrder=before.at(-1)!.order;
+ const newChapters:Chapter[]=expanded.map((ch,idx)=>({
+  id:uid(),
+  bookId:book.id,
+  order:baseOrder+idx+1,
+  title:ch.title.slice(0,950),
+  text:ch.text,
+  revision:1,
+  sourceId,
+ }));
+
+ const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${book.id}`))?.value as {sha256:string}|undefined;
+ const {packets,manifest}=await makeAppendRecords(book.id,before,newChapters,source,ack?.sha256??'0'.repeat(64),signal);
+
+ await db.transaction('rw',[db.books,db.chapters,db.sources,db.settings],async()=>{
+  check(signal);
+  if(!same(await db.books.get(book.id),book)||!same(await readyChapters(book.id),before)||await db.settings.get(`cloud-deleted:${syncOrigin()}:${book.id}`)){
+   throw Error('Truyện đã thay đổi trong lúc tải; hãy kiểm tra lại.');
+  }
+  for(const record of [...packets,manifest]){
+   await db.settings.add({key:(record.kind==='chapter-append'?APPEND_PREFIX:APPEND_PACKET_PREFIX)+book.id+':'+record.key,value:record});
+  }
+  await db.chapters.bulkAdd(newChapters);
+  await db.sources.put(source);
+  await refreshChapterCounts(book.id);
+  check(signal);
+ });
+ if(typeof window!=='undefined'){
+  window.dispatchEvent(new Event('shared-state-changed'));
+ }
+ return newChapters.length;
 }

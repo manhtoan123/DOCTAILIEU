@@ -89,3 +89,10 @@
  .txt-update-chapters pre{margin-inline:10px;padding:10px;font-size:12px}
  .txt-update-pagination{gap:6px;font-size:11px;padding:8px 10px}.txt-update-pagination button{font-size:11px;padding:5px 8px}
 }
+.web-source-body{display:grid;gap:10px}
+.web-source-actions{margin-top:0;padding-top:0;border-top:0}
+.web-source-open-link{display:inline-flex;align-items:center;min-height:38px;padding:7px 12px;border:1px solid var(--ui-border,#d6dfd8);border-radius:6px;background:var(--ui-surface,#fff);color:var(--ui-accent,#41634b);font-size:12px;font-weight:500;text-decoration:none;box-sizing:border-box}
+.web-source-open-link:hover{background:var(--ui-hover,#f2f7f1)}
+.web-source-preview .txt-update-chapters{max-height:18rem}
+:root[data-ui-theme] .web-source-update :is(.txt-update-muted,.txt-update-status,.txt-update-preview,.txt-update-selection-heading,.txt-update-chapters>li,.txt-update-chapter-content label){color:var(--ui-text)}
+:root[data-ui-theme] .web-source-update .txt-update-muted{color:var(--ui-muted)}

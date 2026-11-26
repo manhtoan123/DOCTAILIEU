@@ -9,6 +9,7 @@
 **/playwright-report/
 **/*.tsbuildinfo
 **/local-data/
+local-data/
 **/backups/
 STV-NOVEL-INVENTORY.json
 
@@ -44,4 +45,5 @@ STV-NOVEL-INVENTORY.json
 /test-after-fix.txt
 /test-fix2.txt
 /private-novel/docs/screenshots/
+stv17/translate_cache.json
 

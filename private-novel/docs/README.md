@@ -6,7 +6,7 @@ Rà soát hiện hành: [lỗi tích lũy qua các bản deploy — 26/10/2026](
 
 Rà soát thay đổi gần đây: [hồi quy AI/TTS/cache/tên TXT — 02/11/2026](REGRESSION-AUDIT-2026-11-02.md).
 
-Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hội cải tiến — 14/11/2026](WEB-CODE-GITHUB-IDEAS-REPORT-2026-11-14.md).
+Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hội cải tiến — 14/11/2026](WEB-CODE-GITHUB-IDEAS-REPORT-2026-11-14.md), [changelog rà soát thay đổi cho AI](WEB-CODE-CHANGELOG-AI-CHECK-2026-11-14.md).
 
 ## Hướng dẫn sử dụng và phát triển
 
@@ -20,6 +20,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 
 | Chủ đề | Tài liệu đầu vào | Tài liệu chi tiết khi cần |
 |---|---|---|
+| Thiết kế lại UI chuẩn app | [Đặc tả UI/UX Thư Phòng (Opus 5.5 + REA)](UI-REDESIGN-SPEC.md) | [Nghiên cứu MTC 1.3.2 & 5 app đọc truyện](APP-UI-REDESIGN-RESEARCH.md), hệ token Trắng/Giấy/Tối, gỡ CSS STV, ràng buộc E2E và [bộ skill UI/Mobile](SKILLS-REFERENCE.md) |
 | Giao diện đọc gọn | [Tủ sách, nhập, thông tin truyện và cài đặt](QUIET-UI.md) | Đường dẫn Album, tìm kiếm, điều hướng và bằng chứng kiểm tra |
 | Nghe trong lúc AI streaming | [Nghe streaming TXT](AI-STREAMING-LISTEN-2026-11-02.md) | Đọc đoạn đã đóng, tự chờ/nối theo thứ tự khi bản dịch đổi; EPUB chỉ prefix đã kiểm tra |
 | Đổi model giữ chương đã dịch | [Giữ cache hoàn tất](AI-COMPLETED-CHAPTER-REUSE-2026-11-02.md) | Auto/Fixed/model mới chỉ áp dụng khi chưa có bản hoàn tất tương thích; không tái dùng từng phần khác model |
@@ -36,16 +37,17 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 | Xem trước truyện trong Album | [Thẻ Album và tìm kiếm](ALBUM-PREVIEW-2026-11-02.md) | 3 truyện trước, mở rộng 12; 2/1 cột; ưu tiên đang đọc; ô tích khi Quản lý |
 | Lọc quảng cáo lúc nhập | [Quy tắc lọc và bảo toàn nguồn](IMPORT-ADVERTISING-CLEANUP.md) | Tên/chương TXT, EPUB, PDF, DOCX; chỉ nhận diện rõ; giữ original và sách cũ |
 | Trau chuốt Convert | [Prompt riêng, thay Convert](CONVERT-POLISH.md) | Công cụ → Trau chuốt bản Convert; bản hoàn tất thay Convert để đọc/nghe; giữ nguồn |
-| Convert/tra Name cục bộ | [Chỉ dùng từ điển trên máy](LOCAL-CONVERT-ONLY.md) | Bỏ nhánh máy chủ trong Reader và khung chọn cụm từ |
+| Convert/tra Name cục bộ | [Chỉ dùng từ điển trên máy](LOCAL-CONVERT-ONLY.md), [PackedIndex v2](DICTIONARY-PACKED-CACHE.md) | Bỏ nhánh máy chủ trong Reader và khung chọn cụm từ; cache chỉ mục nhị phân `PackedIndex v2` |
+| Mặc định mở chương & hiệu năng Reader | [Mặc định Bản gốc / Convert](DEFAULT-READER-MODE.md), [Hiệu năng Reader](READER-PERFORMANCE.md) | Cấu hình `defaultMode: 'raw' \| 'convert'` bền vững và tối ưu render văn bản Convert |
 | Cài đặt, prompt và thao tác tủ sách | [Thống nhất cài đặt](SETTINGS-UNIFIED-UX-PLAN.md) | [Danh sách prompt](PROMPT-LIST-1.md), [giao diện AI](AI-UNIFIED-UI-1.md) |
 | Nhật ký và dữ liệu cải tiến dịch AI | [Nhật ký dùng chung và kế hoạch đo đạc L1–L4](AI-LOG-M0.md) | V1 deploy28/10; L1–L4 đã triển khai/deploy29/10, xem bằng chứng và giới hạn trong tài liệu |
 | Liên kết Album, truyện và chương | [Liên kết thật và tab mới](NATIVE-NAVIGATION-LINKS.md) | Chuột phải/Ctrl+click/chuột giữa; Album con giữ vị trí trong URL |
-| Tên truyện, chương và tên file TXT | [Lưu tên hiển thị](TXT-PERSISTED-TITLES-PLAN.md) | [Bổ sung chương từ TXT](TXT-APPEND-1.md), [chia chương](CHAPTER-SPLIT-2.md) |
+| Tên truyện, chương và tên file TXT | [Lưu tên hiển thị](TXT-PERSISTED-TITLES-PLAN.md) | [Bổ sung chương từ TXT](TXT-APPEND-1.md), [chia chương](CHAPTER-SPLIT-2.md), [xuất chương từ TXT gốc](TXT-ORIGINAL-RESPLIT.md) |
 | TXT tự nhận diện | [Tự chọn encoding và tiêu đề dính](TXT-AUTO-READING.md) | Một file/lô/folder/tuyển tập/cập nhật; giữ nguồn gốc và bước xem trước |
 | Sửa/xóa chương tại mục lục | [Thiết kế sửa, xóa và khôi phục](CHAPTER-EDIT-DELETE-DESIGN.md) | Đã triển khai bản tối giản 21/10; giữ chương để khôi phục, xem hợp đồng trong thiết kế |
 | Nhập nhiều file và thư mục | [Kho truyện lớn](BULK-LIBRARY-PLAN.md) | [Bộ chia chương](CHAPTER-REPAIR-M0.md) |
 | Một TXT chứa nhiều truyện | [Nhập tuyển tập](ANTHOLOGY-IMPORT-1.md) | Xem/sửa mốc truyện rồi chia chương trong từng truyện |
-| EPUB | [Nhập EPUB](EPUB-IMPORT-2.md) | [Reader EPUB](EPUB-READER-3.md), [file lớn](EPUB-LARGE-1.md), [bìa](EPUB-COVER-1.md) |
+| EPUB | [Nhập EPUB](EPUB-IMPORT-2.md), [Sửa HTML & chia spine dài](EPUB-HTML-REPAIR.md), [Tuyển tập theo mục lục](EPUB-ANTHOLOGY.md) | [Reader EPUB](EPUB-READER-3.md), [file lớn](EPUB-LARGE-1.md), [bìa](EPUB-COVER-1.md), [chẩn đoán CSP & file gốc](EPUB-ORIGINAL-CSP-DIAGNOSIS.md) |
 | EPUB lớn kẹt khi tải lên | [Khảo sát hướng khôi phục và Multipart Upload](EPUB-LARGE-UPLOAD-OPTIONS.md) | Đối soát quota, tái dùng các phần đã tải và so sánh hướng xuất từng EPUB |
 | Sửa Name không tải lại tài liệu | [Cập nhật tại chỗ](EPUB-LIVE-NAME-UPDATE-2026-11-01.md) | Dùng chung EPUB và PDF/DOCX đã nhập; giữ iframe, CSS và tài nguyên gốc |
 | PDF / DOCX có ảnh | [Nhập tài liệu thành truyện](PDF-DOCX-IMPORT.md) | Chọn nhiều file, mỗi file một truyện; chia theo tiêu đề chương, giữ ảnh/gốc; xem trước và trạng thái deploy trong tài liệu |
@@ -56,7 +58,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 | Wiki nhân vật export/import cùng Name và prompt riêng | [Roadmap đề xuất](CHARACTER-WIKI-ROADMAP.md) | Nhân vật, quan hệ/xưng hô theo thời điểm, quy ước thể loại, thế giới truyện và nguồn dữ kiện; chưa xếp lịch/triển khai |
 | Convert từ điển trên OCI | [Hướng dẫn và giới hạn](OCI-CONVERT.md) | [M0](OCI-CONVERT-M0.md), một profile TXT qua mTLS, giữ chỉ mục trong RAM, local chọn riêng. Chưa deploy |
 | Convert cụm qua Worker/D1 (lịch sử) | [M0 thử nghiệm](SERVER-CONVERT-FREE-M0.md) | Thử nghiệm tra cụm Name trước khi [chuyển về local](LOCAL-CONVERT-ONLY.md) |
-| Dịch AI | [Kế hoạch dịch](AI-TRANSLATION-PLAN.md), [dịch song song](AI-PARALLEL-PLAN.md) | [Dịch cả chương](AI-WHOLE-1.md), [hybrid](AI-HYBRID-HALVES-PLAN.md), [prompt nửa sau](AI-HYBRID-PROMPT-2.md) |
+| Dịch AI | [Kế hoạch dịch](AI-TRANSLATION-PLAN.md), [dịch song song](AI-PARALLEL-PLAN.md) | [Dịch cả chương](AI-WHOLE-1.md), [bỏ chặn 128k](AI-LARGE-SOURCE-M0.md), [tìm/dịch Name trong chương](AI-NAME-DISCOVERY.md), [hybrid](AI-HYBRID-HALVES-PLAN.md), [prompt nửa sau](AI-HYBRID-PROMPT-2.md) |
 | Cấu hình AI thực dùng và thử prompt | [Phạm vi và kiểm chứng](AI-EFFECTIVE-CONFIG-M0.md) | Metadata theo bản dịch, nhiệt độ theo khả năng model và fallback; A/B thủ công tại Cài đặt → Dịch AI & Prompt |
 | Hiệu suất dịch AI | [Chia theo output và đọc/nghe sớm 26/10](AI-LATENCY-RESEARCH-2026-10-26.md) | Plan mới theo output; giữ checkpoint cũ; lease mở slot2 khi an toàn; prefix child hoàn chỉnh và nối audio không lặp; số đo API thật chưa xác minh |
 | Lỗi dịch, streaming và key | [Retry UX](AI-RETRY-UX-PLAN.md) | [Stream](AI-ACTIVITY-STREAM-1.md), [phục hồi](AI-RECOVERY-3.md), [pool key](AI-KEY-POOL-PLAN.md) |
@@ -66,7 +68,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 | Nghe sách | [Hoàn thiện TTS](TTS-COMPLETION-PLAN.md) | [Gateway](TIKTOK-TTS-GATEWAY.md), [giữ phiên nền](TTS-MEDIA-KEEPALIVE-M0.md), [mất mạng](TTS-NETWORK-RESUME-1.md), [phục hồi phát](TTS-PLAYBACK-RECOVERY-1.md) |
 | CapCut v2 và phục hồi nghe sách | [Kết nối phiên](CAPCUT-TTS-SETUP.md), [cache/bộ đệm/phục hồi](TTS-AUTONOMY-M0.md) | Đã bật 10 giọng Việt, cache audio riêng, tối đa 3 request, giữ mốc và Dừng; chưa có cầu nối đăng nhập lại từ điện thoại, chưa xác minh Android nền |
 | Reader và điều hướng | [Kế hoạch Reader/AI 24/10](UI-READER-UX-PLAN.md#ke-hoach-reader-ai-2026-10-24), [URL số](NUMERIC-READER-URL-M0.md) | D1–D2 và phần tách UI của D6 đã làm; D3–D5/controller chưa làm. URL theo vị trí mục lục, link cũ còn dùng; đề xuất UX0 trong cùng tài liệu là việc tiếp theo |
-| Đồng bộ, lưu trữ và sao lưu | [Đồng bộ chỉnh sửa](SYNC-ALL-1.md), [giảm đọc D1](D1-DELTA-1.md) | [Sao lưu](BACKUP-GUIDE.md), [kiểm TTS và khôi phục](TTS-BACKUP-STABILITY-1.md), [checkpoint lưu trữ](STORAGE2-IMPLEMENTATION-CHECKPOINT.md), [R2](R2-SETUP.md) |
+| Đồng bộ, lưu trữ và sao lưu | [Đồng bộ chỉnh sửa](SYNC-ALL-1.md), [Kho chung & phục hồi](CLOUD-SYNC-RECOVERY.md), [giảm đọc D1](D1-DELTA-1.md) | [Sao lưu](BACKUP-GUIDE.md), [sửa xóa sách 400](CLOUD-DELETE-400-HANDOFF.md), [kiểm TTS và khôi phục](TTS-BACKUP-STABILITY-1.md), [checkpoint lưu trữ](STORAGE2-IMPLEMENTATION-CHECKPOINT.md), [R2](R2-SETUP.md) |
 | Triển khai | [Hướng dẫn AI](AI-DEPLOY-GUIDE.md) | [Checklist phát hành](RELEASE-CHECKLIST.md); kiểm tra cấu hình thực tế trước khi dùng lệnh cũ |
 
 ## Trạng thái cần phân biệt
@@ -74,7 +76,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 - **Hiện hành:** [HANDOFF](../../HANDOFF.md) ghi trạng thái triển khai và giới hạn mới nhất; [AGENTS](../../AGENTS.md) quy định cách làm việc.
 - **Kế hoạch gần nhất:** [Settings](SETTINGS-UNIFIED-UX-PLAN.md) đã triển khai theo ghi nhận 18/10; [tên TXT](TXT-PERSISTED-TITLES-PLAN.md) đã triển khai theo ghi nhận 17/10. Đây là hồ sơ thực hiện, không phải backlog tự chạy lại.
 - **Còn kiểm thực tế:** TTS khóa màn hình Android và zoom thủ công theo [kế hoạch Settings](SETTINGS-UNIFIED-UX-PLAN.md). Giả lập viewport không thay thế Android thật.
-- **Lịch sử:** [STATUS.md](STATUS.md), [ưu tiên STV cũ](../../STV-FEATURE-PARITY-PLAN.md), audit/validation có ngày và các bản trong `archive/`. Chỉ đọc khi cần truy nguyên.
+- **Lịch sử:** [STATUS.md](STATUS.md), [ưu tiên STV cũ](archive/STV-FEATURE-PARITY-PLAN.md), audit/validation có ngày và các bản trong `archive/`. Chỉ đọc khi cần truy nguyên.
 - **Nhật ký chuẩn:** [HANDOFF-LOG ở gốc](../../HANDOFF-LOG.md), [DECISIONS ở gốc](../../DECISIONS.md). Các file cùng tên trong `docs/` giữ lịch sử cũ.
 
 ## Bản Android

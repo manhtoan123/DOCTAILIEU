@@ -19,10 +19,10 @@ function stable(value:unknown):unknown{
   return value;
 }
 export function completedAiIdentity(source:AiReadingSource,settings:ReadingAiSettings,names:Names):string{
-  const {model:_model,modelMode:_mode,fallbackModels:_fallback,fallbackOrder:_fallbackOrder,autoModels:_autoModels,...contentSettings}=settings;
+  const {model:_model,modelMode:_mode,fallbackModels:_fallback,fallbackOrder:_fallbackOrder,autoModels:_autoModels,splitParts:_splitParts,...contentSettings}=settings;
   return JSON.stringify(stable([source.bookId,source.id,source.revision,source.text,contentSettings,filterNamesForText(source.text,names)]));
 }
-/** Survives retain() during a preference change, bounded to current + next chapter.
+/** Survives retain() during a preference change, bounded to current + next chapters.
  * Persistent cache remains authoritative after leaving the reader/reloading. */
 export class AiCompletedMemory<T extends AiTranslateClientResponse>{
   private values=new Map<string,T>();
@@ -32,7 +32,7 @@ export class AiCompletedMemory<T extends AiTranslateClientResponse>{
   set(source:AiReadingSource,settings:ReadingAiSettings,names:Names,result:T){
     if(!mayReuseCompletedAi(settings)||!validCompletedAi(result))return;
     const key=completedAiIdentity(source,settings,names);this.values.delete(key);this.values.set(key,result);
-    while(this.values.size>4)this.values.delete(this.values.keys().next().value!);
+    while(this.values.size>16)this.values.delete(this.values.keys().next().value!);
   }
   delete(source:AiReadingSource,settings:ReadingAiSettings,names:Names){
     if(mayReuseCompletedAi(settings))this.values.delete(completedAiIdentity(source,settings,names));

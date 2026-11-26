@@ -166,7 +166,7 @@ Tổng hợp dài hạn theo ngày sau khi log chi tiết hết hạn, dữ li�
 - Catalog lưu revision trang đầu cùng danh sách và quyền công khai trong một bản ghi IndexedDB. Kết nối lại hoặc ngắt thiết bị xóa cache trong giao dịch của thiết bị. Tải lại trang thường giữ cache. Khi danh mục mới đã tải nhưng truy vấn tombstone lỗi, UI bỏ sách cũ vắng mặt trong danh mục mới và giữ bản ghi cache.
 - Workerd/D1 cục bộ đo `unchanged` một statement và `rows_read=1` với kho công khai. Wrangler Pages dev xác minh HTTP revision 4 → unchanged 4 → revision 5 sau khi sửa metadata tổng hợp.
 - Full suite một lượt ở `9e13b85`: 222/246 file đạt, 43 ca lỗi. Chạy riêng 24 file lỗi: 1 file qua. Baseline `0a4a83f` có marker xung đột: 33 ca chưa đối chiếu được, 8 ca cùng lỗi. Danh sách tên ca và log nằm trong `.dsh-tmp/d1-predeploy/`. Build và kiểm tập trung sau sửa catalog đạt. E2E catalog 4/4 trên Edge và bố cục Android mô phỏng với API tổng hợp.
-- [SQL rollback 0024](../scripts/rollback-catalog-meta.sql) đã chuẩn bị. Chưa áp dụng remote, chưa deploy, chưa đo production 24 giờ. [Wrangler D1 local](https://developers.cloudflare.com/d1/wrangler-commands/)
+- [SQL rollback 0024](../scripts/sql/rollback-catalog-meta.sql) đã chuẩn bị. Chưa áp dụng remote, chưa deploy, chưa đo production 24 giờ. [Wrangler D1 local](https://developers.cloudflare.com/d1/wrangler-commands/)
 
 ### Production 18/11/2026
 

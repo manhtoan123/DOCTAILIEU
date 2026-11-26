@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {AiLogResponse} from '../../../shared/types/ai-log';
 import {fetchAiLogs,flushAiLogOutbox} from '../services/ai-log-client';
 import {aggregateAiLogs,aiLogDuration,AI_LOG_TIME_ZONE,type AiLogModelSummary} from '../services/ai-log-stats';
-import './ai-log-page.css';
+import '../styles/ai-log-page.css';
 import {AiLogInsights} from './AiLogInsights';
 
 const clock=new Intl.DateTimeFormat('vi-VN',{timeZone:AI_LOG_TIME_ZONE,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});

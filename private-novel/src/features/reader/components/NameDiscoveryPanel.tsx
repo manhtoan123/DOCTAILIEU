@@ -10,7 +10,7 @@ import type {AiPartsControl} from '../../ai/services/ai-parts';
 import {normalizeLibrarySearch} from '../../library/services/library-search';
 import {canonicalNameKey, displayNameKey, formatNameList} from '../../names-convert/services/name-format';
 import {readNameScope} from '../../names-convert/services/scoped-names';
-import './name-discovery.css';
+import '../styles/name-discovery.css';
 
 export interface NameDiscoveryInput {bookId:string;chapterId:string;revision:number;source:string;title:string;model:string;album:string|null;names:NameEntry[]}
 export interface NameDiscoveryPanelProps {

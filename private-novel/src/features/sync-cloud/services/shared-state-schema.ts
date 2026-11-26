@@ -18,7 +18,7 @@ export type AiToolSettingKey=typeof aiToolSettingKeys[number];
 const aiQualityOrder=['gemini-3.8-flash','gemini-3.7-flash','gemini-3.5-flash','gemini-2.5-flash','qwen/qwen3.8-27b','gemini-3.5-flash-lite','gemma-4-26b-a4b-it','gemini-3-flash-preview'] as const;
 const aiAllowedModels=new Set<string>(AI_MODELS.map(({id})=>id));
 const aiDefaultFallbackOrder=[...aiQualityOrder,...AI_MODELS.map(({id})=>id).filter(id=>!(aiQualityOrder as readonly string[]).includes(id))];
-export const sharedKinds=['name','album-name','convert-name','convert-name-ai-keys','common-name','name-pack','local-vietphrase','book','ai-settings','ai-fallback','ai-tool-settings','reader','reader-options','progress','tts-cursor','albums','chapter','dictionary','chapter-append-packet','chapter-append','chapter-state'] as const;
+export const sharedKinds=['name','album-name','convert-name','convert-name-ai-keys','common-name','name-pack','local-vietphrase','stv17-excludes','book','book-source','ai-settings','ai-fallback','ai-tool-settings','reader','reader-options','progress','tts-cursor','albums','chapter','dictionary','chapter-append-packet','chapter-append','chapter-state'] as const;
 export type SharedKind=typeof sharedKinds[number];
 export interface SharedRecord {kind:SharedKind;bookId?:string;key:string;value:unknown}
 function invalid():never{throw new Error('Dữ liệu đồng bộ không hợp lệ; bản trên máy được giữ.');}
@@ -35,7 +35,7 @@ export function validateSharedDescriptor(value:Pick<SharedRecord,'kind'|'bookId'
 function validateRecord(value:unknown,descriptorOnly:boolean):SharedRecord{
  const input=object(value),kind=enumValue(input.kind,sharedKinds) as SharedKind;
  const bookId=input.bookId===undefined?undefined:string(input.bookId,200),key=string(input.key,kind==='album-name'?800:300,true);
- const bookKinds=['name','book','progress','tts-cursor','chapter','chapter-append-packet','chapter-append','chapter-state'];
+ const bookKinds=['name','book','book-source','progress','tts-cursor','chapter','chapter-append-packet','chapter-append','chapter-state'];
  if(bookKinds.includes(kind)&&!bookId||!bookKinds.includes(kind)&&kind!=='ai-settings'&&bookId)invalid();
  if(!['name','album-name','convert-name','common-name','name-pack','ai-tool-settings','chapter','dictionary','chapter-append-packet','chapter-append'].includes(kind)&&key!=='')invalid();
  if(kind==='album-name')parseAlbumNameKey(key);
@@ -98,6 +98,26 @@ function validateRecord(value:unknown,descriptorOnly:boolean):SharedRecord{
    if(typeof v.includeContext!=='boolean')invalid();
    record.value={target:enumValue(v.target,['google-ai','gemini-web']),googleTemplate:string(v.googleTemplate,8000),geminiTemplate:string(v.geminiTemplate,8000),includeContext:v.includeContext};
   }else{const v=object(input.value);if(typeof v.splitParts!=='boolean')invalid();record.value={splitParts:v.splitParts};}
+ }else if(kind==='stv17-excludes'){
+  const v=object(input.value);if(!Array.isArray(v.domains)||v.domains.length>2000)invalid();
+  const seen=new Set<string>(),domains:string[]=[];
+  for(const item of v.domains){
+   const d=string(item,256);
+   if(d!==d.trim().toLowerCase()||/^www\./.test(d)||/[\s\\/?#:]/.test(d)||seen.has(d))invalid();
+   seen.add(d);domains.push(d);
+  }
+  record.value={domains,updatedAt:number(v.updatedAt,0)};
+ }else if(kind==='book-source'){
+  const v=object(input.value),rawUrl=string(v.url,1000);
+  if(rawUrl!==rawUrl.trim())invalid();
+  let parsed:URL;try{parsed=new URL(rawUrl);}catch{invalid();}
+  if((parsed.protocol!=='http:'&&parsed.protocol!=='https:')||parsed.username||parsed.password)invalid();
+  record.value={
+   url:rawUrl,
+   updatedAt:number(v.updatedAt,0),
+   ...(v.lastCheckedAt===undefined?{}:{lastCheckedAt:number(v.lastCheckedAt,0)}),
+   ...(v.lastRemoteCount===undefined?{}:{lastRemoteCount:number(v.lastRemoteCount,0)}),
+  };
  }else if(kind==='book'){const v=object(input.value);record.value={title:string(v.title,BOOK_METADATA_MAX_CHARS),author:string(v.author,BOOK_METADATA_MAX_CHARS,true),...(v.displayTitle===undefined?{}:{displayTitle:string(v.displayTitle,BOOK_METADATA_MAX_CHARS)}),...(v.cover===undefined?{}:{cover:validateSharedImage(v.cover)}),...(v.album===undefined?{}:{album:album(v.album)})};}
  else if(kind==='ai-settings'){
   const v=object(input.value),settings=validatePromptSettings(v);

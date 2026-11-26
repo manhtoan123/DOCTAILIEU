@@ -147,3 +147,60 @@ test('offline preload continues when leaving StoryDetail to Library and displays
     releaseCh2();
   }
 });
+
+test('completed chapter and 3 prewarmed chapters survive leaving Reader and full page reload with 0 extra AI calls',async({page})=>{
+  await setupBaseRoutes(page);
+  const persistBookId='51000000-0000-4000-8000-000000000009';
+  const ids=[1,2,3,4].map(n=>`52000000-0000-4000-8000-00000000001${n}`);
+  const texts=[1,2,3,4].map(n=>`第${n}章\n韩立修炼功法，境界稳步提升。`);
+  let aiCalls=0;
+
+  await page.route('**/api/ai/translate',async r=>{
+    aiCalls++;
+    const input=r.request().postDataJSON() as {model:string;text:string};
+    const idx=texts.findIndex(t=>input.text.includes(t));
+    await r.fulfill({json:{model:input.model,result:`Bản dịch chương ${idx+1}.`,finishReason:'STOP',inputTokens:10,outputTokens:20}});
+  });
+
+  await page.goto('/',{waitUntil:'domcontentloaded'});
+  await page.evaluate(async({bookId,ids,texts})=>{
+    const {db}=await import('/src/core/db.ts');
+    const {AI_DEFAULTS}=await import('/src/features/ai/services/ai-reading.ts');
+    const {offlinePreloadStore}=await import('/src/features/ai/services/offline-preload-store.ts');
+    await offlinePreloadStore.deleteDatabase();
+    await db.books.put({id:bookId,title:'Truyện Giữ Prewarm',author:'Tác giả',status:'ready',createdAt:1,updatedAt:1,chapterCount:4,charCount:200});
+    await db.chapters.bulkPut(ids.map((id,i)=>({bookId,id,order:i,title:`Chương ${i+1}`,text:texts[i],revision:1,sourceId:'src'})));
+    await db.settings.put({key:'reader-options',value:{preloadAi:true,preloadAiCount:3,autoNext:false}});
+    await db.settings.put({key:`ai-book-settings:${bookId}`,value:{...AI_DEFAULTS,model:'gemma-4-26b-a4b-it',modelMode:'auto'}});
+    await db.progress.put({bookId,chapterId:ids[0],paragraph:0,offset:0,revision:1,updatedAt:1});
+  },{bookId:persistBookId,ids,texts});
+
+  await page.goto(`/read/${persistBookId}/${ids[0]}`,{waitUntil:'domcontentloaded'});
+  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
+  await expect(page.locator('.prose')).toContainText('Bản dịch chương 1.');
+  await page.locator('.ai-trigger').click();
+  const panel=page.getByRole('dialog',{name:'Dịch AI',exact:true});
+  await expect(panel.locator('.ai-model-row').filter({hasText:'Chương sau'})).toContainText('Sẵn 3/3 chương',{timeout:15000});
+  expect(aiCalls).toBe(4);
+
+  // 1. Leave Reader to Library and re-enter -> 0 extra AI calls!
+  await panel.getByRole('button',{name:'Ẩn Dịch AI',exact:true}).click();
+  await page.getByRole('link',{name:'← Tủ sách'}).click();
+  await expect(page.getByRole('heading',{name:'Tủ sách'})).toBeVisible();
+  await page.getByRole('link',{name:'Mở sách →'}).first().click();
+  await expect(page.locator('.prose')).toContainText('Bản dịch chương 1.');
+  await page.locator('.ai-trigger').click();
+  await expect(panel.locator('.ai-model-row').filter({hasText:'Chương sau'})).toContainText('Sẵn 3/3 chương');
+  expect(aiCalls).toBe(4);
+
+  // 2. Full page reload (simulates closing & reopening the app) -> 0 extra AI calls!
+  await page.reload({waitUntil:'domcontentloaded'});
+  await expect(page.locator('.prose')).toContainText('Bản dịch chương 1.');
+  await page.locator('.ai-trigger').click();
+  await expect(panel.locator('.ai-model-row').filter({hasText:'Chương sau'})).toContainText('Sẵn 3/3 chương');
+  await panel.locator('.ai-history-details > summary').click();
+  for(const label of ['Chương này','Chương sau (+1)','Chương sau (+2)','Chương sau (+3)']){
+    await expect(panel.locator('.ai-division-meta').filter({hasText:label})).toBeVisible();
+  }
+  expect(aiCalls).toBe(4);
+});

@@ -10,6 +10,7 @@ import {uid,type Book,type Progress,type Chapter,type DictKind,defaults} from '.
 import {AI_COMMON_KEYS,CONVERT_NAMES_KEY,formatConvertNames,parseConvertNames,validateAiCommonKeys,type ConvertName} from '../../names-convert/services/convert-names';
 import {LOCAL_VIETPHRASE_KEY,readLocalVietphrase} from '../../names-convert/services/local-vietphrase';
 import {NAME_PACKS_KEY,NAME_PACK_MAX_COUNT,normalizeNamePackContent,readNamePacks,validateNamePackStore,type NamePack} from '../../names-convert/services/name-packs';
+import {STV17_EXCLUDES_KEY,validateStv17ExcludesValue} from '../../names-convert/services/stv17-excludes';
 import {ALBUM_REGISTRY_KEY,type AlbumRegistry} from '../../library/services/album-registry';
 import {AI_FALLBACK_SETTINGS_KEY,readAiFallbackSettings} from '../../ai/services/ai-fallback';
 import {AI_NAME_PROMPT_KEY} from '../../ai/services/ai-name-discovery';
@@ -25,8 +26,9 @@ import {applyAppendRecord,prepareAppendRecord,type PreparedAppend} from '../../i
 export const SHARED_CHAPTER_PREFIX='shared-chapter:';
 export const SHARED_COMMON_PREFIX='shared-common-name:';
 export const SHARED_DICTIONARY_PREFIX='shared-dictionary:';
+export const BOOK_SOURCE_PREFIX='book-source:';
 const aiToolSettingMap:Record<string,string>={'name-discovery-prompt':AI_NAME_PROMPT_KEY,'convert-polish-prompt':POLISH_PROMPT_KEY,'convert-polish-options':POLISH_OPTIONS_KEY,'word-lookup-settings':WORD_LOOKUP_SETTINGS_KEY};
-export const sharedSettingsKey=(r:SharedRecord)=>r.kind==='chapter-state'?CHAPTER_STATE_PREFIX+r.bookId:r.kind==='chapter-append'?APPEND_PREFIX+r.bookId+':'+r.key:r.kind==='chapter-append-packet'?APPEND_PACKET_PREFIX+r.bookId+':'+r.key:r.kind==='reader'?'reader':r.kind==='reader-options'?'reader-options':r.kind==='albums'?ALBUM_REGISTRY_KEY:r.kind==='ai-settings'?(r.bookId?aiBookSettingsKey(r.bookId):'ai-translate-settings'):r.kind==='ai-fallback'?AI_FALLBACK_SETTINGS_KEY:r.kind==='convert-name-ai-keys'?AI_COMMON_KEYS:r.kind==='local-vietphrase'?LOCAL_VIETPHRASE_KEY:r.kind==='ai-tool-settings'?aiToolSettingMap[r.key]??'':r.kind==='chapter'?`${SHARED_CHAPTER_PREFIX}${r.bookId}:${r.key}`:r.kind==='album-name'?albumNameSetting(r.key):r.kind==='common-name'?SHARED_COMMON_PREFIX+encodeURIComponent(r.key):r.kind==='dictionary'?SHARED_DICTIONARY_PREFIX+r.key:'';
+export const sharedSettingsKey=(r:SharedRecord)=>r.kind==='chapter-state'?CHAPTER_STATE_PREFIX+r.bookId:r.kind==='chapter-append'?APPEND_PREFIX+r.bookId+':'+r.key:r.kind==='chapter-append-packet'?APPEND_PACKET_PREFIX+r.bookId+':'+r.key:r.kind==='reader'?'reader':r.kind==='reader-options'?'reader-options':r.kind==='albums'?ALBUM_REGISTRY_KEY:r.kind==='ai-settings'?(r.bookId?aiBookSettingsKey(r.bookId):'ai-translate-settings'):r.kind==='ai-fallback'?AI_FALLBACK_SETTINGS_KEY:r.kind==='convert-name-ai-keys'?AI_COMMON_KEYS:r.kind==='local-vietphrase'?LOCAL_VIETPHRASE_KEY:r.kind==='stv17-excludes'?STV17_EXCLUDES_KEY:r.kind==='book-source'?BOOK_SOURCE_PREFIX+r.bookId:r.kind==='ai-tool-settings'?aiToolSettingMap[r.key]??'':r.kind==='chapter'?`${SHARED_CHAPTER_PREFIX}${r.bookId}:${r.key}`:r.kind==='album-name'?albumNameSetting(r.key):r.kind==='common-name'?SHARED_COMMON_PREFIX+encodeURIComponent(r.key):r.kind==='dictionary'?SHARED_DICTIONARY_PREFIX+r.key:'';
 async function localCursor(bookId:string){const row=await db.settings.get('tts-cursor-shared:'+bookId),mirror=readTtsCursor(bookId);if(row?.value===null)return null;const saved=row?.value as TtsCursor|undefined;const chosen=mirror&&(!saved||mirror.updatedAt>saved.updatedAt)?mirror:saved;return chosen&&isHiddenChapter(await db.books.get(bookId),chosen.chapterId)?null:chosen;}
 /** Book metadata replicated to other devices; the persisted Vietnamese title travels with it. */
 function bookMetadata(b:Book){return {title:b.title,author:b.author??'',...(b.displayTitle?{displayTitle:b.displayTitle}:{}),...(b.cover?{cover:b.cover}:{}),...(b.album?{album:b.album}:{})};}
@@ -35,7 +37,7 @@ export async function captureSharedRecords():Promise<SharedRecord[]>{
  await db.transaction('r',[db.books,db.names,db.settings,db.progress],async()=>{
   const books=await db.books.where('status').equals('ready').toArray(),ids=new Set(books.map(b=>b.id));
   const push=(r:SharedRecord)=>records.push(normalizeLocal(r));
-  for(const b of books){push({kind:'book',bookId:b.id,key:'',value:bookMetadata(b)});const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${b.id}`))?.value as {sha256:string}|undefined;if(ack){const stored=await db.settings.get(CHAPTER_STATE_PREFIX+b.id);if(stored||b.hiddenChapterIds?.length)push({kind:'chapter-state',bookId:b.id,key:'',value:{version:1,baseSha256:ack.sha256,hiddenIds:b.hiddenChapterIds??[]}});}}
+  for(const b of books){push({kind:'book',bookId:b.id,key:'',value:bookMetadata(b)});const sourceRow=(await db.settings.get(BOOK_SOURCE_PREFIX+b.id))?.value;if(sourceRow!=null)push({kind:'book-source',bookId:b.id,key:'',value:sourceRow});const ack=(await db.settings.get(`cloud-uploaded:${syncOrigin()}:${b.id}`))?.value as {sha256:string}|undefined;if(ack){const stored=await db.settings.get(CHAPTER_STATE_PREFIX+b.id);if(stored||b.hiddenChapterIds?.length)push({kind:'chapter-state',bookId:b.id,key:'',value:{version:1,baseSha256:ack.sha256,hiddenIds:b.hiddenChapterIds??[]}});}}
   for(const n of await db.names.toArray())if(ids.has(n.bookId))push({kind:'name',bookId:n.bookId,key:n.key,value:n.value});
   for(const p of await db.progress.toArray())if(ids.has(p.bookId))push({kind:'progress',bookId:p.bookId,key:'',value:p});
   for(const key of ['reader','reader-options',ALBUM_REGISTRY_KEY,'ai-translate-settings',AI_FALLBACK_SETTINGS_KEY,CONVERT_NAMES_KEY,AI_COMMON_KEYS]){
@@ -46,6 +48,8 @@ export async function captureSharedRecords():Promise<SharedRecord[]>{
    else push({kind:key==='reader'?'reader':key==='reader-options'?'reader-options':key===ALBUM_REGISTRY_KEY?'albums':'ai-settings',key:'',value:row.value});
   }
   const vp=await readLocalVietphrase();if(vp.entries.length)push({kind:'local-vietphrase',key:'',value:{entries:vp.entries}});
+  const stv17Excludes=(await db.settings.get(STV17_EXCLUDES_KEY))?.value;
+  if(stv17Excludes!=null)push({kind:'stv17-excludes',key:'',value:validateStv17ExcludesValue(stv17Excludes)});
   for(const pack of await readNamePacks()){
    const candidate:SharedRecord={kind:'name-pack',key:pack.id,value:{...pack,content:normalizeNamePackContent(pack.content).content}};
    if(new TextEncoder().encode(JSON.stringify(candidate)).length<=SHARED_STATE_MAX_ROW_BYTES)push(candidate);
@@ -75,6 +79,8 @@ export async function readLocalSharedRecord(descriptor:Pick<SharedRecord,'kind'|
  else if(r.kind==='convert-name')value=((await db.settings.get(CONVERT_NAMES_KEY))?.value as ConvertName[]|undefined)?.find(n=>n.key===r.key)?.value;
  else if(r.kind==='name-pack'){const pack=(await readNamePacks()).find(p=>p.id===r.key);value=pack?{...pack,content:normalizeNamePackContent(pack.content).content}:undefined;}
  else if(r.kind==='local-vietphrase'){const vp=await readLocalVietphrase();value=vp.entries.length?{entries:vp.entries}:undefined;}
+ else if(r.kind==='stv17-excludes'){const raw=(await db.settings.get(STV17_EXCLUDES_KEY))?.value;value=raw!=null?validateStv17ExcludesValue(raw):undefined;}
+ else if(r.kind==='book-source'){value=(await db.settings.get(BOOK_SOURCE_PREFIX+r.bookId!))?.value??undefined;}
  else if(r.kind==='ai-fallback'){const raw=(await db.settings.get(AI_FALLBACK_SETTINGS_KEY))?.value;value=raw!==undefined?readAiFallbackSettings(raw):undefined;}
  else if(r.kind==='convert-name-ai-keys'){const raw=(await db.settings.get(AI_COMMON_KEYS))?.value;value=raw!==undefined?validateAiCommonKeys(raw):undefined;}
  else if(r.kind==='book'){const b=await db.books.get(r.bookId!);if(b?.status==='ready')value=bookMetadata(b);}
@@ -138,7 +144,7 @@ export async function applyLocalSharedRecord(record:SharedRecord,expected:string
   const old=(await db.settings.get(ALBUM_REGISTRY_KEY))?.value as AlbumRegistry|undefined,next=record.value as AlbumRegistry|null;
   if(next)await db.settings.put({key:ALBUM_REGISTRY_KEY,value:next});else await db.settings.delete(ALBUM_REGISTRY_KEY);
  }else{
-  const key=sharedSettingsKey(record);if(record.value===null&&['reader','reader-options','ai-settings','ai-fallback','convert-name-ai-keys','ai-tool-settings'].includes(record.kind))await db.settings.delete(key);else await db.settings.put({key,value:['album-name','common-name','dictionary'].includes(record.kind)?record:record.value});
+  const key=sharedSettingsKey(record);if(record.value===null&&['reader','reader-options','ai-settings','ai-fallback','convert-name-ai-keys','ai-tool-settings','stv17-excludes','book-source'].includes(record.kind))await db.settings.delete(key);else await db.settings.put({key,value:['album-name','common-name','dictionary'].includes(record.kind)?record:record.value});
  }
 }
 const sameAppend=(a:SharedRecord,b:SharedRecord)=>JSON.stringify(a)===JSON.stringify(b);
