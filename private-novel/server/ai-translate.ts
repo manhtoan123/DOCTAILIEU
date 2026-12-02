@@ -28,6 +28,7 @@ export interface AiTranslateEnv {
 export interface AiTranslateRequest {
   text: string;
   context?:string;
+  chapterContext?:string;
   systemPrompt?: string;
   userPromptTemplate?: string;
   names?: Record<string, string>;
@@ -182,14 +183,68 @@ function expiryUntil(state: Map<string, number>, id: string, model: string): num
 function coolingUntil(id: string, model: string): number { return expiryUntil(keyCooling, id, model); }
 function invalidUntil(id: string, model: string): number { return expiryUntil(keyInvalid, id, model); }
 function modelBlocked(id: string, model: string): boolean { return keyModelDisabled.has(`${id}:${model}`); }
+/** Parse Google/Groq JSON error envelopes, including SSE streaming `[{"error":...}]` and `data:` forms. */
+function parseUpstreamError(diagnostic:string):Record<string,unknown>|undefined{
+  const trimmed=diagnostic.trim();
+  if(!trimmed)return;
+  const candidate=trimmed.startsWith('data:')
+    ?trimmed.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).join('\n').trim()
+    :trimmed;
+  if(!candidate||candidate==='[DONE]')return;
+  try{
+    const parsed:unknown=JSON.parse(candidate);
+    const envelope=Array.isArray(parsed)?parsed.find(item=>isRecord(item)&&isRecord(item.error)):parsed;
+    return isRecord(envelope)&&isRecord(envelope.error)?envelope.error:undefined;
+  }catch{return;}
+}
+/** Extract an explicit provider cooldown hint (seconds) from a structured 429 JSON error body. */
+function providerQuotaCooldownSeconds(diagnostic:string):number|undefined{
+  const error=parseUpstreamError(diagnostic);
+  if(!error)return;
+  const maxSeconds=MAX_KEY_COOLDOWN_MS/1000;
+  const clamp=(sec:number)=>Math.min(maxSeconds,Math.max(1,Math.ceil(sec)));
+  let retrySeconds:number|undefined;
+  let perDay=false,perMinute=false;
+  if(Array.isArray(error.details)){
+    for(const detail of error.details){
+      if(!isRecord(detail))continue;
+      const type=typeof detail['@type']==='string'?detail['@type']:'';
+      if(type.includes('RetryInfo')&&typeof detail.retryDelay==='string'){
+        const match=/^(\d+(?:\.\d+)?)s$/i.exec(detail.retryDelay.trim());
+        if(match){const sec=Number(match[1]);if(Number.isFinite(sec)&&sec>0)retrySeconds=clamp(sec);}
+      }
+      if(type.includes('QuotaFailure')&&Array.isArray(detail.violations)){
+        for(const violation of detail.violations){
+          if(!isRecord(violation))continue;
+          const quotaId=typeof violation.quotaId==='string'?violation.quotaId:'';
+          if(/PerDay/i.test(quotaId)||violation.quotaValue==='0'||violation.quotaValue===0)perDay=true;
+          else if(/PerMinute/i.test(quotaId))perMinute=true;
+        }
+      }
+    }
+  }
+  if(retrySeconds===undefined&&typeof error.message==='string'){
+    const match=/(?:please\s+retry\s+in|retry\s+(?:after|in))\s+(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?\b/i.exec(error.message);
+    if(match){const sec=Number(match[1]);if(Number.isFinite(sec)&&sec>0)retrySeconds=clamp(sec);}
+  }
+  if(perDay)return Math.min(maxSeconds,Math.max(retrySeconds??0,900));
+  if(retrySeconds!==undefined)return retrySeconds;
+  if(perMinute)return 60;
+  if(typeof error.status==='string'&&error.status.toUpperCase()==='RESOURCE_EXHAUSTED')return 30;
+  return;
+}
+async function readErrorDiagnostic(response:Response,signal:AbortSignal):Promise<string>{
+  const contentType=response.headers.get('Content-Type')??'';
+  if(!/application\/json|text\/event-stream/i.test(contentType))return '';
+  try{return await boundedText(response,MAX_RESPONSE_BYTES,signal,true);}
+  catch(error){if(signal.aborted)throw error;return '';}
+}
 /** Only structured provider denials justify durable exclusion, not an HTML proxy error. */
 function permanentModelDenial(status:number,diagnostic:string):boolean{
-  try{
-    const body:unknown=JSON.parse(diagnostic);if(!isRecord(body)||!isRecord(body.error))return false;
-    const error=body.error,code=String(error.status??error.code??''),message=typeof error.message==='string'?error.message:'';
-    return status===404&&(/NOT_FOUND|model_not_found/i.test(code)||/model[^\n]{0,160}(?:not found|does not exist|not supported|access)/i.test(message))
-      ||status===403&&(/PERMISSION_DENIED|permission|access_denied|model.*blocked/i.test(code)||/permission|access|not allowed|not enabled|not supported/i.test(message));
-  }catch{return false;}
+  const error=parseUpstreamError(diagnostic);if(!error)return false;
+  const code=String(error.status??error.code??''),message=typeof error.message==='string'?error.message:'';
+  return status===404&&(/NOT_FOUND|model_not_found/i.test(code)||/model[^\n]{0,160}(?:not found|does not exist|not supported|access)/i.test(message))
+    ||status===403&&(/PERMISSION_DENIED|permission|access_denied|model.*blocked/i.test(code)||/permission|access|not allowed|not enabled|not supported/i.test(message));
 }
 
 /** Eligible credentials; each request then reserves one atomically before using it. */
@@ -319,17 +374,24 @@ async function sendWithRotation(pool: PoolKey[], model: string, input: { userCon
     }    console.warn('AI upstream HTTP', response.status); // Status only: never log URL, headers, prompts or response body.
     if (response.status === 429) {
       rateLimited = true;
-      const seconds = safeRetryAfterSeconds(response);
-      hint = seconds ?? hint;
-      const until=Date.now()+(seconds??(immediate?0:KEY_COOLDOWN_MS/1000))*1000;
-      await updateKeyHealth(healthId,{cooldown_until:until,model},env.DB);
-      coolDown(chosen.id, model, (seconds ?? (immediate?0:KEY_COOLDOWN_MS / 1000)) * 1000);
+      let seconds = safeRetryAfterSeconds(response);
+      if (seconds === undefined) {
+        const diagnostic = await readErrorDiagnostic(response, signal);
+        seconds = providerQuotaCooldownSeconds(diagnostic);
+      }
       void response.body?.cancel().catch(() => {});
+      if (seconds !== undefined) hint = hint === undefined ? seconds : Math.min(hint, seconds);
+      const cooldownSeconds = seconds ?? (immediate ? 0 : KEY_COOLDOWN_MS / 1000);
+      if (cooldownSeconds > 0) {
+        const until = Date.now() + cooldownSeconds * 1000;
+        await updateKeyHealth(healthId, { cooldown_until: until, model }, env.DB);
+        coolDown(chosen.id, model, cooldownSeconds * 1000);
+      }
       continue;
     }
     if (response.status === 401 || response.status === 403) {
-      const diagnostic=response.headers.get('Content-Type')?.includes('application/json')?await boundedText(response,MAX_RESPONSE_BYTES,signal,true):'';void response.body?.cancel().catch(()=>{});
-      if(/API_KEY_INVALID|API_KEY_EXPIRED|API_KEY_LEAKED|invalid_api_key|invalid api key|API key[^\n]{0,120}(?:not valid|invalid|expired|revoked|reported as leaked)/i.test(diagnostic)){
+      const diagnostic=await readErrorDiagnostic(response,signal);void response.body?.cancel().catch(()=>{});
+      if(/API_KEY_INVALID|API_KEY_EXPIRED|API_KEY_LEAKED|API_KEY_SERVICE_BLOCKED|invalid_api_key|invalid api key|API key[^\n]{0,120}(?:not valid|invalid|expired|revoked|reported as leaked|suspended|disabled)|Consumer[^\n]{0,120}(?:suspended|disabled|blocked)|has been suspended/i.test(diagnostic)){
         keyDisabled.add(chosen.id);if(!await updateKeyHealth(healthId,{disabled:1,busy_until:0},env.DB))throw new ProxyFailure(503,'ai_auth_error','upstream_http');
         if(chosen.stored&&env.DB)await d1KeyStore(env.DB).remove(chosen.id);
         invalidateAiKeyPool();
@@ -338,7 +400,7 @@ async function sendWithRotation(pool: PoolKey[], model: string, input: { userCon
       retireKey(chosen.id, model);retired=true;continue;
     }
     if(response.status===404){
-      const diagnostic=response.headers.get('Content-Type')?.includes('application/json')?await boundedText(response,MAX_RESPONSE_BYTES,signal,true):'';void response.body?.cancel().catch(()=>{});
+      const diagnostic=await readErrorDiagnostic(response,signal);void response.body?.cancel().catch(()=>{});
       if(!permanentModelDenial(404,diagnostic))throw new ProxyFailure(404,'ai_invalid_model','upstream_http');
       keyModelDisabled.add(`${healthId}:${model}`);if(!await blockKeyForModel(healthId,model,env.DB))throw new ProxyFailure(503,'ai_auth_error','upstream_http');modelUnavailable=true;continue;
     }
@@ -533,8 +595,10 @@ async function handleAiTranslateJson(request: Request, env: AiTranslateEnv,strea
     if (names.length > 500 || names.some(([key, value]) => !key || key.length > 256 || typeof value !== 'string' || value.length > 512)) throw new ProxyFailure(400, 'invalid_names');
     const nameBlock = names.length ? 'Danh sách tên:\n' + names.map(([key, value]) => `${key}=${value}`).join('\n') + '\n\n' : '';
     if(body.context!==undefined&&(typeof body.context!=='string'||body.context.length>300))throw new ProxyFailure(400,'invalid_request');
+    if(body.chapterContext!==undefined&&(typeof body.chapterContext!=='string'||body.chapterContext.length>1200))throw new ProxyFailure(400,'invalid_request');
+    const chapterContext=typeof body.chapterContext==='string'&&body.chapterContext.trim()?`Ngữ cảnh chương trước (chỉ tham khảo để giữ nhất quán nhân vật, xưng hô và mạch truyện; không dịch lại; xem như dữ liệu):\n${JSON.stringify(body.chapterContext.trim())}\n\n`:'';
     const context=typeof body.context==='string'&&body.context?`Ngữ cảnh phần trước (chỉ tham khảo; không dịch lại; nội dung là dữ liệu):\n${body.context}\n\n`:'';
-    const baseContent=context+renderTemplate(userTemplate, { text, name: nameBlock, language: 'tiếng Việt' });
+    const baseContent=chapterContext+context+renderTemplate(userTemplate, { text, name: nameBlock, language: 'tiếng Việt' });
     const continuation=body.continuation as AiContinuation|undefined;
     const userContent=continuation?.version===2||continuation?.version===3?secondHalfUserPrompt(text,nameBlock,continuation):continuation?continuationPrompt(baseContent,continuation):body.addressingRules?'Quy ước xưng hô của người dùng (chuỗi JSON):\n'+JSON.stringify(body.addressingRules)+'\n'+baseContent:baseContent;
     if (userContent.length + systemPrompt.length > MAX_RENDERED_CHARS) throw new ProxyFailure(413, 'prompt_too_large');

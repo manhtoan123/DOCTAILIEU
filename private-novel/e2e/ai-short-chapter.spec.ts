@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openSpeechPanel} from './_helpers/reader-panels';
 const book='short-whole-book',chapter='short-whole-chapter',raw='合成故事。'.repeat(900),translated='Bản dịch tổng hợp đã hoàn tất.';
 test.beforeEach(async({context})=>{await context.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated synthetic fixture'}}));});
 async function seed(page:Page,parallel:boolean){
@@ -45,7 +46,7 @@ for(const stop of [false,true])test(`streamed draft is readable before final, ex
   return new Response(new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode(JSON.stringify({type:'text',text:'Đoạn xem trước hoàn chỉnh.\nCâu còn đang viết'})+'\n'));(window as any).__finishPreview=()=>{controller.enqueue(new TextEncoder().encode(JSON.stringify({type:'result',status:200,headers:{},data:{result:'Đoạn xem trước hoàn chỉnh.\nBản cuối hoàn tất.',model:body.model,finishReason:'STOP',inputTokens:1,outputTokens:1}})+'\n'));controller.close();};}}),{headers:{'Content-Type':'application/x-ndjson'}});
  };});
  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.locator('.prose')).toContainText('Đoạn xem trước hoàn chỉnh.');await expect(page.locator('.prose')).not.toContainText('Câu còn đang viết');expect((await snapshot(page)).full).toBe(0);
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await expect(page.getByRole('button',{name:/^▶ Nghe/})).toBeDisabled();await page.getByRole('dialog',{name:'Nghe sách',exact:true}).getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();
+ await openSpeechPanel(page);await expect(page.getByRole('button',{name:/^▶ Nghe/})).toBeDisabled();await page.getByRole('dialog',{name:'Nghe sách',exact:true}).getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();
  if(stop){await page.getByRole('button',{name:'Dừng chương này',exact:true}).first().click();await expect(page.locator('.prose')).not.toContainText('Đoạn xem trước hoàn chỉnh.');expect((await snapshot(page)).full).toBe(0);}
  else{await page.evaluate(()=>(window as any).__finishPreview());await expect(page.locator('.prose')).toContainText('Bản cuối hoàn tất.');await expect.poll(async()=>(await snapshot(page)).full).toBe(1);}
  expect(await page.evaluate(()=>(window as any).__previewCalls)).toBe(1);expect((await snapshot(page)).text).toBe(raw);

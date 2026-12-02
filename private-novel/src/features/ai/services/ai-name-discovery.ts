@@ -6,8 +6,8 @@ import {isTransientAiFailure} from './ai-recovery';
 import {AI_TOOL_REQUEST_LIMIT} from './ai-scheduler';
 import type {ReadingAiSettings} from '../types/ai-settings-type';
 import {readAiNameResult,type AiNameCandidate} from '../../../shared/ai-name-result';
-export {readAiNameResult,type AiNameCandidate};
-export const AI_NAME_PROMPT_KEY='ai-name-discovery-prompt:v1';
+import {AI_NAME_PROMPT_KEY} from './ai-tool-keys';
+export {AI_NAME_PROMPT_KEY,readAiNameResult,type AiNameCandidate};
 export const AI_NAME_PART_CHARS=2500;
 export const DEFAULT_AI_NAME_PROMPT=`Bạn là chuyên gia dịch thuật tiểu thuyết mạng Trung Quốc (Tiên hiệp, Huyền huyễn, ACG, Kinh dị dân gian...) kiêm chuyên gia tối ưu từ điển cho các công cụ dịch máy (Quick Translator, Vietphrase, Sáng Tác Việt).
 

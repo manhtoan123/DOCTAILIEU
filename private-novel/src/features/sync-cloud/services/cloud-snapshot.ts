@@ -62,9 +62,14 @@ export async function createCloudSnapshot(bookId:string):Promise<Uint8Array>{
 export async function createCloudSnapshotWithMetadata(bookId:string):Promise<{bytes:Uint8Array;book:Book}>{
   const snapshot=await db.transaction('r',[db.books,db.chapters,db.names,db.settings],async()=>{
     const book=await db.books.get(bookId);if(!book||book.status!=='ready')throw new Error('Truyện chưa sẵn sàng đồng bộ.');
-    const chapters=(await db.chapters.where('bookId').equals(bookId).sortBy('order')).map((chapter,order)=>({...chapter,order,sourceId:''}));
-    const merged=new Map((await readConvertNames()).map(name=>[name.key,name.value]));
-    for(const name of await readEffectiveBookNames(bookId))merged.set(name.key,name.value);
+    const [rawChapters,convertNames,effectiveNames]=await Promise.all([
+      db.chapters.where('bookId').equals(bookId).sortBy('order'),
+      readConvertNames(),
+      readEffectiveBookNames(bookId),
+    ]);
+    const chapters=rawChapters.map((chapter,order)=>({...chapter,order,sourceId:''}));
+    const merged=new Map(convertNames.map(name=>[name.key,name.value]));
+    for(const name of effectiveNames)merged.set(name.key,name.value);
     const active=chapters.filter(c=>!book.hiddenChapterIds?.includes(c.id));const snapshotBook={...book,hiddenChapterIds:book.hiddenChapterIds?.length?book.hiddenChapterIds:undefined,chapterCount:active.length,charCount:active.reduce((sum,chapter)=>sum+chapter.text.length,0)};
     return validateCloudSnapshot({format:'thu-phong-cloud',version:book.hiddenChapterIds?.length?2:1,book:snapshotBook,chapters,names:[...merged].sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>({key,value}))});
   });

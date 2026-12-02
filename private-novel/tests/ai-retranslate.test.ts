@@ -3,6 +3,7 @@ import {beforeEach,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
 import {AI_DEFAULTS,AiReadingSession} from '../src/features/ai/services/ai-reading';
 import {readAiParts,readAiReadingCache,readCompletedAiReadingCache,writeAiPart,writeAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 import {EpubAiSession} from '../src/features/import-export/services/epub-ai';
 
 const source={bookId:'retrans-book',id:'retrans-ch',revision:1,text:'你好世界。'};
@@ -12,6 +13,7 @@ beforeEach(async()=>{
   await db.settings.clear();
   await db.books.clear();
   await db.chapters.clear();
+  await aiTranslationStore.deleteDatabase();
   await db.books.put({id:source.bookId,title:'Truyện dịch lại',author:'',status:'ready',chapterCount:1,charCount:source.text.length,createdAt:1,updatedAt:1});
   await db.chapters.put({id:source.id,bookId:source.bookId,title:'Chương 1',order:0,text:source.text,revision:1,sourceId:''});
 });

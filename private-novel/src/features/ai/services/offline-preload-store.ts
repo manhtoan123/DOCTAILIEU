@@ -6,7 +6,6 @@ import {validCompletedAi} from './ai-completed-reuse';
 
 const OFFLINE_DB_NAME='thu-phong-offline-v1';
 const MAX_CHAPTER_BYTES=1024*1024;
-const MAX_AUDIO_BYTES=1024*1024;
 const encoder=new TextEncoder();
 
 export interface OfflineChapterRecord {
@@ -23,32 +22,15 @@ export interface OfflineChapterRecord {
   response:AiTranslateClientResponse;
 }
 
-export interface OfflineAudioRecord {
-  key:string;
-  bookId:string;
-  chapterId:string;
-  chapterKey:string;
-  cacheKey:string;
-  voiceId:string;
-  blob:Blob;
-  bytes:number;
-  digest:string;
-  duration?:number;
-  createdAt:number;
-}
-
 export interface BookOfflineSummary {
   chapterCount:number;
   chapterIds:string[];
   chapterBytes:number;
-  audioChunkCount:number;
-  audioChapterCount:number;
-  audioBytes:number;
   models:string[];
 }
 
 export class OfflineQuotaError extends Error {
-  constructor(message='Bộ nhớ thiết bị đã đầy; đã giữ các chương và audio đã tải xong.'){
+  constructor(message='Bộ nhớ thiết bị đã đầy; đã giữ các chương đã tải xong.'){
     super(message);
     this.name='OfflineQuotaError';
   }
@@ -57,11 +39,6 @@ export class OfflineQuotaError extends Error {
 function isQuotaError(error:unknown):boolean{
   const err=error as {name?:string;message?:string}|undefined;
   return err?.name==='QuotaExceededError'||err?.name==='NS_ERROR_DOM_QUOTA_REACHED'||/quota/i.test(err?.message??'');
-}
-
-function isMp3(bytes:Uint8Array):boolean{
-  return bytes.length>=10&&bytes[0]===73&&bytes[1]===68&&bytes[2]===51
-    ||bytes.length>=4&&bytes[0]===255&&(bytes[1]&224)===224&&(bytes[1]&24)!==8&&(bytes[1]&6)!==0&&(bytes[2]&240)!==0&&(bytes[2]&240)!==240&&(bytes[2]&12)!==12;
 }
 
 async function sha256Buffer(buffer:ArrayBuffer):Promise<string>{
@@ -84,7 +61,6 @@ export async function offlineNamesDigest(sourceText:string,names:{key:string;val
 }
 
 export const offlineChapterKey=(bookId:string,chapterId:string)=>`${bookId}:${chapterId}`;
-export const offlineAudioKey=(bookId:string,chapterId:string,cacheKey:string)=>`${bookId}:${chapterId}:${cacheKey}`;
 
 function validChapterRecord(value:unknown):value is OfflineChapterRecord{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
@@ -101,17 +77,6 @@ function validChapterRecord(value:unknown):value is OfflineChapterRecord{
     &&!!r.response&&validCompletedAi(r.response);
 }
 
-function validAudioRecordMeta(value:unknown):value is OfflineAudioRecord{
-  if(!value||typeof value!=='object'||Array.isArray(value))return false;
-  const r=value as Partial<OfflineAudioRecord>;
-  return typeof r.key==='string'&&typeof r.bookId==='string'&&typeof r.chapterId==='string'
-    &&typeof r.chapterKey==='string'&&typeof r.cacheKey==='string'&&typeof r.voiceId==='string'
-    &&r.blob instanceof Blob&&r.blob.type==='audio/mpeg'
-    &&typeof r.bytes==='number'&&r.bytes===r.blob.size&&r.bytes>0&&r.bytes<=MAX_AUDIO_BYTES
-    &&typeof r.digest==='string'&&/^[a-f0-9]{64}$/.test(r.digest)
-    &&typeof r.createdAt==='number'&&Number.isFinite(r.createdAt);
-}
-
 function checkAborted(signal?:AbortSignal){
   if(signal?.aborted)throw new DOMException('Đã hủy tải trước.','AbortError');
 }
@@ -120,14 +85,30 @@ export class OfflinePreloadStore {
   private connection?:Promise<IDBDatabase|undefined>;
   constructor(private dbName=OFFLINE_DB_NAME,private factoryOverride?:IDBFactory|null){}
 
-  private open(timeoutMs=300):Promise<IDBDatabase|undefined>{
-    return this.connection??=new Promise<IDBDatabase|undefined>(resolve=>{
+  private open(timeoutMs=3000):Promise<IDBDatabase|undefined>{
+    if(this.connection)return this.connection;
+    let settledFailure=false;
+    let pendingRef:Promise<IDBDatabase|undefined>|undefined;
+    const pending=new Promise<IDBDatabase|undefined>(resolve=>{
       let factory:IDBFactory|null|undefined;
-      try{factory=this.factoryOverride===undefined?globalThis.indexedDB:this.factoryOverride;}catch{resolve(undefined);return;}
-      if(!factory){resolve(undefined);return;}
+      try{factory=this.factoryOverride===undefined?globalThis.indexedDB:this.factoryOverride;}catch{factory=undefined;}
+      if(!factory){
+        settledFailure=true;
+        resolve(undefined);
+        return;
+      }
       let done=false;
-      const finish=(database?:IDBDatabase)=>{if(done){database?.close();return;}done=true;clearTimeout(timer);resolve(database);};
-      const timer=setTimeout(()=>finish(),timeoutMs);
+      const finish=(database?:IDBDatabase)=>{
+        if(done){database?.close();return;}
+        done=true;
+        clearTimeout(timer);
+        if(!database){
+          settledFailure=true;
+          if(pendingRef&&this.connection===pendingRef)this.connection=undefined;
+        }
+        resolve(database);
+      };
+      const timer=setTimeout(()=>{pendingRef=pending;finish();},timeoutMs);
       try{
         const request=factory.open(this.dbName,1);
         request.onupgradeneeded=()=>{
@@ -136,21 +117,19 @@ export class OfflinePreloadStore {
             const store=database.createObjectStore('chapters',{keyPath:'key'});
             store.createIndex('bookId','bookId');
           }
-          if(!database.objectStoreNames.contains('audio')){
-            const store=database.createObjectStore('audio',{keyPath:'key'});
-            store.createIndex('bookId','bookId');
-            store.createIndex('chapterKey','chapterKey');
-            store.createIndex('cacheKey','cacheKey');
-          }
         };
-        request.onerror=()=>finish();
-        request.onblocked=()=>finish();
+        request.onerror=()=>{pendingRef=pending;finish();};
+        request.onblocked=()=>{pendingRef=pending;finish();};
         request.onsuccess=()=>{
-          request.result.onversionchange=()=>{request.result.close();this.connection=undefined;};
-          finish(request.result);
+          const database=request.result;
+          database.onversionchange=()=>{database.close();if(this.connection===pending)this.connection=undefined;};
+          database.onclose=()=>{if(this.connection===pending)this.connection=undefined;};
+          finish(database);
         };
       }catch{finish();}
     });
+    if(!settledFailure)this.connection=pending;
+    return pending;
   }
 
   private async runTx<R>(
@@ -163,7 +142,7 @@ export class OfflinePreloadStore {
   ):Promise<R|undefined>{
     if(signal?.aborted)return undefined;
     const database=await this.open();
-    if(!database||signal?.aborted)return undefined;
+    if(!database||signal?.aborted||!database.objectStoreNames.contains(storeName))return undefined;
     return new Promise<R|undefined>((resolve,reject)=>{
       let tx:IDBTransaction|undefined,result:R|undefined,finished=false,txError:unknown;
       const finish=(value?:R,error?:unknown)=>{
@@ -241,23 +220,20 @@ export class OfflinePreloadStore {
     return saved===true;
   }
 
-  async getVisibleChapterFlags(bookId:string,chapterIds:string[],signal?:AbortSignal):Promise<Record<string,{ai:boolean;audio:boolean}>>{
-    const out:Record<string,{ai:boolean;audio:boolean}>={};
+  async getVisibleChapterFlags(bookId:string,chapterIds:string[],signal?:AbortSignal):Promise<Record<string,{ai:boolean}>>{
+    const out:Record<string,{ai:boolean}>={};
     if(!bookId||!chapterIds.length)return out;
     try{
       const dbRef=await this.open();
-      if(!dbRef||signal?.aborted)return out;
+      if(!dbRef||signal?.aborted||!dbRef.objectStoreNames.contains('chapters'))return out;
       await new Promise<void>(resolve=>{
-        const tx=dbRef.transaction(['chapters','audio'],'readonly');
+        const tx=dbRef.transaction('chapters','readonly');
         const chStore=tx.objectStore('chapters');
-        const auIndex=tx.objectStore('audio').index('chapterKey');
         for(const chapterId of chapterIds){
           const cKey=offlineChapterKey(bookId,chapterId);
-          out[chapterId]={ai:false,audio:false};
+          out[chapterId]={ai:false};
           const cReq=chStore.getKey(cKey);
           cReq.onsuccess=()=>{if(cReq.result!==undefined)out[chapterId].ai=true;};
-          const aReq=auIndex.getKey(cKey);
-          aReq.onsuccess=()=>{if(aReq.result!==undefined)out[chapterId].audio=true;};
         }
         tx.oncomplete=()=>resolve();
         tx.onerror=()=>resolve();
@@ -307,108 +283,13 @@ export class OfflinePreloadStore {
     }
   }
 
-  async putAudio(bookId:string,chapterId:string,cacheKey:string,voiceId:string,blob:Blob,signal?:AbortSignal):Promise<boolean>{
-    checkAborted(signal);
-    if(blob.type!=='audio/mpeg'||!blob.size||blob.size>MAX_AUDIO_BYTES)return false;
-    const buffer=await blob.arrayBuffer();
-    checkAborted(signal);
-    if(!isMp3(new Uint8Array(buffer)))return false;
-    const digest=await sha256Buffer(buffer);
-    checkAborted(signal);
-    const record:OfflineAudioRecord={
-      key:offlineAudioKey(bookId,chapterId,cacheKey),
-      bookId,
-      chapterId,
-      chapterKey:offlineChapterKey(bookId,chapterId),
-      cacheKey,
-      voiceId,
-      blob,
-      bytes:blob.size,
-      digest,
-      createdAt:Date.now(),
-    };
-    const saved=await this.runTx<boolean>('audio','readwrite',(store,done)=>{
-      const req=store.put(record);
-      req.onsuccess=()=>done(true);
-    },signal,5000,true);
-    checkAborted(signal);
-    return saved===true;
-  }
-
-  async hasAudio(bookId:string,chapterId:string,cacheKey:string,signal?:AbortSignal):Promise<boolean>{
-    const key=offlineAudioKey(bookId,chapterId,cacheKey);
-    const row=await this.runTx<unknown>('audio','readonly',(store,done)=>{
-      const req=store.get(key);
-      req.onsuccess=()=>done(req.result);
-    },signal,600);
-    if(!validAudioRecordMeta(row))return false;
-    try{
-      const buffer=await row.blob.arrayBuffer();
-      return !signal?.aborted&&isMp3(new Uint8Array(buffer))&&await sha256Buffer(buffer)===row.digest;
-    }catch{
-      return false;
-    }
-  }
-
-  /** Player lookup by exact TTS cacheKey; verifies MP3 header and SHA-256. */
-  async getAudioByCacheKey(cacheKey:string,signal?:AbortSignal):Promise<{blob:Blob;duration?:number}|undefined>{
-    try{
-      if(signal?.aborted)return undefined;
-      const row=await this.runTx<unknown>('audio','readonly',(store,done)=>{
-        const req=store.index('cacheKey').get(cacheKey);
-        req.onsuccess=()=>done(req.result);
-      },signal,300);
-      if(!validAudioRecordMeta(row)||signal?.aborted)return undefined;
-      const buffer=await row.blob.arrayBuffer();
-      if(signal?.aborted)return undefined;
-      if(!isMp3(new Uint8Array(buffer))||await sha256Buffer(buffer)!==row.digest){
-        await this.deleteAudioByKey(row.key,row.digest);
-        return undefined;
-      }
-      return {blob:row.blob,...(typeof row.duration==='number'&&Number.isFinite(row.duration)&&row.duration>0?{duration:row.duration}:{})};
-    }catch{
-      return undefined;
-    }
-  }
-
-  private async deleteAudioByKey(key:string,expectedDigest:string):Promise<void>{
-    await this.runTx<boolean>('audio','readwrite',(store,done)=>{
-      const req=store.get(key);
-      req.onsuccess=()=>{
-        const row=req.result as OfflineAudioRecord|undefined;
-        if(row?.digest===expectedDigest)store.delete(key);
-        done(true);
-      };
-    },undefined,600);
-  }
-
-  async invalidateAudio(cacheKey:string,blob:Blob):Promise<void>{
-    try{
-      const expected=await sha256Buffer(await blob.arrayBuffer());
-      await this.runTx<boolean>('audio','readwrite',(store,done)=>{
-        const cursorReq=store.index('cacheKey').openCursor(IDBKeyRange.only(cacheKey));
-        cursorReq.onsuccess=()=>{
-          const cursor=cursorReq.result;
-          if(!cursor){done(true);return;}
-          const row=cursor.value as OfflineAudioRecord|undefined;
-          if(row?.digest===expected)cursor.delete();
-          cursor.continue();
-        };
-      },undefined,600);
-    }catch{/* Best effort invalidation. */}
-  }
-
   async getBookSummary(bookId:string):Promise<BookOfflineSummary>{
-    const empty:BookOfflineSummary={chapterCount:0,chapterIds:[],chapterBytes:0,audioChunkCount:0,audioChapterCount:0,audioBytes:0,models:[]};
+    const empty:BookOfflineSummary={chapterCount:0,chapterIds:[],chapterBytes:0,models:[]};
     try{
       const chapters=await this.runTx<unknown[]>('chapters','readonly',(store,done)=>{
         const req=store.index('bookId').getAll(IDBKeyRange.only(bookId));
         req.onsuccess=()=>done(req.result);
       },undefined,1500)??[];
-      const audio=await this.runTx<unknown[]>('audio','readonly',(store,done)=>{
-        const req=store.index('bookId').getAll(IDBKeyRange.only(bookId));
-        req.onsuccess=()=>done(req.result);
-      },undefined,2000)??[];
       const chapterIds:string[]=[];
       const models=new Set<string>();
       let chapterBytes=0;
@@ -418,32 +299,10 @@ export class OfflinePreloadStore {
         chapterBytes+=row.bytes;
         models.add(row.model);
       }
-      const audioChapters=new Set<string>();
-      let audioChunkCount=0,audioBytes=0;
-      for(const row of audio){
-        if(!validAudioRecordMeta(row))continue;
-        audioChunkCount++;
-        audioBytes+=row.bytes;
-        audioChapters.add(row.chapterId);
-      }
-      return {chapterCount:chapterIds.length,chapterIds,chapterBytes,audioChunkCount,audioChapterCount:audioChapters.size,audioBytes,models:[...models]};
+      return {chapterCount:chapterIds.length,chapterIds,chapterBytes,models:[...models]};
     }catch{
       return empty;
     }
-  }
-
-  async clearBookAudio(bookId:string):Promise<void>{
-    try{
-      await this.runTx<boolean>('audio','readwrite',(store,done)=>{
-        const req=store.index('bookId').openKeyCursor(IDBKeyRange.only(bookId));
-        req.onsuccess=()=>{
-          const cursor=req.result;
-          if(!cursor){done(true);return;}
-          store.delete(cursor.primaryKey);
-          cursor.continue();
-        };
-      },undefined,5000);
-    }catch{/* Optional cleanup. */}
   }
 
   async clearBook(bookId:string):Promise<void>{
@@ -458,7 +317,18 @@ export class OfflinePreloadStore {
         };
       },undefined,5000);
     }catch{/* Optional cleanup. */}
-    await this.clearBookAudio(bookId);
+    // Also clean any legacy offline audio entries left from earlier versions.
+    try{
+      await this.runTx<boolean>('audio','readwrite',(store,done)=>{
+        const req=store.index('bookId').openKeyCursor(IDBKeyRange.only(bookId));
+        req.onsuccess=()=>{
+          const cursor=req.result;
+          if(!cursor){done(true);return;}
+          store.delete(cursor.primaryKey);
+          cursor.continue();
+        };
+      },undefined,5000);
+    }catch{/* Legacy store may not exist. */}
   }
 
   async deleteDatabase():Promise<void>{
@@ -477,16 +347,3 @@ export class OfflinePreloadStore {
 }
 
 export const offlinePreloadStore=new OfflinePreloadStore();
-
-export async function estimateOfflineStorage():Promise<{usage:number;quota:number;available:number}|undefined>{
-  try{
-    if(typeof navigator==='undefined'||!navigator.storage?.estimate)return undefined;
-    const est=await navigator.storage.estimate();
-    const usage=typeof est.usage==='number'&&Number.isFinite(est.usage)?est.usage:0;
-    const quota=typeof est.quota==='number'&&Number.isFinite(est.quota)?est.quota:0;
-    if(quota<=0)return undefined;
-    return {usage,quota,available:Math.max(0,quota-usage)};
-  }catch{
-    return undefined;
-  }
-}

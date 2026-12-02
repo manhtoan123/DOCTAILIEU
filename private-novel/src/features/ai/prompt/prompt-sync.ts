@@ -1,6 +1,6 @@
 import {apiUrl} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
-import {queueAiSettings} from '../services/ai-reading';
+import {queueAiSettings} from '../services/ai-settings';
 import {getPromptStock,applySharedPromptStock} from './prompt-stock';
 import {PROMPT_STOCK_KEY,DEFAULT_PROMPT_PROFILE_ID,validatePromptProfile,validatePromptStock,type PromptProfile} from './prompt-schema';
 export const PROMPT_SYNC_KEY='prompt-sync-v1';

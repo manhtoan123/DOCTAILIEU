@@ -1,6 +1,7 @@
 import type {CloudLibraryEnv} from './cloud-library';
 import {originalPartBytes,originalPartCount} from '../src/features/import-export/services/original-parts';
 import {hashSha256Range} from './cloud-resumable-sha256';
+import {isPendingFenced,matchesDbError,reactivatePendingReservation} from './cloud-pending-gc';
 
 interface Original {
   book_id:string; source_id:string; bytes:number; sha256:string; object_key:string; state:'pending'|'ready';
@@ -18,6 +19,7 @@ interface LegacyParts {
 const fail=(status:number,error:string)=>Response.json({error},{status});
 const sessionLifetime=6*24*60*60*1000;
 const sessionLockLifetime=60_000;
+const completeLockLifetime=15_000;
 const partLockLifetime=150_000;
 const integrityRangeBytes=128*1024;
 const hex=(digest:ArrayBuffer)=>Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -84,8 +86,15 @@ export async function routeOriginalMultipart(request:Request,env:CloudLibraryEnv
     }
     return fail(409,'original_already_ready');
   }
+  if(['multipart','multipart/recover'].includes(action)&&request.method==='POST'){
+    const reactivated=await reactivatePendingReservation(env,'original',row.book_id,row.source_id,row.bytes);
+    if(!reactivated.ok){
+      await request.body?.cancel().catch(()=>{});
+      return fail(reactivated.reason==='budget_exceeded'?507:503,reactivated.reason==='budget_exceeded'?'cloud_storage_budget_exceeded':'original_unavailable');
+    }
+  }
   const now=Date.now(),token=crypto.randomUUID();
-  const lease=part!==undefined?partLockLifetime:sessionLockLifetime;
+  const lease=part!==undefined?partLockLifetime:action==='multipart/complete'?completeLockLifetime:sessionLockLifetime;
   const lock=await db.prepare(`INSERT INTO cloud_original_parts_locks(book_id,source_id,token,expires_at) VALUES(?,?,?,?)
     ON CONFLICT(book_id,source_id) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at
     WHERE cloud_original_parts_locks.expires_at<=? RETURNING token`).bind(...identity,token,now+lease,now).first<{token:string}>();
@@ -127,7 +136,10 @@ export async function routeOriginalMultipart(request:Request,env:CloudLibraryEnv
         await db.prepare('INSERT INTO cloud_original_multipart(book_id,source_id,object_key,upload_id,expires_at,recovering_legacy) VALUES(?,?,?,?,?,?)').bind(...identity,objectKey,upload.uploadId,now+sessionLifetime,Number(recovery)).run();
         session={object_key:objectKey,upload_id:upload.uploadId,expires_at:now+sessionLifetime,verified_version:null,recovering_legacy:Number(recovery),integrity_version:null,integrity_offset:0,integrity_state:null};
         return Response.json({expiresAt:session.expires_at},{status:201});
-      }finally{if(!session)await upload.abort();}
+      }catch(cause){
+        if(matchesDbError(cause,'pending_reservation_fenced'))return fail(503,'original_publish_failed');
+        throw cause;
+      }finally{if(!session)await upload.abort().catch(()=>{});}
     }
     if(!session)return fail(404,'multipart_session_not_found');
     if(request.method==='DELETE'||session.expires_at<=now){
@@ -158,10 +170,16 @@ export async function routeOriginalMultipart(request:Request,env:CloudLibraryEnv
         if(hex(await crypto.subtle.digest('SHA-256',body))!==sha256)return fail(422,'multipart_checksum_mismatch');
       }
       const uploaded=await upload.uploadPart(part,body);
-      const published=await db.prepare(`INSERT INTO cloud_original_multipart_receipts(book_id,source_id,part,bytes,sha256,etag)
-        SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
-        AND EXISTS(SELECT 1 FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND token=? AND expires_at>?) RETURNING part`)
-        .bind(...identity,part,bytes,sha256,uploaded.etag,row.book_id,...identity,token,Date.now()).first();
+      let published:unknown=null;
+      try{
+        published=await db.prepare(`INSERT INTO cloud_original_multipart_receipts(book_id,source_id,part,bytes,sha256,etag)
+          SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
+          AND EXISTS(SELECT 1 FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND token=? AND expires_at>?) RETURNING part`)
+          .bind(...identity,part,bytes,sha256,uploaded.etag,row.book_id,...identity,token,Date.now()).first();
+      }catch(cause){
+        if(matchesDbError(cause,'pending_reservation_fenced')){await cleanUnpublished(env,session).catch(()=>{});return fail(503,'original_publish_failed');}
+        throw cause;
+      }
       return published?Response.json({part,bytes,sha256,etag:uploaded.etag}):fail(409,'original_part_changed');
     }
     if(action!=='multipart/complete'||request.method!=='POST')return fail(405,'method_not_allowed');
@@ -194,26 +212,32 @@ export async function routeOriginalMultipart(request:Request,env:CloudLibraryEnv
       return checkpoint?Response.json({verifiedBytes:next,totalBytes:row.bytes},{status:202}):fail(503,'original_publish_failed');
     }
     if(checksum!==row.sha256)return fail(422,'multipart_checksum_mismatch');
-    const [proof,publication]=await db.batch([
-      db.prepare(`UPDATE cloud_original_multipart SET verified_version=?,integrity_state=NULL,integrity_offset=?
-        WHERE book_id=? AND source_id=? AND object_key=? AND integrity_offset=? AND integrity_version IS ?
-        AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
-        AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
-        AND EXISTS(SELECT 1 FROM cloud_originals WHERE book_id=? AND source_id=? AND state='pending')
-        AND EXISTS(SELECT 1 FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND token=? AND expires_at>?)`)
-        .bind(version,next,...identity,session.object_key,offset,session.integrity_version,row.book_id,row.book_id,...identity,...identity,token,Date.now()),
-      db.prepare(`UPDATE cloud_originals SET state='ready',updated_at=? WHERE book_id=? AND source_id=? AND state='pending'
-        AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
-        AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
-        AND EXISTS(SELECT 1 FROM cloud_original_multipart WHERE book_id=? AND source_id=? AND object_key=? AND verified_version=?)
-        RETURNING source_id`)
-        .bind(Date.now(),...identity,row.book_id,row.book_id,...identity,session.object_key,version),
-    ]);
+    let proof:{meta:{changes:number}},publication:{results:unknown[]};
+    try{
+      [proof,publication]=await db.batch([
+        db.prepare(`UPDATE cloud_original_multipart SET verified_version=?,integrity_state=NULL,integrity_offset=?
+          WHERE book_id=? AND source_id=? AND object_key=? AND integrity_offset=? AND integrity_version IS ?
+          AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
+          AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
+          AND EXISTS(SELECT 1 FROM cloud_originals WHERE book_id=? AND source_id=? AND state='pending')
+          AND EXISTS(SELECT 1 FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND token=? AND expires_at>?)`)
+          .bind(version,next,...identity,session.object_key,offset,session.integrity_version,row.book_id,row.book_id,...identity,...identity,token,Date.now()),
+        db.prepare(`UPDATE cloud_originals SET state='ready',updated_at=? WHERE book_id=? AND source_id=? AND state='pending'
+          AND EXISTS(SELECT 1 FROM cloud_books WHERE id=? AND state='ready')
+          AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=?)
+          AND EXISTS(SELECT 1 FROM cloud_original_multipart WHERE book_id=? AND source_id=? AND object_key=? AND verified_version=?)
+          RETURNING source_id`)
+          .bind(Date.now(),...identity,row.book_id,row.book_id,...identity,session.object_key,version),
+      ]);
+    }catch(cause){
+      if(matchesDbError(cause,'pending_reservation_fenced')){await cleanUnpublished(env,session).catch(()=>{});return fail(503,'original_publish_failed');}
+      throw cause;
+    }
     if(proof.meta.changes===1&&publication.results.length===1){
       if(session.recovering_legacy)await legacy?.clean();
       return Response.json({sourceId:row.source_id,sha256:row.sha256,state:'ready'},{status:201});
     }
-    if(!await isLive(env,row.book_id))await cleanUnpublished(env,session);
+    if(!await isLive(env,row.book_id)||await isPendingFenced(env,'original',row.book_id,row.source_id))await cleanUnpublished(env,session).catch(()=>{});
     return fail(503,'original_publish_failed');
   }finally{
     await db.prepare('DELETE FROM cloud_original_parts_locks WHERE book_id=? AND source_id=? AND token=?').bind(...identity,token).run();

@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
+import {openSpeechPanel} from './_helpers/reader-panels';
 const mp3=readFileSync(new URL('../tests/fixtures/tts-continuous.mp3',import.meta.url)).toString('base64');
 test('reader defaults to per-chunk MP3 and a native local carrier, with no silent download',async({page})=>{
  const requests:string[]=[];page.on('request',r=>requests.push(r.url()));
@@ -13,6 +14,6 @@ test('reader defaults to per-chunk MP3 and a native local carrier, with no silen
  await page.evaluate(()=>{const a=(window as any).__audios.find((a:HTMLAudioElement)=>!a.loop);a.currentTime=a.duration-.15;});await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('tts-cursor:v1:local-audio')||'null')?.offset??0)).toBeGreaterThan(0);
  expect(await page.evaluate(()=>(window as any).__audios.length)).toBe(2);expect(await page.evaluate(()=>(window as any).__audios.find((a:HTMLAudioElement)=>a.loop).getAttribute('src'))).toBe(before.carrier);expect(await page.evaluate(()=>(window as any).__audios.find((a:HTMLAudioElement)=>!a.loop).getAttribute('src'))).not.toBe(before.voice);
  await listen.click();expect(await page.evaluate(()=>(window as any).__audios.every((a:HTMLAudioElement)=>a.paused))).toBe(true);const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('tts-cursor:v1:local-audio')!));await listen.click();await expect(listen).toHaveAttribute('title','Tạm dừng nghe');expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('tts-cursor:v1:local-audio')!).offset)).toBe(saved.offset);
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await expect(page.getByRole('checkbox',{name:'Giữ phiên nghe nền',exact:true})).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'Nối câu tự nhiên',exact:true})).toHaveCount(0);
+ await openSpeechPanel(page);await expect(page.getByRole('checkbox',{name:'Giữ phiên nghe nền',exact:true})).toHaveCount(0);await expect(page.getByRole('checkbox',{name:'Nối câu tự nhiên',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Dừng đọc',exact:true}).click();expect(await page.evaluate(()=>(window as any).__audios.every((a:HTMLAudioElement)=>a.getAttribute('src')===null))).toBe(true);expect(requests.some(url=>url.includes('/audio/')||url.includes('keepalive.wav'))).toBe(false);
 });

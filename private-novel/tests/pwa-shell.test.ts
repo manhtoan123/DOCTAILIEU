@@ -46,6 +46,7 @@ describe('PWA manifest and app shell build', () => {
     expect(urls).toContain('/');
     expect(urls).toContain('/manifest.webmanifest');
     expect(urls).toContain('/epub-bridge-v2.js');
+    expect(urls.filter(u => /^\/assets\/.*\.js$/.test(u)).length).toBeGreaterThan(5);
     expect(urls.some(u => /pdf-convert|docx-convert|pdf\.worker\.min/.test(u))).toBe(false);
   });
 });

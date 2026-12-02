@@ -1,4 +1,4 @@
-import {Fragment,useState} from 'react';
+import {Fragment,useState,type CSSProperties} from 'react';
 import {validNameImage,type NameImage,type NameImageMatch} from '../services/name-images';
 function InlineNameImage({image}:{image:NameImage}){
  const [failed,setFailed]=useState(''),safe=validNameImage(image);
@@ -11,5 +11,6 @@ export default function NameImageText({text,matches=[],offset=0,highlight,color}
  const start=highlight?Math.max(0,Math.min(text.length,highlight.start-offset)):0,end=highlight?Math.max(0,Math.min(text.length,highlight.end-offset)):0;
  if(end>start){points.add(start);points.add(end);}
  const cuts=[...points].sort((a,b)=>a-b);
- return <>{cuts.slice(0,-1).map((at,i)=>{const match=local.find(m=>m.start-offset===at),chunk=text.slice(at,cuts[i+1]);return <Fragment key={at}>{match&&<InlineNameImage image={match.image}/>}{end>start&&at>=start&&at<end?<mark className="spoken-text" style={{background:color,color:'inherit'}}>{chunk}</mark>:chunk}</Fragment>;})}</>;
+ const markStyle=color?({'--tts-highlight':color} as CSSProperties):undefined;
+ return <>{cuts.slice(0,-1).map((at,i)=>{const match=local.find(m=>m.start-offset===at),chunk=text.slice(at,cuts[i+1]);return <Fragment key={at}>{match&&<InlineNameImage image={match.image}/>}{end>start&&at>=start&&at<end?<mark className="spoken-text" style={markStyle}>{chunk}</mark>:chunk}</Fragment>;})}</>;
 }

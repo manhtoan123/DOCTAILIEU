@@ -5,12 +5,47 @@ import {attachAlbumAvatar,saveAlbumLinks} from '../services/album-registry';
 import {storeSharedImage} from '../../sync-cloud/services/shared-images';
 import {useSharedImage} from '../../../shared/components/SharedImage';
 
-export function AlbumProfileImage({links,avatar,showFolder=false}:{links:string[];avatar?:AlbumAvatar;showFolder?:boolean}){
+function albumMonogram(name?:string):string{
+  const trimmed=(name||'').trim();
+  if(!trimmed)return '';
+  const match=trimmed.match(/[\p{L}\p{N}]/u);
+  return match?match[0].toUpperCase():'';
+}
+
+function AlbumFallbackIcon({series=false,name}:{series?:boolean;name?:string}){
+  if(!series){
+    const letter=albumMonogram(name);
+    if(letter)return <span className="album-fallback-monogram">{letter}</span>;
+  }
+  return (
+    <svg className="album-fallback-svg" viewBox="0 0 24 24" aria-hidden="true">
+      {series?(
+        <>
+          <path d="M4 7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.58L13 7h5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"/>
+          <path d="M8 13h8"/>
+        </>
+      ):(
+        <>
+          <path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Z"/>
+          <path d="M5.5 19.2a6.8 6.8 0 0 1 13 0"/>
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function AlbumProfileImage({links,avatar,name,showFolder=false,series=false}:{links:string[];avatar?:AlbumAvatar;name?:string;showFolder?:boolean;series?:boolean}){
   const profile=albumAvatarSource(links);
   const sharedUrl=useSharedImage(avatar&&avatar.userId===profile?.id?avatar.image:undefined);
   const src=profile?.local?`${import.meta.env.BASE_URL}album-links/${profile.local}`:sharedUrl;
-  if(!src)return showFolder?<span aria-hidden="true">📁</span>:null;
-  return <span className="album-preview-cover" aria-hidden="true">📁
+  if(!src){
+    if(!showFolder)return null;
+    return <span className={`album-preview-cover album-preview-cover--fallback${series?' is-series':''}`} aria-hidden="true">
+      <AlbumFallbackIcon series={series} name={name}/>
+    </span>;
+  }
+  return <span className="album-preview-cover" aria-hidden="true">
+    <AlbumFallbackIcon series={series} name={name}/>
     <img key={src} src={src} alt="" onError={event=>{event.currentTarget.hidden=true;}}/>
   </span>;
 }
@@ -19,11 +54,12 @@ export function AlbumSourceLinks({links}:{links:string[]}){
   const id=useId();
   if(!links.length)return null;
   return <div className="album-source-links" role="group" aria-labelledby={id}>
-    <span id={id}>Link dẫn</span>
-    <div>{links.map(href=>{
+    <span id={id} className="album-source-links-label">Link dẫn</span>
+    <div className="album-source-links-list">{links.map(href=>{
       const {name,icon}=albumLinkSite(href);
       return <a key={href} href={href} target="_blank" rel="noopener noreferrer" aria-label={`${name} (mở tab mới)`} title={href}>
-        {icon?<img src={`${import.meta.env.BASE_URL}album-links/${icon}`} width="24" height="24" alt=""/>:<span>{name}</span>}
+        {icon?<img src={`${import.meta.env.BASE_URL}album-links/${icon}`} width="18" height="18" alt=""/>:null}
+        <span>{name}</span>
       </a>;
     })}</div>
   </div>;
@@ -61,7 +97,7 @@ export function AlbumLinksEditor({path,links,avatar}:{path:string;links:string[]
     }catch(error){setError(error instanceof Error?error.message:'Không lưu được link dẫn.');}
     finally{setSaving(false);}
   }
-  if(!draft)return <button type="button" onClick={()=>{setError('');setDraft({previous:links,text:links.join('\n')});}}>
+  if(!draft)return <button type="button" className="album-links-edit-btn" onClick={()=>{setError('');setDraft({previous:links,text:links.join('\n')});}}>
     {links.length?'Sửa link dẫn':'Thêm link dẫn'}
   </button>;
   return <form className="album-links-editor" onSubmit={save}>

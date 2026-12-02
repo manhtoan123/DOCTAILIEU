@@ -20,8 +20,8 @@ export function AiAttemptHistory({workId,label}:{workId?:string;label:string}){
    <ol>{visibleTimeline.attempts.map(row=><li key={row.id}>
     <strong>{aiModelLabel(row.model)}</strong><span> · Lượt {row.id} · Phần {row.partPath}</span>
     <span className="ai-attempt-status">{row.status==='running'?'Đang gọi':row.status==='complete'?'Đã nhận phản hồi':row.status==='cancelled'?'Đã hủy':'Thất bại'}</span>
-    <dl><dt>Bắt đầu</dt><dd><time dateTime={new Date(row.startedAt).toISOString()}>{clock(row.startedAt)}</time></dd><dt>Kết thúc</dt><dd>{row.endedAt===undefined?'Chưa kết thúc':<time dateTime={new Date(row.endedAt).toISOString()}>{clock(row.endedAt)}</time>}</dd><dt>Thời lượng</dt><dd>{row.durationMs!==undefined?seconds(row.durationMs):row.status==='running'?`${seconds(Math.max(0,now-row.startedAt))} (đang chạy)`:'Chưa xác định'}</dd></dl>
-    {row.errorCode&&<p>{friendlyAiError(row.errorCode)} <code>{row.errorCode}</code>{row.httpStatus?` · HTTP ${row.httpStatus}`:''}</p>}
+    <dl><dt>Bắt đầu</dt><dd><time dateTime={new Date(row.startedAt).toISOString()}>{clock(row.startedAt)}</time></dd><dt>Kết thúc</dt><dd>{row.endedAt===undefined?'Chưa kết thúc':<time dateTime={new Date(row.endedAt).toISOString()}>{clock(row.endedAt)}</time>}</dd><dt>Thời lượng</dt><dd>{row.durationMs!==undefined?`${seconds(row.durationMs)}${row.suspended?' (có tạm dừng ở nền)':''}`:row.status==='running'?`${seconds(Math.max(0,now-row.startedAt))} (đang chạy)`:'Chưa xác định'}</dd></dl>
+    {row.errorCode&&<p>{friendlyAiError(row.errorCode,row.suspended?'background_suspended':undefined)} <code>{row.errorCode}</code>{row.httpStatus?` · HTTP ${row.httpStatus}`:''}</p>}
    </li>)}</ol>
   </>}
  </details>;

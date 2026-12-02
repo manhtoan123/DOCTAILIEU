@@ -1,5 +1,6 @@
 import {capcutVietnameseVoices} from '../src/shared/constants/capcut-voices';
 import {test,expect,type Page} from '@playwright/test';
+import {openSpeechPanel} from './_helpers/reader-panels';
 import {readFileSync} from 'node:fs';
 const mp3=readFileSync(new URL('../tests/fixtures/tts-continuous.mp3',import.meta.url)).toString('base64');
 async function seed(page:Page){
@@ -73,7 +74,7 @@ test('Stop aborts a delayed CapCut request and late audio cannot restart the pla
 test('new Vietnamese voice remains selected and keeps its listening cursor after reload',async({page})=>{
  await seed(page);await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.locator('.prose')).toContainText('Câu thử số 29.');await expect(page.getByRole('button',{name:'Dừng chương này',exact:true})).toHaveCount(0);const voices:string[]=[];
  await page.route('**/api/tts',route=>{voices.push(route.request().postDataJSON().voice);return route.fulfill({json:{success:true,data:mp3}});});
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();
+ await openSpeechPanel(page);
  const choice=page.getByRole('combobox',{name:'Giọng đọc',exact:true});await expect(choice.locator('option')).toHaveCount(capcutVietnameseVoices.length);
  await choice.selectOption('capcut-BV562_streaming');await page.getByRole('button',{name:'Lưu cài đặt',exact:true}).click();
  await page.getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();await listen(page).click();await expect(listen(page)).toHaveAttribute('data-state','playing');
@@ -82,7 +83,7 @@ test('new Vietnamese voice remains selected and keeps its listening cursor after
  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('tts-cursor:v1:capcut-fixture')||'{}').voiceId)).toBe('capcut-BV562_streaming');
  expect(voices.length).toBeGreaterThan(0);expect(voices.every(v=>v==='BV562_streaming')).toBe(true);const before=voices.length;
  await page.reload();await expect(listen(page)).toBeEnabled();expect(voices.length).toBe(before);
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await expect(choice).toHaveValue('capcut-BV562_streaming');
+ await openSpeechPanel(page);await expect(choice).toHaveValue('capcut-BV562_streaming');
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('tts-cursor:v1:capcut-fixture')||'{}').voiceId)).toBe('capcut-BV562_streaming');
 });
 

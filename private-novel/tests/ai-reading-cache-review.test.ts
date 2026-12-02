@@ -3,12 +3,13 @@ import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {db,deleteBook} from '../src/core/db';
 import {AI_DEFAULTS,aiReadingKey,type AiReadingSource} from '../src/features/ai/services/ai-reading';
 import {AI_READING_CACHE_PREFIX,readAiReadingCache,writeAiReadingCache,clearBookAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 
 const source:AiReadingSource={bookId:'review-book',id:'review-chapter',revision:1,text:'甲'.repeat(32000)+'尾'};
 const translated={result:'Synthetic translation',model:AI_DEFAULTS.model,finishReason:'STOP',inputTokens:1,outputTokens:2};
 const rows=()=>db.settings.where('key').startsWith(AI_READING_CACHE_PREFIX).toArray();
 beforeEach(async()=>{
-  await db.delete();await db.open();
+  await db.delete();await db.open();await aiTranslationStore.deleteDatabase();
   await db.books.put({id:source.bookId,title:'Review synthetic',author:'',createdAt:1,updatedAt:1,status:'ready',charCount:source.text.length,chapterCount:1});
   await db.chapters.put({...source,order:0,title:'Review',sourceId:'synthetic'});
 });

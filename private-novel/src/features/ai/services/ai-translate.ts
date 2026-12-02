@@ -21,6 +21,7 @@ export interface AiTranslateClientRequest {
   polishOutput?:boolean;
   text: string;
   context?:string;
+  chapterContext?:string;
   systemPrompt?: string;
   userPromptTemplate?: string;
   names?: Record<string, string>;
@@ -78,6 +79,7 @@ export class AiTranslateClientError extends Error {
     public readonly requestId?: string,
     public readonly durationMs?: number,
     public readonly retryAfterMs?: number,
+    public readonly suspendedMs?: number,
   ) {
     super(message);
     this.name = 'AiTranslateClientError';
@@ -118,7 +120,10 @@ const SERVER_FAILURE_REASONS = new Set(['untranslated_source','output_limit','re
   'upstream_usage', 'upstream_finish_reason', 'upstream_empty_result', 'size_limit', 'upstream_http',
   'timeout', 'cancelled', 'network']);
 
+const SUSPEND_OVERSHOOT_MS = 15_000;
+
 export function friendlyAiError(code: string,reason?:string): string {
+  if(code==='ai_timeout'&&reason==='background_suspended')return 'Ứng dụng hoặc trình duyệt bị hệ thống tạm dừng ở nền trong lúc chờ phản hồi. Đang tự thử lại.';
   if((code==='ai_incomplete_result'||code==='ai_invalid_response')&&(reason==='upstream_finish_reason'||reason==='finish_reason'))return 'Nhà cung cấp AI không trả trạng thái kết thúc hợp lệ. Chưa xác nhận phần này hoàn tất.';
   if(code==='ai_incomplete_result'&&reason==='output_limit')return 'AI chạm giới hạn đầu ra; phần này chưa hoàn tất.';
   if (code.startsWith('ai_empty_result:'))
@@ -152,18 +157,40 @@ export async function aiTranslate(
   let activity!:(phase?:'progress'|'legacy'|'repair'|'repair-progress')=>void;
   const startedAt=Date.now();
   let answerStarted=false;
+  const firstMs=aiFirstAnswerMs(req.model??DEFAULT_AI_MODEL)+AI_STREAM_CLIENT_GRACE_MS;
+  let timerExpectedAt=startedAt+firstMs;
+  const hardExpectedAt=startedAt+AI_STREAM_TOTAL_MS+15_000;
   const cancelled = new Promise<never>((_, reject) => {
     abort = () => {
       controller.abort();
       reject(new DOMException('Cancelled', 'AbortError'));
     };
-    const expire=() => {
+    const expire=(expectedAt:number) => {
       controller.abort();
+      const overshootMs=Math.max(0,Date.now()-expectedAt);
+      if(overshootMs>=SUSPEND_OVERSHOOT_MS){
+        reject(new AiTranslateClientError('ai_timeout', friendlyAiError('ai_timeout','background_suspended'), undefined, 'background_suspended', undefined, undefined, undefined, overshootMs));
+        return;
+      }
       reject(new AiTranslateClientError('ai_timeout', friendlyAiError('ai_timeout'), undefined, 'client_deadline'));
     };
-    timer=setTimeout(expire,aiFirstAnswerMs(req.model??DEFAULT_AI_MODEL)+AI_STREAM_CLIENT_GRACE_MS);
-    activity=(phase='progress')=>{if(phase==='progress')answerStarted=true;clearTimeout(timer);const remaining=phase==='legacy'?40_000-(Date.now()-startedAt):phase==='repair'?aiFirstAnswerMs(req.model??DEFAULT_AI_MODEL)+AI_STREAM_CLIENT_GRACE_MS:AI_STREAM_IDLE_MS+AI_STREAM_CLIENT_GRACE_MS;if(remaining<=0)expire();else timer=setTimeout(expire,remaining);};
-    hardTimer=setTimeout(expire,AI_STREAM_TOTAL_MS+15_000);
+    timer=setTimeout(()=>expire(timerExpectedAt),firstMs);
+    activity=(phase='progress')=>{
+      if(phase==='progress')answerStarted=true;
+      clearTimeout(timer);
+      const now=Date.now();
+      let remaining:number;
+      if(phase==='legacy'){
+        timerExpectedAt=startedAt+40_000;
+        remaining=timerExpectedAt-now;
+      }else{
+        remaining=phase==='repair'?aiFirstAnswerMs(req.model??DEFAULT_AI_MODEL)+AI_STREAM_CLIENT_GRACE_MS:AI_STREAM_IDLE_MS+AI_STREAM_CLIENT_GRACE_MS;
+        timerExpectedAt=now+remaining;
+      }
+      if(remaining<=0)expire(timerExpectedAt);
+      else timer=setTimeout(()=>expire(timerExpectedAt),remaining);
+    };
+    hardTimer=setTimeout(()=>expire(hardExpectedAt),AI_STREAM_TOTAL_MS+15_000);
     signal?.addEventListener('abort', abort, {once: true});
     if (signal?.aborted) abort();
   });

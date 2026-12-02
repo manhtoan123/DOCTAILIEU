@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {openSpeechPanel} from './_helpers/reader-panels';
 
 const raw='标题没有标点\n第一行没有标点\n第二行没有标点';
 const translated=['Chương 1452: Đại Từ Bi Tự','Trong Đại Tội Ác Tự, ánh sáng chập chờn','Oa Oa ngẩng đầu'];
@@ -23,7 +24,7 @@ for(const mode of ['original','ai'] as const)test(`${mode}: each real newline co
  const expected=mode==='ai'?translated:raw.split('\n');
  if(mode==='ai')await page.getByRole('button',{name:'Dịch AI',exact:true}).click();
  await expect(page.locator('.prose')).toContainText(expected[1]);
- async function openEditor(){await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await page.getByRole('button',{name:'Câu (3)',exact:true}).click();}
+ async function openEditor(){await openSpeechPanel(page);await page.getByRole('button',{name:'Câu (3)',exact:true}).click();}
  await openEditor();const dialog=page.getByRole('dialog',{name:'Sửa câu đọc trong phiên',exact:true});
  await expect(dialog.locator('textarea')).toHaveCount(3);
  expect(await dialog.locator('textarea').evaluateAll(nodes=>nodes.map(node=>(node as HTMLTextAreaElement).value))).toEqual(expected);

@@ -15,6 +15,7 @@ export function parseNameValue(value:string):{label:string;image?:NameImage}{
  const label=value.slice(close+3).trim(),url=safeNameImageUrl(value.slice(value.indexOf(']')+1,close).trim());
  return {label,...(url&&label&&label.length<=256&&!/[\r\n\u0000-\u001f]|\[i\]/i.test(label)?{image:{label,url}}:{})};
 }
+export const meanings=(value:string)=>parseNameValue(value).label.split(/[\/;]/).map(s=>s.trim()).filter(Boolean);
 /** Revalidate even metadata recovered from an untrusted local cache. */
 export function validNameImage(value:unknown):NameImage|undefined{
  if(!value||typeof value!=='object')return;

@@ -1,6 +1,6 @@
 import {ttsVoiceIds} from '../../../shared/constants/capcut-voices';
 import {db} from '../../../core/db';
-import {queueAiSettings} from '../../ai/services/ai-reading';
+import {queueAiSettings} from '../../ai/services/ai-settings';
 export type TtsMode='raw'|'convert'|'ai';
 export interface TtsCursor {version:1;bookId:string;chapterId:string;revision:number;mode:TtsMode;sourceHash:string;semanticHash:string;renderedHash:string;voiceId:string;rate:number;offset:number;audioTime:number;grouping?:'natural'|'sentence';updatedAt:number}
 export const ttsCursorKey=(bookId:string)=>`tts-cursor:v1:${bookId}`;

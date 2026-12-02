@@ -8,8 +8,11 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -41,12 +44,34 @@ public class BackgroundWorkService extends Service {
     private static final int NOTIFICATION_ID_ONGOING = 4101;
     private static final int NOTIFICATION_ID_RESULT = 4102;
     private static final long WAKELOCK_TIMEOUT_MS = 30L * 60L * 1000L;
+    private static final long KEEPALIVE_PULSE_MS = 15_000L;
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
+    private static final AtomicBoolean KEEP_ALIVE_REQUESTED = new AtomicBoolean(false);
 
     @Nullable
     private PowerManager.WakeLock wakeLock;
+    @Nullable
+    private WifiManager.WifiLock wifiLock;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String currentTaskKind = "all";
+
+    private final Runnable keepAlivePulse = new Runnable() {
+        @Override
+        public void run() {
+            if (!RUNNING.get()) return;
+            BackgroundWorkPlugin.pulseWebViewKeepAlive();
+            mainHandler.postDelayed(this, KEEPALIVE_PULSE_MS);
+        }
+    };
+
+    public static void setKeepAliveRequested(boolean requested) {
+        KEEP_ALIVE_REQUESTED.set(requested);
+    }
+
+    public static boolean isKeepAliveActive() {
+        return RUNNING.get() || KEEP_ALIVE_REQUESTED.get();
+    }
 
     public static boolean isRunning() {
         return RUNNING.get();
@@ -132,11 +157,17 @@ public class BackgroundWorkService extends Service {
                 startForeground(NOTIFICATION_ID_ONGOING, notification);
             }
             RUNNING.set(true);
+            KEEP_ALIVE_REQUESTED.set(true);
             acquireWakeLock();
+            BackgroundWorkPlugin.syncWebViewKeepAlive(true);
+            scheduleKeepAlivePulse();
         } catch (RuntimeException e) {
             // Android 12+ may reject startForeground if triggered after app left foreground.
             RUNNING.set(false);
+            KEEP_ALIVE_REQUESTED.set(false);
+            cancelKeepAlivePulse();
             releaseWakeLock();
+            BackgroundWorkPlugin.syncWebViewKeepAlive(false);
             postFallbackNotification(this, notification);
             stopSelf();
         }
@@ -153,13 +184,28 @@ public class BackgroundWorkService extends Service {
     @Override
     public void onDestroy() {
         RUNNING.set(false);
+        KEEP_ALIVE_REQUESTED.set(false);
+        cancelKeepAlivePulse();
         releaseWakeLock();
+        BackgroundWorkPlugin.syncWebViewKeepAlive(false);
         super.onDestroy();
+    }
+
+    private void scheduleKeepAlivePulse() {
+        mainHandler.removeCallbacks(keepAlivePulse);
+        mainHandler.postDelayed(keepAlivePulse, KEEPALIVE_PULSE_MS);
+    }
+
+    private void cancelKeepAlivePulse() {
+        mainHandler.removeCallbacks(keepAlivePulse);
     }
 
     private void stopForegroundAndSelf() {
         RUNNING.set(false);
+        KEEP_ALIVE_REQUESTED.set(false);
+        cancelKeepAlivePulse();
         releaseWakeLock();
+        BackgroundWorkPlugin.syncWebViewKeepAlive(false);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -188,12 +234,35 @@ public class BackgroundWorkService extends Service {
         } catch (RuntimeException ignored) {
             // WakeLock is best-effort; foreground service still elevates process priority.
         }
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "ThuPhong:BackgroundWifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (RuntimeException ignored) {
+            // WifiLock is best-effort.
+        }
     }
 
     private void releaseWakeLock() {
         try {
             if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
             }
         } catch (RuntimeException ignored) {
         }

@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openNamePanel,selectReaderTheme} from './_helpers/reader-panels';
 
 async function fixture(page:Page,opts:{album?:boolean}={}){
   await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated fixture'}}));
@@ -42,10 +43,7 @@ async function openNames(page:Page,dialogTitle='Name riêng của truyện'){
   const panel=page.getByRole('dialog',{name:dialogTitle,exact:true});
   await expect(async()=>{
     if(!await panel.isVisible()){
-      if(!await page.getByRole('button',{name:'✎ Name',exact:true}).isVisible()){
-        await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
-      }
-      await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+      await openNamePanel(page);
     }
     await expect(panel.getByLabel('Nội dung Name List',{exact:true})).toBeVisible({timeout:2000});
   }).toPass({timeout:15000});
@@ -186,9 +184,10 @@ test('Name panel reflows across light, sepia and dark themes on narrow viewport'
   for(const theme of ['light','sepia','dark'] as const){
     await panel.getByRole('button',{name:'Ẩn Name riêng của truyện',exact:true}).click();
     await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
-    await page.getByLabel('Nền',{exact:true}).selectOption(theme);
+    await selectReaderTheme(page,theme);
     await expect(page.locator('.reader')).toHaveClass(new RegExp(`theme-${theme}`));
-    await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+    await page.getByRole('button',{name:'Ẩn Cài đặt hiển thị',exact:true}).click();
+    await openNamePanel(page);
     panel=page.getByRole('dialog',{name:'Name riêng của truyện',exact:true});
     await expect(panel.getByLabel('Nội dung Name List',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

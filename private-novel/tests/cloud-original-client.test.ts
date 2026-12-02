@@ -83,6 +83,33 @@ describe('original cloud standalone client',()=>{
   expect(status).toHaveBeenCalledWith(expect.stringContaining('SHA-256'),{confirmedBytes:1048576,totalBytes:size});
   expect(await db.settings.get(key)).toBeDefined();
  });
+ it('retries transient 503 and short 409 lock in place during multipart/complete without restarting session',async()=>{
+  await sourceRow();
+  const base=new Uint8Array(ORIGINAL_PART_BYTES).fill(37),tail=new Uint8Array([55]);
+  const checksum=createHash('sha256').update(base).update(base).update(base).update(tail).digest('hex');
+  const size=3*base.length+tail.length;
+  await db.sources.update(source,{name:'large.epub',relativePath:'large.epub',encoding:'epub',blob:new Blob([base,base,base,tail]),bytes:size,sha256:checksum});
+  const key=`cloud-original-uploaded:https://example.test:${book}:${source}:${checksum}`;
+  const expiresAt=Date.now()+600_000;
+  const etagParts=[base,base,base,tail].map((part,index)=>({part:index+1,bytes:part.length,sha256:createHash('sha256').update(part).digest('hex'),etag:`part-${index+1}`}));
+  let completeCalls=0,sessionPosts=0;
+  vi.stubGlobal('fetch',vi.fn(async(path:string,init?:RequestInit)=>{
+   if(path.endsWith('/multipart/complete')){
+    completeCalls++;
+    if(completeCalls===1)return Response.json({verifiedBytes:131072,totalBytes:size},{status:202});
+    if(completeCalls===2)return new Response('Worker 1102',{status:503});
+    if(completeCalls===3)return Response.json({error:'original_completing'},{status:409,headers:{'Retry-After':'1'}});
+    return Response.json({sourceId:source,sha256:checksum,state:'ready'},{status:201});
+   }
+   if(path.endsWith('/multipart')){if(init?.method==='POST')sessionPosts++;return Response.json(init?.method?{expiresAt}:{expiresAt,parts:etagParts});}
+   if(init?.method==='POST')return Response.json({descriptor:JSON.parse(init.body as string),state:'pending'});
+   return empty();
+  }));
+  expect(await syncBookOriginals(book,undefined,false,undefined,{token:undefined,multipart:true})).toBe(1);
+  expect(sessionPosts).toBe(1);
+  expect(completeCalls).toBe(4);
+  expect(await db.settings.get(key)).toBeDefined();
+ },15000);
  it('hashes a source larger than one chunk without reading the whole Blob arrayBuffer',async()=>{
   await sourceRow();const large=new Uint8Array(2*1024*1024+17).fill(97),largeSha=createHash('sha256').update(large).digest('hex');await db.sources.update(source,{blob:new Blob([large]),bytes:large.length,sha256:largeSha});let largest=0;
   const originalArrayBuffer=Blob.prototype.arrayBuffer;vi.spyOn(Blob.prototype,'arrayBuffer').mockImplementation(function(this:Blob){largest=Math.max(largest,this.size);return originalArrayBuffer.call(this);});

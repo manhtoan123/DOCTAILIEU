@@ -49,6 +49,6 @@ Các kế hoạch cũ ở gốc là tài liệu tham chiếu; trạng thái tron
 Log mới đặt tại `private-novel/.dsh-tmp/<tên-tác-vụ>/`. Những log cũ đã được tài liệu hoặc script tham chiếu vẫn giữ đường dẫn hiện có. Log chưa được tham chiếu và chưa được Git theo dõi có thể xem trong `.dsh-tmp/project-organization/legacy-logs/`; manifest cùng thư mục ghi đường dẫn gốc và SHA-256.
 
 
-## Lưu mã riêng tư
+## Lưu mã nguồn trên GitHub
 
-Repository: https://github.com/manhtoan123/DOCTAILIEU (Private). Git lưu mã nguồn, migration, kiểm thử và tài liệu; không lưu truyện, bản sao lưu cá nhân, dữ liệu trình duyệt, secrets, log và output tạm. Cấu hình Cloudflare chứa định danh tài nguyên; secrets được quản lý riêng ở môi trường triển khai. Xem `.gitignore` trước khi thêm file; không dùng Git thay cho backup dữ liệu ứng dụng.
+[Kho DOCTAILIEU trên GitHub](https://github.com/manhtoan123/DOCTAILIEU) là kho công khai. Git lưu mã nguồn, migration, kiểm thử và tài liệu dự án. Truyện, bản sao lưu cá nhân, dữ liệu trình duyệt, tệp môi trường và log tạm được giữ trên máy. Cấu hình Cloudflare trong repo chứa định danh tài nguyên. Khóa truy cập được quản lý tại môi trường triển khai. Xem [quy tắc loại trừ tệp](.gitignore) trước khi thêm tệp.

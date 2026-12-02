@@ -1,19 +1,17 @@
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {requestWebNotificationPermission,webNotificationPermission} from '../../../core/background-work';
-import {db} from '../../../core/db';
-import {defaults,formatBytes,type Chapter,type ReaderSettings} from '../../../core/domain';
-import {tiktokVoices} from '../../tts/services/tts';
+import {formatBytes,type Chapter} from '../../../core/domain';
 import {AiModelSelect} from './AiModelSelect';
 import {DEFAULT_AI_MODEL,isAiModelId,type AiModelId} from '../types/ai-models';
 import {readReaderAiPreferences} from '../types/ai-reader-settings';
 import {aiModelLabel} from '../services/ai-hybrid-prompt';
-import {queueAiSettings} from '../services/ai-reading';
+import {aiTranslationStore} from '../services/ai-translation-store';
 import {
-  estimateOfflineStorage,
   offlinePreloadStore,
   type BookOfflineSummary,
 } from '../services/offline-preload-store';
 import {
+  findNextUntranslatedChapterIndex,
   MAX_OFFLINE_PRELOAD_CHAPTERS,
   offlinePreloadManager,
   type OfflinePreloadState,
@@ -22,12 +20,10 @@ import '../styles/offline-preload.css';
 
 type ChapterMeta = Pick<Chapter,'id'|'title'|'order'|'displayTitle'>;
 const PRESET_COUNTS = [10,20,50,100] as const;
-const LOW_SPACE_WARN_BYTES = 150 * 1024 * 1024;
 const num = new Intl.NumberFormat('vi-VN');
 
 function phaseHeading(state:OfflinePreloadState):string{
-  if(state.phase==='ai')return state.includeAudio?'Bước 1/2 · Dịch AI các chương':'Đang dịch AI các chương';
-  if(state.phase==='audio')return 'Bước 2/2 · Tải Audio TTS';
+  if(state.phase==='ai')return 'Đang dịch AI các chương';
   if(state.phase==='done')return 'Hoàn tất tải trước';
   if(state.phase==='stopped')return 'Đã dừng tải trước';
   if(state.phase==='error')return 'Tải trước tạm dừng do lỗi';
@@ -35,8 +31,6 @@ function phaseHeading(state:OfflinePreloadState):string{
 }
 
 function progressRatio(state:OfflinePreloadState):{value:number;max:number}{
-  if(state.phase==='ai')return {value:state.aiDone,max:Math.max(1,state.totalChapters)};
-  if(state.phase==='audio')return {value:state.audioChunksDone,max:Math.max(1,state.audioChunksTotal)};
   if(state.phase==='done')return {value:1,max:1};
   return {value:state.aiDone,max:Math.max(1,state.totalChapters)};
 }
@@ -46,18 +40,18 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
   chapters:ChapterMeta[];
   currentChapterId?:string;
 }){
-  const availableVoices=useMemo(()=>tiktokVoices.filter(v=>v.available),[]);
   const detailsRef=useRef<HTMLDetailsElement>(null);
   const [open,setOpen]=useState(()=>offlinePreloadManager.shouldAutoOpen(bookId)||offlinePreloadManager.isRunning(bookId));
   const [model,setModel]=useState<AiModelId>(DEFAULT_AI_MODEL);
   const [modelLoaded,setModelLoaded]=useState(false);
-  const [startFrom,setStartFrom]=useState<'current'|'first'>('current');
+  const [startFrom,setStartFrom]=useState<'auto'|'after-translated'|'current'|'first'|'range'>('auto');
   const [count,setCount]=useState<number>(20);
-  const [includeAudio,setIncludeAudio]=useState(false);
-  const [voiceId,setVoiceId]=useState<string>(availableVoices[0]?.id??'');
+  const [rangeFrom,setRangeFrom]=useState<number>(1);
+  const [rangeTo,setRangeTo]=useState<number>(20);
+  const [skipExisting,setSkipExisting]=useState<boolean>(true);
   const [summary,setSummary]=useState<BookOfflineSummary>();
-  const [storage,setStorage]=useState<{usage:number;quota:number;available:number}|undefined>();
-  const [deleting,setDeleting]=useState<'audio'|'all'|''>('');
+  const [durableTranslatedIds,setDurableTranslatedIds]=useState<string[]>([]);
+  const [deleting,setDeleting]=useState(false);
   const [deleteNotice,setDeleteNotice]=useState('');
   const [webNotif,setWebNotif]=useState(()=>webNotificationPermission());
 
@@ -80,6 +74,7 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
   useEffect(()=>{
     const shouldOpen=offlinePreloadManager.shouldAutoOpen(bookId)||offlinePreloadManager.isRunning(bookId);
     setOpen(shouldOpen);
+    setStartFrom('auto');
     setDeleteNotice('');
   },[bookId]);
 
@@ -92,100 +87,97 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
   useEffect(()=>{
     let alive=true;
     setModelLoaded(false);
-    void Promise.all([
-      readReaderAiPreferences(bookId),
-      queueAiSettings('reader',()=>db.settings.get('reader')),
-    ]).then(([prefs,readerRow])=>{
+    void readReaderAiPreferences(bookId).then(prefs=>{
       if(!alive)return;
       if(isAiModelId(prefs.settings.model))setModel(prefs.settings.model);
-      const savedVoice=(readerRow?.value as Partial<ReaderSettings>|undefined)?.voiceId;
-      if(savedVoice&&availableVoices.some(v=>v.id===savedVoice))setVoiceId(savedVoice);
-      else if(availableVoices[0])setVoiceId(availableVoices[0].id);
       setModelLoaded(true);
     }).catch(()=>{if(alive)setModelLoaded(true);});
     return()=>{alive=false;};
-  },[bookId,availableVoices]);
+  },[bookId]);
 
   useEffect(()=>{
     let alive=true;
-    void offlinePreloadStore.getBookSummary(bookId).then(next=>{if(alive)setSummary(next);}).catch(()=>{});
+    void Promise.all([
+      offlinePreloadStore.getBookSummary(bookId),
+      aiTranslationStore.listBookChapterIds(bookId),
+    ]).then(([next,durableIds])=>{
+      if(!alive)return;
+      setSummary(next);
+      setDurableTranslatedIds(durableIds);
+    }).catch(()=>{});
     return()=>{alive=false;};
-  },[bookId,summaryVersion]);
-
-  useEffect(()=>{
-    if(!open)return;
-    let alive=true;
-    void estimateOfflineStorage().then(est=>{if(alive)setStorage(est);}).catch(()=>{});
-    return()=>{alive=false;};
-  },[open,includeAudio,summaryVersion]);
+  },[bookId,summaryVersion,open]);
 
   const currentIdx=useMemo(()=>currentChapterId?chapters.findIndex(c=>c.id===currentChapterId):-1,[chapters,currentChapterId]);
   const hasResumePoint=currentIdx>0;
-  const effectiveStartIndex=startFrom==='current'&&currentIdx>=0?currentIdx:0;
+  const baseStartIndex=currentIdx>=0?currentIdx:0;
+  const translatedChapterIds=useMemo(()=>{
+    const ids=new Set<string>(durableTranslatedIds);
+    if(summary)for(const id of summary.chapterIds)ids.add(id);
+    return ids;
+  },[durableTranslatedIds,summary]);
+  const afterTranslatedIdx=useMemo(
+    ()=>findNextUntranslatedChapterIndex(chapters,baseStartIndex,translatedChapterIds),
+    [chapters,baseStartIndex,translatedChapterIds],
+  );
+  const hasAfterTranslated=afterTranslatedIdx>baseStartIndex&&afterTranslatedIdx<chapters.length;
+  const resolvedStartFrom:'after-translated'|'current'|'first'|'range'=
+    startFrom==='range'?'range'
+    :startFrom==='after-translated'?(hasAfterTranslated?'after-translated':hasResumePoint?'current':'first')
+    :startFrom==='current'?(hasResumePoint?'current':'first')
+    :startFrom==='first'?'first'
+    :hasAfterTranslated?'after-translated':hasResumePoint?'current':'first';
+  const clampedRangeFrom=Math.max(1,Math.min(chapters.length||1,rangeFrom));
+  const clampedRangeTo=Math.max(clampedRangeFrom,Math.min(chapters.length||1,clampedRangeFrom+MAX_OFFLINE_PRELOAD_CHAPTERS-1,rangeTo));
+  const effectiveStartIndex=resolvedStartFrom==='range'
+    ?Math.max(0,clampedRangeFrom-1)
+    :resolvedStartFrom==='after-translated'
+      ?afterTranslatedIdx
+      :resolvedStartFrom==='current'&&currentIdx>=0
+        ?currentIdx
+        :0;
   const remaining=Math.max(0,chapters.length-effectiveStartIndex);
   const maxSelectable=Math.min(MAX_OFFLINE_PRELOAD_CHAPTERS,remaining);
-  const effectiveCount=maxSelectable>0?Math.max(1,Math.min(count,maxSelectable)):0;
+  const effectiveCount=resolvedStartFrom==='range'
+    ?Math.min(MAX_OFFLINE_PRELOAD_CHAPTERS,Math.max(0,clampedRangeTo-clampedRangeFrom+1))
+    :maxSelectable>0?Math.max(1,Math.min(count,maxSelectable)):0;
   const targetChapters=useMemo(()=>chapters.slice(effectiveStartIndex,effectiveStartIndex+effectiveCount),[chapters,effectiveStartIndex,effectiveCount]);
+  const existingInTarget=useMemo(()=>targetChapters.filter(c=>translatedChapterIds.has(c.id)).length,[targetChapters,translatedChapterIds]);
+  const missingInTarget=Math.max(0,targetChapters.length-existingInTarget);
 
-  async function startPreload(){
+  function startPreload(){
     if(!targetChapters.length||!isAiModelId(model)||deleting)return;
     setDeleteNotice('');
-    if(includeAudio&&voiceId){
-      try{
-        await queueAiSettings('reader',()=>db.transaction('rw',db.settings,async()=>{
-          const current=(await db.settings.get('reader'))?.value as Partial<ReaderSettings>|undefined;
-          if(current?.voiceId===voiceId)return;
-          await db.settings.put({key:'reader',value:{...defaults,...current,voiceId}});
-        }));
-      }catch{/* Best effort voice sync; preload still proceeds. */}
-    }
     void offlinePreloadManager.start({
       bookId,
       chapterIds:targetChapters.map(c=>c.id),
       model,
-      includeAudio,
-      voiceId:includeAudio?voiceId:undefined,
+      skipExisting,
     });
-  }
-
-  async function handleClearAudio(){
-    if(runningHere||deleting)return;
-    setDeleting('audio');
-    setDeleteNotice('');
-    try{
-      await offlinePreloadStore.clearBookAudio(bookId);
-      offlinePreloadManager.bumpSummary();
-      setDeleteNotice('Đã xóa audio offline của truyện này; các chương AI vẫn được giữ.');
-    }finally{
-      setDeleting('');
-    }
   }
 
   async function handleClearAll(){
     if(runningHere||deleting)return;
-    setDeleting('all');
+    setDeleting(true);
     setDeleteNotice('');
     try{
       await offlinePreloadStore.clearBook(bookId);
       offlinePreloadManager.bumpSummary();
-      setDeleteNotice('Đã xóa toàn bộ chương AI và audio tải trước của truyện này.');
+      setDeleteNotice('Đã xóa toàn bộ chương AI tải trước của truyện này.');
     }finally{
-      setDeleting('');
+      setDeleting(false);
     }
   }
 
   const badgeText=runningHere&&jobState
-    ?(jobState.phase==='audio'
-      ?`Audio ${jobState.audioChaptersDone}/${jobState.totalChapters}`
-      :`Đang tải ${jobState.aiDone}/${jobState.totalChapters}`)
-    :summary&&(summary.chapterCount>0||summary.audioChunkCount>0)
-      ?`${num.format(summary.chapterCount)} chương${summary.audioChapterCount>0?` · ${num.format(summary.audioChapterCount)} audio`:''}`
+    ?`Đang tải ${jobState.aiDone}/${jobState.totalChapters}`
+    :summary&&summary.chapterCount>0
+      ?`${num.format(summary.chapterCount)} chương`
       :'';
 
   const firstTarget=targetChapters[0];
   const lastTarget=targetChapters.at(-1);
   const progress=jobState?progressRatio(jobState):undefined;
-  const lowSpace=includeAudio&&storage!==undefined&&storage.available<LOW_SPACE_WARN_BYTES;
 
   return <details ref={detailsRef} className="panel offline-preload" open={open} onToggle={e=>{const next=e.currentTarget.open;setOpen(next);if(!next)offlinePreloadManager.clearPendingOpen(bookId);}}>
     <summary className="offline-preload-summary">
@@ -207,90 +199,81 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
           Điểm bắt đầu
           <select
             aria-label="Điểm bắt đầu tải trước"
-            value={hasResumePoint?startFrom:'first'}
-            disabled={runningHere||!hasResumePoint}
-            onChange={e=>setStartFrom(e.target.value==='first'?'first':'current')}
+            value={resolvedStartFrom}
+            disabled={runningHere||chapters.length===0}
+            onChange={e=>{
+              const v=e.target.value;
+              if(v==='range'){
+                const base=currentIdx>=0?currentIdx+1:1;
+                setRangeFrom(base);
+                setRangeTo(Math.min(chapters.length,base+Math.min(count,MAX_OFFLINE_PRELOAD_CHAPTERS)-1));
+              }
+              setStartFrom(v==='after-translated'||v==='current'||v==='first'||v==='range'?v:'auto');
+            }}
           >
+            {hasAfterTranslated&&<option value="after-translated">Sau chương đã dịch sẵn (#{afterTranslatedIdx+1})</option>}
             {hasResumePoint&&<option value="current">Từ chương đang đọc (#{currentIdx+1})</option>}
             <option value="first">Từ chương đầu tiên (#1)</option>
+            {chapters.length>1&&<option value="range">Khoảng chương (#từ → #đến)</option>}
           </select>
         </label>
       </div>
 
       <div className="offline-preload-field">
-        <span>Số chương tải trước (tối đa {MAX_OFFLINE_PRELOAD_CHAPTERS} chương/lượt)</span>
-        <div className="offline-preload-count-row">
-          <div className="offline-preload-presets" role="group" aria-label="Chọn nhanh số chương">
-            {PRESET_COUNTS.map(preset=>{
-              const clamped=Math.min(preset,maxSelectable);
-              const disabled=runningHere||maxSelectable===0;
-              return <button
-                key={preset}
-                type="button"
-                aria-pressed={effectiveCount===clamped&&clamped>0&&(preset===effectiveCount||preset===maxSelectable)}
-                disabled={disabled}
-                onClick={()=>setCount(Math.min(preset,MAX_OFFLINE_PRELOAD_CHAPTERS))}
-              >{preset}</button>;
-            })}
-          </div>
-          <input
-            className="offline-preload-count-input"
-            type="number"
-            aria-label="Số chương tải trước"
-            min={1}
-            max={Math.max(1,maxSelectable)}
-            value={effectiveCount||1}
-            disabled={runningHere||maxSelectable===0}
-            onChange={e=>{
-              const parsed=Math.floor(Number(e.target.value));
-              if(Number.isFinite(parsed))setCount(Math.max(1,Math.min(MAX_OFFLINE_PRELOAD_CHAPTERS,parsed)));
-            }}
-          />
-        </div>
+        {resolvedStartFrom==='range'
+          ?<>
+            <span>Khoảng chương cần dịch (tối đa {MAX_OFFLINE_PRELOAD_CHAPTERS} chương/lượt)</span>
+            <div className="offline-preload-count-row">
+              <label>Từ #<input className="offline-preload-count-input" type="number" aria-label="Từ chương" min={1} max={Math.max(1,chapters.length)} value={clampedRangeFrom} disabled={runningHere||chapters.length===0} onChange={e=>{const n=Math.floor(Number(e.target.value));if(Number.isFinite(n)){const from=Math.max(1,Math.min(chapters.length,n));setRangeFrom(from);if(rangeTo<from)setRangeTo(from);}}}/></label>
+              <label>Đến #<input className="offline-preload-count-input" type="number" aria-label="Đến chương" min={clampedRangeFrom} max={Math.min(chapters.length||1,clampedRangeFrom+MAX_OFFLINE_PRELOAD_CHAPTERS-1)} value={clampedRangeTo} disabled={runningHere||chapters.length===0} onChange={e=>{const n=Math.floor(Number(e.target.value));if(Number.isFinite(n))setRangeTo(Math.max(clampedRangeFrom,Math.min(chapters.length,clampedRangeFrom+MAX_OFFLINE_PRELOAD_CHAPTERS-1,n)));}}/></label>
+            </div>
+          </>
+          :<>
+            <span>Số chương tải trước (tối đa {MAX_OFFLINE_PRELOAD_CHAPTERS} chương/lượt)</span>
+            <div className="offline-preload-count-row">
+              <div className="offline-preload-presets" role="group" aria-label="Chọn nhanh số chương">
+                {PRESET_COUNTS.map(preset=>{
+                  const clamped=Math.min(preset,maxSelectable);
+                  const disabled=runningHere||maxSelectable===0;
+                  return <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={effectiveCount===clamped&&clamped>0&&(preset===effectiveCount||preset===maxSelectable)}
+                    disabled={disabled}
+                    onClick={()=>setCount(Math.min(preset,MAX_OFFLINE_PRELOAD_CHAPTERS))}
+                  >{preset}</button>;
+                })}
+              </div>
+              <input
+                className="offline-preload-count-input"
+                type="number"
+                aria-label="Số chương tải trước"
+                min={1}
+                max={Math.max(1,maxSelectable)}
+                value={effectiveCount||1}
+                disabled={runningHere||maxSelectable===0}
+                onChange={e=>{
+                  const parsed=Math.floor(Number(e.target.value));
+                  if(Number.isFinite(parsed))setCount(Math.max(1,Math.min(MAX_OFFLINE_PRELOAD_CHAPTERS,parsed)));
+                }}
+              />
+            </div>
+          </>}
         {firstTarget&&lastTarget
           ?<p className="offline-preload-range">
             Phạm vi: <strong>{firstTarget.displayTitle||firstTarget.title}</strong>
             {targetChapters.length>1?<> → <strong>{lastTarget.displayTitle||lastTarget.title}</strong></>:null}
-            {' '}({num.format(targetChapters.length)} chương · dùng cố định {aiModelLabel(model)})
+            {' '}({num.format(targetChapters.length)} chương · {num.format(missingInTarget)} chưa dịch, {num.format(existingInTarget)} đã có bản dịch · dùng cố định {aiModelLabel(model)})
           </p>
           :<p className="offline-preload-range">Truyện chưa có chương để tải trước.</p>}
-      </div>
-
-      <div className="offline-preload-audio-box">
-        <label className="offline-preload-audio-toggle">
-          <input
-            type="checkbox"
-            aria-label="Tải kèm Audio TTS"
-            checked={includeAudio}
-            disabled={runningHere||!availableVoices.length}
-            onChange={e=>setIncludeAudio(e.target.checked)}
-          />
-          <span>
-            <strong>Tải kèm Audio TTS để nghe offline</strong>
-            <small>Dịch xong toàn bộ số chương AI đã chọn, sau đó mới tải Audio theo sau (tối đa 3 luồng).</small>
-          </span>
-        </label>
-        {includeAudio&&availableVoices.length>0&&<label className="offline-preload-field">
-          Giọng đọc tải trước
-          <select
-            aria-label="Giọng đọc tải trước"
-            value={voiceId}
-            disabled={runningHere}
-            onChange={e=>setVoiceId(e.target.value)}
-          >
-            {availableVoices.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>
+        {existingInTarget>0&&<label className="check">
+          <input type="checkbox" checked={skipExisting} disabled={runningHere} onChange={e=>setSkipExisting(e.target.checked)}/>
+          Bỏ qua {num.format(existingInTarget)} chương đã có bản dịch (chỉ dịch {num.format(missingInTarget)} chương còn thiếu)
         </label>}
-        {includeAudio&&storage&&<p className="offline-preload-note">
-          Dung lượng trình duyệt còn trống ước tính: <strong>{formatBytes(storage.available)}</strong>. Audio 100 chương thường cần khoảng 200–500 MB.
-        </p>}
-        {lowSpace&&<p className="offline-preload-warn" role="status">
-          Bộ nhớ trống còn ít ({formatBytes(storage!.available)}). Nếu đầy bộ nhớ khi đang tải, ứng dụng sẽ tự dừng và giữ các phần đã lưu xong.
-        </p>}
       </div>
 
       <p className="offline-preload-note">
-        Khi mất mạng, bản AI đã tải vẫn mở đọc/nghe bình thường và vẫn sửa Name được; Name mới lưu cục bộ và tự đồng bộ khi có mạng lại mà không xóa các chương đã tải.
+        Tiếp tục chạy nền khi bạn chuyển sang đọc hoặc ẩn ứng dụng; khi mất mạng, các chương AI đã tải vẫn mở đọc và sửa Name bình thường rồi tự đồng bộ khi có mạng lại.
       </p>
 
       {runningElsewhere&&<p className="offline-preload-warn" role="status">
@@ -303,12 +286,9 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
       >
         <div className="offline-preload-progress-head">
           <strong>{phaseHeading(jobState)}</strong>
-          <span>
-            AI {num.format(jobState.aiDone)}/{num.format(jobState.totalChapters)}
-            {jobState.includeAudio?` · Audio ${num.format(jobState.audioChaptersDone)}/${num.format(jobState.totalChapters)} chương`:''}
-          </span>
+          <span>AI {num.format(jobState.aiDone)}/{num.format(jobState.totalChapters)}</span>
         </div>
-        {(jobState.phase==='ai'||jobState.phase==='audio')&&progress&&<progress
+        {jobState.phase==='ai'&&progress&&<progress
           className="offline-preload-bar"
           value={progress.value}
           max={progress.max}
@@ -324,33 +304,25 @@ export function OfflinePreloadPanel({bookId,chapters,currentChapterId}:{
           :<button
             type="button"
             className="primary"
-            disabled={!targetChapters.length||!modelLoaded||!!deleting}
-            onClick={()=>void startPreload()}
+            disabled={!targetChapters.length||!modelLoaded||deleting}
+            onClick={startPreload}
           >
-            {includeAudio
-              ?`Bắt đầu tải ${num.format(targetChapters.length)} chương AI + Audio`
-              :`Bắt đầu tải ${num.format(targetChapters.length)} chương AI`}
+            Bắt đầu tải {num.format(targetChapters.length)} chương AI
           </button>}
         {webNotif==='default'&&<button type="button" onClick={()=>void requestWebNotificationPermission().then(()=>setWebNotif(webNotificationPermission()))}>
           Bật thông báo nền
         </button>}
       </div>
 
-      {summary&&(summary.chapterCount>0||summary.audioChunkCount>0)&&<div className="offline-preload-stored">
+      {summary&&summary.chapterCount>0&&<div className="offline-preload-stored">
         <div className="offline-preload-stored-meta">
           <strong>Đã lưu offline trên thiết bị</strong>
-          <span>
-            {num.format(summary.chapterCount)} chương AI ({formatBytes(summary.chapterBytes)})
-            {summary.audioChunkCount>0?` · ${num.format(summary.audioChapterCount)} chương Audio / ${num.format(summary.audioChunkCount)} đoạn (${formatBytes(summary.audioBytes)})`:' · Chưa có audio'}
-          </span>
+          <span>{num.format(summary.chapterCount)} chương AI ({formatBytes(summary.chapterBytes)})</span>
           {summary.models.length>0&&<span>Mô hình đã lưu: {summary.models.map(m=>aiModelLabel(m)).join(', ')}</span>}
         </div>
         <div className="offline-preload-stored-actions">
-          {summary.audioChunkCount>0&&<button type="button" disabled={runningHere||!!deleting} onClick={()=>void handleClearAudio()}>
-            {deleting==='audio'?'Đang xóa audio…':'Xóa audio offline'}
-          </button>}
-          <button type="button" className="btn-danger" disabled={runningHere||!!deleting} onClick={()=>void handleClearAll()}>
-            {deleting==='all'?'Đang xóa…':'Xóa tất cả tải trước'}
+          <button type="button" className="btn-danger" disabled={runningHere||deleting} onClick={()=>void handleClearAll()}>
+            {deleting?'Đang xóa…':'Xóa tất cả tải trước'}
           </button>
         </div>
       </div>}

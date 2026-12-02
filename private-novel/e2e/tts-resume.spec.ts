@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openSpeechPanel} from './_helpers/reader-panels';
 test.beforeEach(async({page})=>{await page.route('**/api/ai/translate',r=>r.fulfill({json:{result:r.request().postDataJSON().text,model:r.request().postDataJSON().model,finishReason:'STOP',inputTokens:1,outputTokens:1}}));});
 async function seed(page:Page){
  await page.addInitScript(()=>{const all:any[]=[];Object.defineProperty(window,'__audios',{get:()=>all.filter(a=>!a.loop)});(window as any).__plays=0;(window as any).Audio=class{loop=false;currentTime=0;playbackRate=1;onended?:()=>void;onerror?:()=>void;constructor(){all.push(this);}removeAttribute(){}load(){}play(){if(!this.loop)(window as any).__plays++;return Promise.resolve();}pause(){}};});
@@ -12,7 +13,7 @@ test('TTS sentence editor and gateway preserve the reported mươi word at the o
  await page.route('https://ottsy.weilbyte.dev/api/generation',r=>{spoken.push(r.request().postDataJSON().text);return r.fulfill({json:{success:true,data:'//PkxAAAAAAA'}});});await seed(page);
  const text='Lý Thập Ngũ cúi chào, rồi cố gắng trấn tĩnh tinh thần, nói: "Đại khái là, tiền bối một trăm tuổi thì quen biết ta, còn tiền bối hai mươi tuổi thì không quen biết ta, bởi vì một trăm tuổi ở trước hai mươi tuổi, tương đương với việc tiền bối ngài đã trải qua một trăm tuổi trước, rồi mới có hai mươi tuổi.';
  await page.evaluate(async text=>{const {db}=await import('/src/core/db.ts');await db.chapters.update('resume-1',{text});await db.settings.put({key:'reader-options',value:{autoNext:false,preloadAi:false}});},text);await page.reload();await page.getByRole('button',{name:'Bản gốc',exact:true}).click();await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.locator('.prose')).toContainText('trước hai mươi tuổi');
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await page.getByRole('button',{name:/^Câu \(\d+\)$/}).click();const dialog=page.getByRole('dialog',{name:'Sửa câu đọc trong phiên',exact:true}),rows=await dialog.locator('textarea').evaluateAll(nodes=>nodes.map(n=>(n as HTMLTextAreaElement).value));
+ await openSpeechPanel(page);await page.getByRole('button',{name:/^Câu \(\d+\)$/}).click();const dialog=page.getByRole('dialog',{name:'Sửa câu đọc trong phiên',exact:true}),rows=await dialog.locator('textarea').evaluateAll(nodes=>nodes.map(n=>(n as HTMLTextAreaElement).value));
  expect(rows.join('')).toBe(text);expect(rows.some(t=>t.includes('trước hai mươi tuổi'))).toBe(true);expect(rows[0].trimEnd()).toMatch(/ta,$/);await dialog.getByRole('button',{name:'Áp dụng cho phiên',exact:true}).click();await page.getByRole('button',{name:'Đóng thông báo',exact:true}).click();await listen(page).click();await expect(listen(page)).toHaveAttribute('title','Tạm dừng nghe');await expect.poll(()=>spoken.length).toBe(rows.length);expect(spoken.map(s=>s.trim())).toEqual(rows.map(s=>s.trim()));expect(await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');return (await db.chapters.get('resume-1'))!.text;})).toBe(text);
 });
 for(const mode of ['RAW','Dịch AI'])test(`${mode} resumes local cursor after native reload without autoplay or source writes`,async({page})=>{
@@ -125,7 +126,7 @@ for(const action of ['Stop','Disable auto-next'])test(action+' while next AI is 
  let release!:()=>void;const gate=new Promise<void>(r=>release=r);
  await page.route('**/api/ai/translate',async r=>{const text=r.request().postDataJSON().text;if(text==='Next chapter.')await gate;await r.fulfill({json:{result:text,model:r.request().postDataJSON().model,finishReason:'STOP',inputTokens:1,outputTokens:1}}).catch(()=>{});});
  const spoken:string[]=[];await page.route('https://ottsy.weilbyte.dev/api/generation',r=>{spoken.push(r.request().postDataJSON().text);return r.fulfill({json:{success:true,data:'//PkxAAAAAAA'}});});await seed(page);await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');await db.chapters.update('resume-1',{text:'Current chapter.',revision:2});await db.chapters.put({id:'resume-2',bookId:'resume',order:1,title:'Next',text:'Next chapter.',revision:1,sourceId:''});});await expect(page.locator('.prose')).toContainText('Current chapter.');await listen(page).click();await expect(listen(page)).toHaveAttribute('title','Tạm dừng nghe');await page.evaluate(()=>(window as any).__audios[0].onended?.());await expect(page.locator('.chapter-title-menu')).toContainText('Next');
- if(action==='Stop')await page.getByRole('button',{name:'Dừng đọc nhanh',exact:true}).click();else{await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await page.getByRole('checkbox',{name:'Qua chương',exact:true}).uncheck();await page.getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();}release();await expect(page.locator('.prose')).toContainText('Next chapter.');await expect(listen(page)).toHaveAttribute('aria-pressed','false');expect(spoken).toEqual(['Current chapter.']);
+ if(action==='Stop')await page.getByRole('button',{name:'Dừng đọc nhanh',exact:true}).click();else{await openSpeechPanel(page);await page.getByRole('checkbox',{name:'Qua chương',exact:true}).uncheck();await page.getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();}release();await expect(page.locator('.prose')).toContainText('Next chapter.');await expect(listen(page)).toHaveAttribute('aria-pressed','false');expect(spoken).toEqual(['Current chapter.']);
 });
 test('natural grouping is automatic and preserves playback',async({page})=>{
  await page.route('**/api/**',r=>r.fulfill({status:503}));
@@ -133,8 +134,7 @@ test('natural grouping is automatic and preserves playback',async({page})=>{
  const spoken:string[]=[];
  await page.route('https://ottsy.weilbyte.dev/api/generation',r=>{spoken.push(r.request().postDataJSON().text);return r.fulfill({json:{success:true,data:'//PkxAAAAAAA'}});});
  await seed(page);await page.evaluate(async()=>{const{db}=await import('/src/core/db.ts');await db.chapters.update('resume-1',{text:Array.from({length:50},(_,i)=>`Sentence ${i} here.`).join('\n'),revision:2});});await expect(page.locator('.prose')).toContainText('Sentence 49 here.');
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
- await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();
+ await openSpeechPanel(page);
  await expect(page.getByRole('checkbox',{name:'Nối câu tự nhiên',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Ẩn Nghe sách',exact:true}).click();
  await listen(page).click();

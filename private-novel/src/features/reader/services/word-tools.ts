@@ -1,5 +1,6 @@
+import {WORD_LOOKUP_SETTINGS_KEY} from '../../ai/services/ai-tool-keys';
 export const GEMINI_APP_URL='https://gemini.google.com/app';
-export const WORD_LOOKUP_SETTINGS_KEY='word-lookup-settings:v1';
+export {WORD_LOOKUP_SETTINGS_KEY};
 export const WORD_LOOKUP_TEMPLATE_MAX_CHARS=8000;
 const GOOGLE_QUERY_MAX_CHARS=1500;
 const DEFAULT_CONTEXT_CHARS=420;

@@ -1,12 +1,12 @@
 import {MAX_EPUB_ORIGINAL_BYTES} from '../../sync-cloud/services/cloud-original-schema';
 import {importEpub} from './epub-import';
-import Dexie from 'dexie';
-import {db,deleteBook,commitImport} from '../../../core/db';
+import {db,deleteBook} from '../../../core/db';
 import {cleanTitle} from '../../../core/domain';
 import {importFiles,throwIfImportAborted,reportImportProgress,waitForImportStep,type ImportStatus} from './importer';
 import {assertStorageBudget} from '../../../core/storage';
 import {prepareDocument,importDocument} from './document-convert';
 import {createImportProgress} from './txt-import-progress';
+export {commitBatchImports} from './commit-batch-imports';
 
 export const MAX_BATCH_FILES=100;
 export const MAX_BATCH_FILE_BYTES=40*1024*1024;
@@ -83,21 +83,4 @@ export async function prepareBatchFiles(files:File[],encoding:string,pattern:str
     });
     throw error;
   }
-}
-
-/** A later invalid preview rolls back earlier ready transitions in the same tx. */
-export async function commitBatchImports(ids:string[],signal?:AbortSignal):Promise<void>{
-  if(!ids.length||new Set(ids).size!==ids.length)throw new Error('Danh sách bản nhập không hợp lệ.');
-  if(signal)throwIfImportAborted(signal);
-  await db.transaction('rw',[db.books,db.importJobs],async()=>{
-    const transaction=Dexie.currentTransaction!;
-    const abort=()=>transaction.abort();
-    signal?.addEventListener('abort',abort,{once:true});
-    transaction.on('complete',()=>signal?.removeEventListener('abort',abort));
-    transaction.on('abort',()=>signal?.removeEventListener('abort',abort));
-    for(const id of ids){if(signal)throwIfImportAborted(signal);await commitImport(id);}
-    if(signal)throwIfImportAborted(signal);
-  }).catch(error=>{if(signal)throwIfImportAborted(signal);throw error;});
-  // The committed transaction is the success boundary: a subsequent abort must
-  // never turn saved books into a reported failure.
 }

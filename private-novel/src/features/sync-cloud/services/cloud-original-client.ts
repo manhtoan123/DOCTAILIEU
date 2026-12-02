@@ -1,9 +1,8 @@
 import {syncOrigin,apiUrl} from '../../../core/runtime-origin';
 import {ORIGINAL_SINGLE_REQUEST_BYTES,ORIGINAL_PART_BYTES,originalPartCount,originalPartBytes,originalCompletionDeadlineMs,prefersOriginalMultipart} from '../../import-export/services/original-parts';
-import {createSHA256} from 'hash-wasm';
 import Dexie from 'dexie';
 import {db} from '../../../core/db';
-import {hashBlob} from '../../import-export/services/backup';
+import {createStreamingSha256,hashBlob} from '../../import-export/services/backup';
 import {getCloudDeviceToken} from './cloud-device';
 import {sanitizeSourceFilename} from '../../library/services/title-resolver';
 import {InvalidOriginalDescriptor,isTxtOriginalEncoding,originalByteLimit,parseOriginalDescriptor,type OriginalDescriptor} from './cloud-original-schema';
@@ -206,12 +205,24 @@ export function syncBookOriginals(bookId:string,onStatus:CloudTransferStatus=()=
               {confirmedBytes,totalBytes:expected.bytes},
             );
             reportParts();
+            let prefetched:{part:number;blob:Blob;shaPromise:Promise<string>}|undefined;
+            const partSlice=(part:number)=>source.blob.slice((part-1)*ORIGINAL_PART_BYTES,part*ORIGINAL_PART_BYTES);
             for(let part=1;part<=partCount;part++){
               await checkLocal(bookId,expected,captured);
-              const blob=source.blob.slice((part-1)*ORIGINAL_PART_BYTES,part*ORIGINAL_PART_BYTES),sha=await hashBlob(blob),old=parts.get(part);
+              const blob=prefetched?.part===part?prefetched.blob:partSlice(part);
+              const sha=prefetched?.part===part?await prefetched.shaPromise:await hashBlob(blob);
+              prefetched=undefined;
+              const old=parts.get(part);
               if(old&&old.sha256!==sha)throw error();
               if(old?.state==='ready')continue;
               reportParts(part);
+              // Pipeline SHA-256 of the next part while the current part uploads over the network.
+              if(part<partCount){
+                const nextBlob=partSlice(part+1);
+                const nextShaPromise=hashBlob(nextBlob);
+                nextShaPromise.catch(()=>{});
+                prefetched={part:part+1,blob:nextBlob,shaPromise:nextShaPromise};
+              }
               const receipt=object(await json(await request(`${partsPath}/${part}`,{method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Part-SHA256':sha},body:blob},captured),captured));
               exact(receipt,multipart?['part','sha256','bytes','etag']:['part','sha256','bytes','state']);
               const ready=multipart?typeof receipt.etag==='string'&&!!receipt.etag&&receipt.etag.length<=200:receipt.state==='ready';
@@ -221,10 +232,21 @@ export function syncBookOriginals(bookId:string,onStatus:CloudTransferStatus=()=
             }
             onStatus(`Đang ghép và kiểm tra tệp gốc: ${expected.name}`);
             const completionPath=multipart?`${partsPath}/complete`:`${root}/complete`;
-            let verifiedBytes=0;
+            let verifiedBytes=0,stepRetries=0;
             for(;;){
               await checkLocal(bookId,expected,captured);
-              const response=await request(completionPath,{method:'POST'},captured,originalCompletionDeadlineMs(expected.bytes)+5000);
+              let response:Response;
+              try{
+                response=await request(completionPath,{method:'POST'},captured,originalCompletionDeadlineMs(expected.bytes)+5000);
+              }catch(cause){
+                if(!multipart||!(cause instanceof CloudRequestError)||cause.kind!=='temporary'||cause.retryAfterMs>30_000||stepRetries>=4)throw cause;
+                const waitMs=Math.max(1_000*2**stepRetries,cause.retryAfterMs);
+                stepRetries++;
+                onStatus(`Đang chờ Kho chung xác minh tiếp (${Math.ceil(waitMs/1000)}s): ${expected.name}`,{confirmedBytes:verifiedBytes,totalBytes:expected.bytes});
+                await new Promise(resolve=>setTimeout(resolve,waitMs));
+                continue;
+              }
+              stepRetries=0;
               result=object(await json(response,captured));
               if(!multipart||response.status!==202)break;
               exact(result,['verifiedBytes','totalBytes']);
@@ -250,7 +272,7 @@ export async function downloadOriginal(bookId:string,sourceId:string,signal?:Abo
   if(localSource&&!same(expected,descriptor(localSource)))throw new Error('File gốc cloud khác bản trên thiết bị.');
   const response=await request(`${sourcePath(bookId,sourceId)}/data`,signal?{signal}:undefined,captured,expected.bytes>256*1048576?1_800_000:120_000);
   if(response.headers.get('Content-Length')!==String(expected.bytes)||response.headers.get('X-Content-SHA256')!==expected.sha256||response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/octet-stream'||!response.body){await response.body?.cancel().catch(()=>{});throw error();}
-  const hash=await createSHA256();hash.init();const parts:Uint8Array<ArrayBuffer>[]=[],reader=response.body.getReader();let bytes=0;
+  const hash=await createStreamingSha256();hash.init();const parts:Uint8Array<ArrayBuffer>[]=[],reader=response.body.getReader();let bytes=0;
   try{while(true){const next=await read(response,reader);if(next.done)break;bytes+=next.value.length;if(bytes>expected.bytes||bytes>originalByteLimit(expected.encoding))throw error();hash.update(next.value);parts.push(new Uint8Array(next.value));}if(bytes!==expected.bytes||hash.digest('hex')!==expected.sha256)throw error();await guard();return {blob:new Blob(parts,{type:'application/octet-stream'}),descriptor:expected};}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }

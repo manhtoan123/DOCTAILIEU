@@ -3,6 +3,7 @@ import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {db,deleteBook} from '../src/core/db';
 import {AI_DEFAULTS,type AiReadingSource} from '../src/features/ai/services/ai-reading';
 import {AI_READING_CACHE_PREFIX,AI_READING_CACHE_MAX_BYTES,readAiReadingCache,readCompletedAiReadingCache,writeAiReadingCache,clearBookAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 
 const source:AiReadingSource={bookId:'book',id:'chapter',revision:1,text:'林儿来到这里。'};
 const result={result:'Lâm Nhi đến đây.',model:AI_DEFAULTS.model,finishReason:'STOP',inputTokens:10,outputTokens:20};
@@ -12,7 +13,7 @@ async function seed(s=source){
   await db.chapters.put({...s,order:0,title:'Chapter',sourceId:'original'});
 }
 const cachedRows=()=>db.settings.where('key').startsWith(AI_READING_CACHE_PREFIX).toArray();
-beforeEach(async()=>{await db.delete();await db.open();await seed();});
+beforeEach(async()=>{await db.delete();await db.open();await aiTranslationStore.deleteDatabase();await seed();});
 afterEach(()=>vi.restoreAllMocks());
 describe('persistent AI completed cache',()=>{
   it('reopens exact completed response and preserves RAW, progress and unrelated settings',async()=>{

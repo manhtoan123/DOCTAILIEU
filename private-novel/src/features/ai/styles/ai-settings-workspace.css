@@ -74,3 +74,15 @@
  .ai-settings-workspace .ai-fallback-order-label{font-size:11px}
  .ai-settings-workspace .ai-fallback-order-controls button{width:27px}
 }
+[data-surface="web"] .ai-settings-nav{margin-bottom:16px}
+[data-surface="web"] .ai-settings-nav button{font-size:13px;min-height:34px}
+[data-surface="web"] .ai-settings-workspace .prompt-editor{padding:18px 20px}
+[data-surface="web"] .ai-settings-workspace .prompt-editor h3,
+[data-surface="web"] .ai-tool-settings h2{font-size:var(--fs-section,16.5px)}
+[data-surface="web"] .ai-settings-workspace .prompt-card{min-height:38px;padding:7px 10px;font-size:12.5px}
+[data-surface="web"] .ai-settings-workspace .prompt-filters button{min-height:30px;padding:4px 9px}
+[data-surface="web"] .ai-settings-workspace .prompt-editor textarea{font-size:13px}
+[data-surface="web"] .ai-tool-settings .panel{padding:18px 20px}
+[data-surface="web"] .ai-settings-workspace .ai-fallback-order li{min-height:38px}
+[data-surface="web"] .ai-settings-workspace .ai-fallback-order-grip,
+[data-surface="web"] .ai-settings-workspace .ai-fallback-order-controls button{min-height:34px}

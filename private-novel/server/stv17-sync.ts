@@ -261,6 +261,7 @@ async function upsertPackNames(
   incomingText: string,
   replaceMode: boolean,
   baseRevision?: number,
+  allowClear = false,
 ): Promise<{
   packId: string;
   title: string;
@@ -274,6 +275,17 @@ async function upsertPackNames(
     const current = await loadStv17PackRow(db);
     const currentMap = parseStv17Namedata(current.content);
     let nextMap: Map<string, string>;
+
+    if (replaceMode && incomingMap.size === 0 && currentMap.size > 0 && !allowClear) {
+      // Never allow an accidental empty replace from an uninitialized/stale extension to wipe non-empty cloud names.
+      return {
+        packId: current.packId,
+        title: current.title,
+        namedata: current.content,
+        nameRevision: current.revision,
+        nameUpdatedAt: current.updatedAt,
+      };
+    }
 
     if (replaceMode) {
       if (
@@ -343,6 +355,7 @@ async function replaceExcludes(
   db: D1Database,
   rawExcludes: string,
   baseRevision?: number,
+  allowClear = false,
 ): Promise<{
   domains: string[];
   excludes: string;
@@ -353,6 +366,14 @@ async function replaceExcludes(
   const incomingDomains = parseStv17ExcludesText(rawExcludes);
   for (let attempt = 0; attempt < 2; attempt++) {
     const current = await loadStv17ExcludesRow(db);
+    if (incomingDomains.length === 0 && current.domains.length > 0 && !allowClear) {
+      return {
+        domains: current.domains,
+        excludes: formatStv17ExcludesText(current.domains),
+        excludesRevision: current.revision,
+        excludesUpdatedAt: current.updatedAt,
+      };
+    }
     let nextDomains: string[];
     if (
       baseRevision !== undefined &&
@@ -459,9 +480,11 @@ export async function handleStv17Sync(request: Request, env: Stv17SyncEnv): Prom
           ? body.baseExcludesRevision
           : undefined;
 
+      const allowClear = body.allowClear === true;
+
       if (action === 'upsertNames' || action === 'replaceNames') {
         if (typeof body.namedata !== 'string') return json({error: 'invalid_namedata'}, 400);
-        const res = await upsertPackNames(db, body.namedata, action === 'replaceNames', baseNameRevision);
+        const res = await upsertPackNames(db, body.namedata, action === 'replaceNames', baseNameRevision, allowClear);
         if (res.status) return json({error: 'sync_write_rejected', ...res}, res.status);
         const excludes = await loadStv17ExcludesRow(db);
         return json({
@@ -481,7 +504,7 @@ export async function handleStv17Sync(request: Request, env: Stv17SyncEnv): Prom
             ? body.excludes
             : null;
         if (rawExcludes === null) return json({error: 'invalid_excludes'}, 400);
-        const exRes = await replaceExcludes(db, rawExcludes, baseExcludesRevision);
+        const exRes = await replaceExcludes(db, rawExcludes, baseExcludesRevision, allowClear);
         if (exRes.status) return json({error: 'sync_write_rejected', ...exRes}, exRes.status);
         const pack = await loadStv17PackRow(db);
         return json({
@@ -502,7 +525,7 @@ export async function handleStv17Sync(request: Request, env: Stv17SyncEnv): Prom
         let packState = await loadStv17PackRow(db);
         let exState = await loadStv17ExcludesRow(db);
         if (typeof body.namedata === 'string') {
-          const res = await upsertPackNames(db, body.namedata, body.replaceNames === true, baseNameRevision);
+          const res = await upsertPackNames(db, body.namedata, body.replaceNames === true, baseNameRevision, allowClear);
           if (res.status) return json({error: 'sync_write_rejected', ...res}, res.status);
           packState = {
             id: packState.id,
@@ -519,7 +542,7 @@ export async function handleStv17Sync(request: Request, env: Stv17SyncEnv): Prom
             ? body.excludes
             : undefined;
         if (rawExcludes !== undefined) {
-          const exRes = await replaceExcludes(db, rawExcludes, baseExcludesRevision);
+          const exRes = await replaceExcludes(db, rawExcludes, baseExcludesRevision, allowClear);
           if (exRes.status) return json({error: 'sync_write_rejected', ...exRes}, exRes.status);
           exState = {
             id: exState.id,

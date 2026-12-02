@@ -127,8 +127,9 @@ test('dich-tam defaults to STV17 pack, fetches web URL, handles STV17 Pixiv hand
   await expect(page.getByLabel('Văn bản gốc',{exact:true})).toHaveValue(/李四/);
   await expect(page.locator('.temporary-preview')).toContainText(/thư phòng/i);
 
-  // 3. Expand collapsed inputs details, edit temporary names, and save directly into Tập Name "STV17" -> emits stv17-pack-updated.
-  await page.getByText('Văn bản và tùy chọn dịch',{exact:true}).click();
+  // 3. Switch back to Nguồn & Name tab on mobile if needed, edit temporary names, and save directly into Tập Name "STV17" -> emits stv17-pack-updated.
+  const inputTab=page.getByRole('tab',{name:'Nguồn & Name',exact:true});
+  if(await inputTab.isVisible())await inputTab.click();
   const namesBox=page.getByLabel('Danh sách Name tạm',{exact:true});
   await namesBox.fill('$张三=Trương Tam\n$李四=Lý Tứ');
   await page.getByRole('button',{name:/Lưu vào tập STV17/}).click();
@@ -161,6 +162,9 @@ test('Dịch tạm receives Pixiv artwork and opens the book saved in PIXIV',asy
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
   await page.route('**/api/pixiv-image?*',route=>route.fulfill({contentType:'image/png',body:png}));
   await page.goto('/dich-tam');
+  await expect(page.getByRole('heading',{name:'Dịch tạm',exact:true})).toBeVisible({timeout:15000});
+  const resultTab=page.getByRole('tab',{name:/Đọc kết quả/});
+  if(await resultTab.isVisible())await resultTab.click();
   const save=page.getByRole('button',{name:'Lưu vào album "PIXIV"',exact:true});
   await expect(save).toBeDisabled();
   await page.evaluate(()=>{

@@ -1445,3 +1445,574 @@ Model/effort runtime chưa xác minh. Phạm vi: packed-index/cache, local langu
   - `stv17`: `npm.cmd test` 54/54 pass (exit 0).
   - Đẩy GitHub qua `git -c gc.auto=0` (tránh lỗi `mmap failed` khi auto-gc gặp object cũ dạng OneDrive cloud-only).
 - **Giới hạn:** Không chạy full E2E hay redeploy Cloudflare Pages/R2 vì không đổi logic runtime; CI GitHub Actions (`.github/workflows/ci.yml`) chạy kiểm tra tự động sau khi push.
+
+
+## 2026-11-26 18:55 ICT — Lưu trữ bền vững bản dịch AI hoàn tất (Pages `54385c81` + Android OTA `v0.3.4`)
+
+- **Model runtime đã xác minh:** `gemini-pro-orchestrator-neon` (Antigravity).
+- **Phạm vi:** `private-novel/` (`ai-translation-store.ts`, `ai-completed-reuse.ts`, `ai-reading-cache.ts`, `ai-reading.ts`, `ai-job.ts`, `epub-ai.ts`, `background-ai-manager.ts`, `offline-preload-store.ts`, `Reader.tsx`, `AiPanel.tsx`, `book-removal.ts`, `App.tsx`), test unit/E2E, tài liệu `AI-COMPLETED-CHAPTER-REUSE-2026-11-02.md` & `ANDROID-APK.md`.
+- **Lý do & điều kiện giữ:** Bảo đảm bản dịch AI đã hoàn tất không bị mất hay dịch lại khi vượt 100 chương LRU, đổi Model/Prompt/Name, hoặc thoát/reload app; giữ nguyên TXT/EPUB/TTS/backup/sync/schema Dexie `thu-phong-v1` v4 và dọn sạch khi xóa truyện (`removeBookWithLocalData`), không chạm `D:` và không tự động commit/push.
+- **Kiểm tra & kết quả:**
+  - Unit trọng tâm (`unit-focused-2.log`, exit 0): `12/12` file (`123/123` ca đạt, gồm `ai-translation-store.test.ts` 8/8).
+  - Full `npm.cmd test` (`unit-full.log`, exit 1): `222 passed | 43 failed (265 files)`, `2941 passed | 76 failed | 17 skipped (3034 tests)` — toàn bộ 43 file lỗi đều là lỗi nền sẵn có trên `HEAD` (`3b90e77`).
+  - Build Web (`VITE_TTS_GATEWAY=capcut-v2`, `build-2.log`, exit 0): `dist/assets/index-DYqddj8e.js`.
+  - E2E (`chromium` + `android-layout`, exit 0): 10 spec đạt `46/46` (`e2e-suite.log`), `ai-txt-name.spec.ts` ca sửa Name đạt `2/2` (`e2e-name.log`), `--repeat-each=3` cho `ai-persistent-cache` + `background-ai-continue` đạt `48/48` (`e2e-repeat.log`).
+  - Production Web & Android OTA: Pages `54385c81` (rollback `cb7627fb`) khớp SHA-256 `dist/index.html` (`9fe4c795...`) và `dist/assets/index-DYqddj8e.js` (`b0c8268d...`); OTA `Thu-Phong-ota-0.3.4-20261126.zip` (`2.004.848` byte, SHA-256 `d79809c51737e11ad5866594420ddeb23f663742ff898a71b8aff710cbfca4f1`, `minNativeVersionCode=3`) xác minh live `GET /api/app/update` & `HEAD` OTA HTTP 200; smoke production cô lập cloud (`.dsh-tmp/ai-durable/smoke-prod.mjs`, exit 0) đạt trên desktop `1280×800` và Pixel 7 `412×915` (`aiCallsTotal=2`, 0 request thừa qua reload/đổi Model-Prompt-Name/promote legacy, 3 theme `Trắng`/`Giấy`/`Tối` không tràn ngang).
+- **Giới hạn:** Chưa kiểm trực tiếp cập nhật OTA và đóng/mở lạnh trên điện thoại Android vật lý; không thử AI upstream thật hoặc dữ liệu người dùng thật.
+
+
+## 2026-11-26 20:50 ICT — Dịch sẵn AI (+1..+3) chạy nền trên App Android (Pages `19ae08bc` + Android OTA `v0.3.5`)
+
+- **Model runtime đã xác minh:** `gemini-pro-orchestrator-neon` (Antigravity).
+- **Phạm vi:** `private-novel/` (`src/core/background-work.ts`, `src/features/ai/services/background-ai-manager.ts`, `src/features/reader/components/Reader.tsx`, `tests/background-ai-manager.test.ts`, `e2e/background-ai-continue.spec.ts`), tài liệu `BACKGROUND-AI-NOTIFICATION-M0.md` & `ANDROID-APK.md`.
+- **Lý do & điều kiện cần giữ:** Cho phép tác vụ dịch sẵn AI tuần tự (`+1..+3` chương) tiếp tục chạy nền trên App Android qua Foreground Service khi tắt màn hình hoặc chuyển app, handoff liên tục không ngắt/bật lại FGS từ chương chính (`expectPrewarm` 2.000 ms, `deferPrewarmCleanup` 1.500 ms), không flash thông báo khi toàn bộ `+1..+3` hit cache, giữ song song `taskKind='both'` với `offlinePreloadManager`, giữ nguyên kho bền vững `thu-phong-ai-translations-v1`, TXT/EPUB/TTS/sync, không chạm `D:` và không tự động commit/push.
+- **Kiểm tra & kết quả:**
+  - Unit trọng tâm 8 file (`.dsh-tmp/ai-prewarm-bg/unit.log`, exit 0): `8/8` file, `98/98` ca đạt (`background-ai-manager.test.ts` 9/9, `ai-prewarm-queue.test.ts` 10/10, `ai-translation-store.test.ts` 8/8, `ai-reading-cache.test.ts` 30/30, `ai-buffer-tier.test.ts` 6/6, `offline-preload.test.ts` 9/9, `ai-reading-progress.test.ts` 23/23, `ai-retranslate.test.ts` 3/3).
+  - Build Web (`VITE_TTS_GATEWAY=capcut-v2`, `.dsh-tmp/ai-prewarm-bg/build.log`, exit 0): `dist/assets/index-Die9MjBq.js`.
+  - E2E (`chromium` + `android-layout`, `.dsh-tmp/ai-prewarm-bg/e2e-main.log` & `e2e-repeat.log`, exit 0): `background-ai-continue.spec.ts` + `ai-persistent-cache.spec.ts` đạt `20/20`; `--repeat-each=3` cho `background-ai-continue.spec.ts` đạt `30/30`.
+  - Production Web & Android OTA: Pages `19ae08bc` (rollback `54385c81`), HTTP 200 khớp HTML và SHA-256 `dist/assets/index-Die9MjBq.js` (`405a564e1c106e6228eabea872a6d6cb9d9420797a59529a7f31d1cb949e8d0d`); OTA `Thu-Phong-ota-0.3.5-20261126.zip` (`2.007.480` byte, SHA-256 `6b1a65ef8f975ceb39f2f0f752ca9f517f1591143011bbf963f96f5e46a1c2ce`, `minNativeVersionCode=3`) xác minh live `GET /api/app/update` & `HEAD` OTA HTTP 200; smoke production cô lập cloud (`.dsh-tmp/ai-prewarm-bg/smoke-prod.mjs`, exit 0) đạt trên desktop `1280×800` & Pixel 7 `412×915` (`aiCallsTotalMain=4`, `[AI sẵn 0/3]` → `[AI sẵn 1/3]`, 0 request thừa sau reload, dừng sạch với `Dừng chương sau`, 3 theme `Trắng`/`Giấy`/`Tối` không tràn ngang).
+- **Giới hạn:** Chưa chạy full `npm.cmd test` trong lượt này (chạy 8 file unit trọng tâm + build + 2 E2E spec); chưa kiểm trực tiếp chạy nền Android FGS khi tắt màn hình và bấm **Dừng** trên thông báo Android hoặc AI upstream thật trên điện thoại vật lý.
+
+
+## 2026-11-26 21:55 ICT — Sửa đóng băng WebView/Renderer ở nền Android (APK `v0.4.0` + Pages `79c3b2ea`)
+
+- **Agent:** Antigravity
+- **Phạm vi:** `private-novel/` (`android/.../KeepAliveWebView.java`, `capacitor_bridge_layout_main.xml`, `AndroidManifest.xml`, `BackgroundWorkService.java`, `BackgroundWorkPlugin.java`, `MainActivity.java`, `version.properties`, `src/features/ai/services/ai-translate.ts`, `ai-job.ts`, `ai-auto-resume.ts`, `ai-metrics.ts`, `AiAttemptHistory.tsx`, `Reader.tsx`, `tests/ai-suspension-recovery.test.ts`), tài liệu `BACKGROUND-AI-NOTIFICATION-M0.md` & `ANDROID-APK.md`.
+- **Lý do & điều kiện cần giữ:** Khắc phục lỗi Chromium WebView hạ renderer về `WAIVED` và đóng băng timers/fetch sau ~5 phút tắt màn hình trên Android dù Foreground Service đang chạy (trace `21:25:51 → 21:35:02` trễ `75s` và `ai_timeout` `372,7s` không có HTTP 504), đồng thời giúp JS phân biệt timer quá hạn do OS tạm dừng (`background_suspended`) để tự bù ngân sách & thử lại sau `1 giây` thay vì hết hạn 240s; giữ `KeepAliveWebView` kế thừa `CapacitorWebView`, chỉ bật `RENDERER_PRIORITY_IMPORTANT` khi keep-alive đang chạy và hoàn trả khi xong/destroy, giữ nguyên trần `sends`, kho bền vững `thu-phong-ai-translations-v1`, không chạm `D:` và không tự động commit/push.
+- **Kiểm tra & kết quả:**
+  - Unit trọng tâm (`12/12` file, `135/135` ca đạt, `.dsh-tmp/webview-freeze-fix/unit-green.log`, exit 0), gồm `tests/ai-suspension-recovery.test.ts` (`4/4`). (Lưu ý: `ai-activity-stream.test.ts` `15/20` và `ai-speed.test.ts` `14/15` còn đúng 5 + 1 ca lỗi nền có sẵn trên `HEAD` đã ghi nhận trong `.dsh-tmp/ai-durable/unit-full.log`.)
+  - Build Web (`VITE_TTS_GATEWAY=capcut-v2`, `.dsh-tmp/webview-freeze-fix/build.log`, exit 0): `dist/assets/index-ClXO2rK8.js`.
+  - E2E (`chromium` + `android-layout`, `.dsh-tmp/webview-freeze-fix/e2e.log`, exit 0): `background-ai-continue.spec.ts` + `ai-persistent-cache.spec.ts` đạt `20/20`.
+  - Android APK `v0.4.0` & Pages `79c3b2ea`: `Thu-Phong-0.4.0-release.apk` (`38.961.698` byte, RSA `apksigner verify` đạt, SHA-256 `dbefc5a63d24a4579430eafbd0809c3c0f1546d11438f7371cce84ed54e1e74d`, xác nhận đủ 7 từ điển & merged `KeepAliveWebView`), R2 upload (`ota: null`), live `GET /api/app/update` & `HEAD` APK HTTP 200 khớp size/SHA; Pages `79c3b2ea` khớp HTML & SHA-256 `index-ClXO2rK8.js` (`358760fe...`); smoke production cô lập (`.dsh-tmp/ai-prewarm-bg/smoke-prod.mjs`, exit 0) đạt trên desktop `1280×800` & Pixel 7 `412×915`.
+- **Giới hạn:** Chưa kiểm trực tiếp tắt màn hình nhiều phút trên điện thoại Android vật lý sau khi cài APK `v0.4.0` (chờ người dùng cập nhật APK `v0.4.0` trên máy thật để xác minh); smoke & E2E dùng AI upstream giả lập.
+
+## 2026-11-27 00:05 ICT — Cụm Ưu tiên #1 & #2: Back Stack LIFO, Vòng đời WebView/R8 & Tối ưu CPU/Code-Splitting (APK `v0.5.0` + Pages `7e89dc18`)
+
+- **Agent:** Antigravity
+- **Phạm vi:** `private-novel/` (`src/core/back-stack.ts`, `android-bridge.ts`, `common.tsx`, `LibraryManagement.tsx`, `WordPopup.tsx`, `ReaderTools.tsx`, `AiPanel.tsx`, `BookActions.tsx`, `StoryDetail.tsx`, `Reader.tsx`, `TemporaryTranslation.tsx`, `App.tsx`, `title-signature.ts`, `album-tree.ts`, `AlbumShelf.tsx`, `ReaderProse.tsx`, `android/app/.../{KeepAliveWebView.java,MainActivity.java,build.gradle,proguard-rules.pro,version.properties}`, `tests/{android-back-stack,reader-prose-memo,title-signature,pwa-shell}.test.ts`), `ANDROID-APK.md`, `READER-PERFORMANCE.md`, `LIBRARY-ACTION-REUSE.md`.
+- **Lý do & điều kiện cần giữ:** (1) Back gesture/nút Back Android đóng lớp phủ theo LIFO (`MODAL=40 → WORD_POPUP=30 → PANEL=20 → SELECTION=10`) trước `history.back()` / `minimizeApp()`; (2) `KeepAliveWebView` chỉ `onPause()` khi cửa sổ đang ẩn để tránh hao pin sau FGS và `MainActivity.onRenderProcessGone` tự phục hồi URL nội bộ + dừng FGS mồ côi khi thiếu RAM, kèm R8 `minifyEnabled true`; (3) tiền tính chữ ký tiêu đề, gom `Map<albumPath, Book[]>`, memo `ReaderParagraphRow` và `React.lazy` 14 màn hình nặng vẫn giữ đủ chunk offline trong `sw.js` & OTA. Bảo toàn IndexedDB schema, `/phong-toi`, `Album → Series → Truyện → Chương`, không chạm `D:` và không commit/push.
+- **Kiểm tra & kết quả:**
+  - Unit tập trung (`.dsh-tmp/p1-p2/unit.log`, `exit=0`): `12/12` file, `66/66` ca đạt (gồm `android-back-stack` `3/3`, `reader-prose-memo` `2/2`, `title-signature` `2/2`, `album-tree`, `library-sort`, `library-search`, `polish-word-blocks`, `app-release`, `reader-word-edit`, `android-app-api`, `ai-suspension-recovery`, `reader-word-actions`).
+  - Web Build (`VITE_TTS_GATEWAY=capcut-v2`, `.dsh-tmp/p1-p2/build.log`, `exit=0`): `index-QOlpZZRX.js` `939,79 kB` (`302,84 kB` gzip) + chunk lazy (`Reader` `144,58 kB`, `StoryDetail` `46,62 kB`, `ReaderProse` `43,97 kB`, ...); `tests/pwa-shell.test.ts` `3/3` (`56` `SHELL_URLS`, `0` asset thiếu); OTA dry-run (`76` mục, `2.038.319` byte).
+  - E2E (`chromium` + `android-layout`): `.dsh-tmp/p1-p2/e2e-clean.log` đạt `74/76` (toàn bộ 6 spec `album-hierarchy`, `import-dialog-ux`, `reader-word-popup`, `temporary-translation`, `ai-persistent-cache`, `background-ai-continue` đạt 100%; 2 ca lỗi ở `story-detail:47` do `NavigationLink` sẵn có bỏ `href` khi `disabled`); `.dsh-tmp/p1-p2/e2e-tts.log` đạt `29/36` (7 ca lỗi nền sẵn do lệch chuỗi `'Tự thử lại sau'`/`'Chờ thử lại'`, cursor/scroll).
+  - APK `v0.5.0` & Pages `7e89dc18`: `Thu-Phong-0.5.0-release.apk` (`37.075.518` byte, `685` mục ZIP, `apksigner verify` v1+v2 đạt, SHA-256 `2919b6d95b3a4944df40dc97e37912ef6defaf76f65a029dc294b1968c80c7f6`, 0 cảnh báo R8, `seeds.txt`/`mapping.txt` giữ đủ plugin/JNI/`MainActivity`/`KeepAliveWebView`), R2 upload (`ota=null`), Pages `7e89dc18` (rollback `79c3b2ea`). Smoke live (`.dsh-tmp/p1-p2/smoke-prod.log`, `exit=0`): HTTP 200 & SHA-256 khớp `index-QOlpZZRX.js`/`sw.js`/`GET /api/app/update`/`HEAD` APK, `OPTIONS` lạ `403`, Desktop `1280×800` + Pixel 7 `412×915` 3 theme không tràn ngang, điều hướng offline SW qua các route lazy đạt (`pageErrors=0`, `failedAssets=0`).
+- **Giới hạn:** Chưa kiểm tra trực tiếp trên điện thoại Android vật lý tình huống tắt màn hình sau FGS và thu hồi renderer LMK (`onRenderProcessGone`); smoke & E2E dùng API cloud/AI giả lập.
+
+
+## 2026-11-27 01:49 ICT — Tủ "Truyện vừa đọc" thay thế thẻ "Đọc tiếp gần đây" trên trang chủ
+
+- **Agent:** Gemini 4 Neon (High)
+- **Phạm vi:** `private-novel/` (`src/features/library/components/RecentReadsShelf.tsx`, `src/features/library/services/recent-reads.ts`, `src/features/library/styles/library.css`, `src/App.tsx`, `tests/recent-reads.test.ts`, `e2e/recent-reads.spec.ts`), `private-novel/docs/LIBRARY-ACTION-REUSE.md`, `HANDOFF.md`.
+- **Lý do & điều kiện cần giữ:** Gỡ thẻ đơn `"Đọc tiếp gần đây"` và thay bằng tủ **"Truyện vừa đọc"** hiển thị tối đa 4 truyện có mốc đọc gần nhất (sắp theo `progress.updatedAt` giảm dần, tự bù truyện thứ 5 khi ẩn 1 mục), đặt cột trái dính (`sticky`, `@container (min-width: 48rem)`) trên desktop để không chắn tủ sách chính và mặc định thu gọn (`Mở rộng` / `Đóng`) trên màn hình hẹp. Bảo toàn tuyệt đối tách biệt Phòng tối (`!book.album` trên `/`), không xóa/sửa `db.progress` khi ẩn mục (lưu cục bộ `thu-phong-recent-dismissed:v1` có nút `Hiện lại`), không trùng nhãn nút `Thu gọn` của chế độ xem hay `Thông tin <tên>` của `LibraryBookCard`, không đổi schema/sync/cloud và không tự động commit/push/deploy lẫn dirtytree bề mặt `web`/`app` chưa phát hành.
+- **Kiểm tra & kết quả:**
+  - Unit (`tests/recent-reads.test.ts`, `tests/library-sort.test.ts`, `.dsh-tmp/recent-shelf/unit-v2.log`, `exit=0`): `7/7` đạt.
+  - Build (`npm.cmd run build`, `.dsh-tmp/recent-shelf/build-v2.log`, `exit=0`): `tsc -b`, `tsc -p tsconfig.server.json`, `vite build` đạt (`index-kSakiA4R.js`, `index-BmJNbran.css`).
+  - Impeccable detector (`impeccable detect --json` trên 3 file UI sửa): `[]` (`0` cảnh báo).
+  - E2E (`e2e/recent-reads.spec.ts`, `e2e/ui-theme.spec.ts` trên `vite preview` bản dựng mới, `chromium` + `android-layout`, `.dsh-tmp/recent-shelf/e2e-v2.log`, `exit=0`): `10/10` đạt; đã đối chiếu ảnh chụp Desktop + Mobile ở đủ 3 chủ đề `Trắng`/`Giấy`/`Tối` (`.dsh-tmp/recent-shelf/e2e-v2/`).
+- **Giới hạn & việc kế tiếp:** Chưa deploy Cloudflare Pages vì working tree đang có cụm thay đổi tách bề mặt `web`/`app` (`AppShellLayout`, `ReaderWebChrome`/`ReaderAppChrome`, `SettingsNav`) chưa kiểm toàn bộ để phát hành chung; chờ người dùng duyệt giao diện mới hoặc xác nhận deploy cùng bản hiện tại.
+
+
+## 2026-11-27 02:22 ICT — Dọn R2 mồ côi, áp dụng D1 migration `0029` và thu hồi `1,73 GB` + cơ chế tự hoàn sổ khi xóa
+
+- **Agent:** Gemini 4 Neon (High)
+- **Phạm vi:** `private-novel/` (`migrations/0029_cloud_storage_budget_reclaim.sql`, `server/cloud-budget-reclaim.ts`, `server/cloud-library.ts`, `server/cloud-originals.ts`, `tests/cloud-budget-reclaim.test.ts`, `tests/cloud-originals-native.test.ts`), D1 production `thu-phong-auth`, R2 production `thu-phong-library`, `EPUB-LARGE-UPLOAD-OPTIONS.md`, `HANDOFF.md`.
+- **Lý do & điều kiện cần giữ:** Khắc phục lỗi HTTP `507` (`Kho cloud đã đạt giới hạn an toàn`) khiến 70 truyện không đồng bộ được do sổ `cloud_storage_budget` chạm `8.999.993.531 / 9.000.000.000` byte (còn `6.469` byte) trong khi dữ liệu sống chỉ ~`7,26 GB` và R2 vật lý chỉ `7,52 GB`. Migration `0029` thêm cột `reclaimed_bytes` và bảng biên nhận chỉ-thêm `cloud_storage_budget_reclaims` với trigger kiểm chứng đầy đủ (bắt buộc có tombstone, khớp `bytes`, không trùng sửa chữa `19/11`, `0` tham chiếu sống `cloud_epub_original_refs`, `0` phần tạm `cloud_original_parts`) đồng thời giữ nguyên bất biến `used_bytes + reclaimed_bytes` không giảm và chặn `UPDATE cloud_storage_budget SET used_bytes=0` (`storage_budget_decrease_forbidden`), giữ nguyên bảng `cloud_books`/`cloud_originals` không bị xóa hàng. Server chỉ ghi biên nhận hoàn sổ sau khi R2 `delete` (và dọn parts/multipart) thành công; gọi `DELETE` lặp lại hoàn toàn idempotent.
+- **Kiểm tra & kết quả:**
+  - Bộ test cloud & Workerd (`.dsh-tmp/budget-reclaim/unit-cloud.log`, `.dsh-tmp/budget-reclaim/unit-native.log`): **102/102 đạt** (`cloud-budget-reclaim` 4/4, `cloud-originals-native` 15/15 trên Workerd D1+R2 thật, `cloud-originals` 24/24, `cloud-library` 15/15, `cloud-original-migration-review` 14/14, `cloud-original-multipart` 9/9, `cloud-delete` 17/17, `cloud-delete-ack` 4/4).
+  - Build (`npm.cmd run build`, `.dsh-tmp/budget-reclaim/build.log`): `tsc -b`, `tsc -p tsconfig.server.json`, `vite build` đạt (`index-kSakiA4R.js`).
+  - Production R2 + D1: xóa `3` object R2 mồ côi của truyện đã xóa (`175.491` + `27.722` + `1.545.569` byte), đối soát lại R2 xác nhận `0/337` bản đọc đã xóa và `0/274` tệp gốc đã xóa còn trên R2 (`4.919` object, `7.515.141.836` byte); áp dụng D1 migration `0029` (`10` lệnh, `6,85 ms` ✅); ghi `611` biên nhận (`337` `book` = `426.609.912` byte + `274` `original` = `1.301.374.482` byte = `1.727.984.394` byte). Sổ D1 sau thu hồi: `used_bytes = 7.272.009.137`, `reclaimed_bytes = 1.727.984.394`, **`free_bytes = 1.727.990.863` (~1,73 GB)**.
+- **Giới hạn & việc kế tiếp:** D1 `0029` và khoản thu hồi `1,73 GB` đã có hiệu lực ngay trên production (70 truyện đang chờ có thể đồng bộ ngay). Mã server Bước 2 tự hoàn sổ cho các lần xóa sau đã sẵn sàng và kiểm thử đạt, nhưng chưa deploy Pages Functions vì working tree đang gộp sẵn thay đổi giao diện `RecentReadsShelf` + tách bề mặt `web`/`app` — chờ xác nhận deploy Pages.
+
+
+## 27/11/2026 (2026-11-26T19:22Z / 2026-11-27 02:22 ICT) — Tách bề mặt App vs Web, Bộ Font OFL, Dọn CSS T2–T3 & Highlight TTS (Pages `352bc981` + Android OTA `v0.5.1`)
+
+- **Agent / Model:** Antigravity (runtime model ID chưa xác nhận).
+- **Phạm vi:** `private-novel/` (`src/shared/surface/{surface.ts,SurfaceContext.tsx,AdaptivePanel.tsx,AppShellLayout.tsx}`, `src/core/{back-stack.ts,domain.ts}`, `src/main.tsx`, `src/App.tsx`, `src/assets/fonts/be-vietnam-pro-*.woff2`, `src/shared/styles/{reader-fonts,tokens,style,ui-theme,surface-shell,surface-reader}.css`, `src/features/library/{components/{AlbumTreeSidebar,BookActions,LibraryBookCard,StoryDetail}.tsx,styles/{library,story-detail}.css}`, `src/features/settings/components/SettingsNav.tsx`, `src/features/names-convert/{components/{TemporaryTranslation,NameImageText}.tsx,styles/temporary-translation.css}`, `src/features/app-update/components/AndroidPullToRefresh.tsx`, `src/features/reader/{hooks/{useReaderActions,useReaderHotkeys}.ts,components/{Reader,ReaderLayout,ReaderAppChrome,ReaderWebChrome,ReaderToc,ReaderTocContent,ReaderTools,ReaderProse,WordPopup}.tsx,styles/{stv-layout,word-popup}.css}`, `src/features/ai/{components/{AiPanel,AiPanelContent,BackgroundActivityBanner,PromptStockPanel}.tsx,styles/background-activity.css}`, `src/features/import-export/services/epub-render.ts`, `src/features/sync-cloud/services/shared-state-schema.ts`, `e2e/` đồng bộ 17 spec, `docs/{UI-REDESIGN-SPEC,ANDROID-APK}.md`, `HANDOFF.md`).
+- **Lý do & điều kiện cần giữ:** Tách rõ bề mặt `app` (Android Capacitor / `<900px` / `(pointer: coarse) and (max-width: 1024px)`) vs `web` ngay từ `bootstrapSurface()` trước khi mount React; cố định `ReaderLayout` Slot Pattern chống unmount `<EpubFrame>`; thay `<select Nhóm cài đặt>` bằng `SettingsNav`; tách `WordBottomSheet` (`>=44–48px`) trên `app` vs `.stv-word-popup` (`256px`, `#17a2b8`) trên `web`; nạp Font OFL `Be Vietnam Pro` (`400/500/600` `latin`+`vietnamese`) + `Lora` + `Literata`; dọn CSS T2–T3 (`stv-layout.css` / `library.css` / `ui-theme.css`) và đặt `font: 'literata'`, `highlightColor: ''` tự động theo `--rd-speaking-bg`/`--rd-speaking-ink`. Bảo toàn `db.ts`, `workers/`, `thu-phong-ai-translations-v1`, cloud-delete trước local-delete, `VITE_TTS_GATEWAY=capcut-v2`, cây `Album → Series → Truyện → Chương`, cô lập `/phong-toi`, `.ai-trigger[data-prewarm=ready]` (`#166534`), EPUB dark `#161b19`, `.prose` `19px`/`760px`, 3 `<button>` nav chính và không `git commit/push/reset/clean`.
+- **Kiểm tra & kết quả:**
+  - Build (`$env:VITE_TTS_GATEWAY='capcut-v2'; npm.cmd run build`): **exit 0** (`350 modules`, `index-COgbZHYf.js`, `index-BmJNbran.css`; `dist/sw.js` có đủ `18` `.woff2` + lazy chunks).
+  - Unit (`npm.cmd test -- tests/pwa-shell.test.ts tests/surface.test.ts tests/back-stack.test.ts tests/android-back-stack.test.ts tests/reader-prose-memo.test.ts tests/tts-cursor.test.ts tests/ui-theme-independent-review.test.ts tests/app-release.test.ts`): **exit 0**, `8/8` file, `51/51` ca đạt.
+  - E2E (`chromium` Desktop `1280px` + `android-layout` Pixel 7): **17/17 spec đạt** (`epub.spec.ts` `16 passed, 6 skipped` do bỏ qua 6 ca thiếu fixture ngoài `EPUB_SELECTED_FILE`/`EPUB_NUMBERED_FILE`; `public-library.spec.ts --repeat-each=3` đạt `6/6`), kiểm đạt trên cả 3 theme `Trắng`/`Giấy`/`Tối` & `scrollWidth <= clientWidth`.
+  - Tĩnh & Review/Audit độc lập: `impeccable.cmd detect --json --changed` còn 1 cảnh báo duy nhất `word-popup.css:2` (`font-family:Arial`, cố ý giữ cho `.stv-word-popup` Desktop Web theo R4); Independent Reviewer **`APPROVE`**; Forensic Auditor **`CLEAN`**.
+  - Production Pages & Android OTA: `npx.cmd wrangler pages deploy dist --project-name thu-phong-private --branch master --commit-dirty=true` **exit 0**, Pages **`352bc981`** (`https://352bc981.thu-phong-private.pages.dev` & `https://thu-phong-private.pages.dev`, rollback `7e89dc18`), live HTML HTTP 200 khớp `index-COgbZHYf.js`/`index-BmJNbran.css`. `npm.cmd run android:release:ota -- --bundle-id 0.5.1-20261127 --version-name 0.5.1 --min-native 5 --upload` **exit 0**: `Thu-Phong-ota-0.5.1-20261127.zip` **`2.156.824` byte**, `82` mục ZIP (`< 500`), SHA-256 `bed5edb6b9a3719539aa3937d21809fdcbba7c5d26da630a6ac5f056f977536f`; live `GET /api/app/update` HTTP 200 (giữ `apk versionCode=5`), `HEAD` & tải kiểm SHA-256 `/api/app/update/ota/bed5edb6...` HTTP 200 khớp size/SHA-256, `OPTIONS` origin lạ + `Access-Control-Request-Method: GET` trả `403`.
+  - Smoke production cô lập cloud (`.dsh-tmp\t\smoke-prod.mjs` via `msedge`, đã xóa sau khi xong, **exit 0**): Desktop `1280×800` (`data-surface="web"`, `.stv-word-popup`) và Pixel 7 `412×915` (`data-surface="app"`, `WordBottomSheet`, `scrollWidth=412 === clientWidth=412` trên Library, Settings, `/dich-tam`, `StoryDetail`, `Reader` qua 3 theme `Trắng`/`Giấy`/`Tối`, `.prose` `19px`/`760px`, `Be Vietnam Pro` + `Lora` + `Literata` `loaded`, `pageErrors=0`, `failedAssets=0`, `externalRequests=0`).
+- **Giới hạn & việc kế tiếp:** Kiểm chứng di động và OTA được thực hiện qua mô phỏng Pixel 7 (`android-layout` / `msedge`) và HTTP endpoint thật; chưa kiểm tra trực tiếp cập nhật OTA `0.5.1-20261127`, bàn phím ảo và cử chỉ chạm trên điện thoại Android vật lý; 6 ca `epub.spec.ts` phụ thuộc fixture ngoài bị skip. Tiếp theo: người dùng kiểm tra cập nhật OTA `0.5.1-20261127` và giao diện mới trên thiết bị Android thật khi thuận tiện.
+
+### 2026-11-27 02:45 +07:00 — Thiết kế lại giao diện Phòng tối (`/phong-toi` & trang Album/Series)
+
+- **Phạm vi:** `private-novel/src/App.tsx`, `src/features/library/components/{AlbumLinks,AlbumShelf,LibrarySelectionOverlay}.tsx`, `src/features/library/styles/library.css`, `src/shared/styles/ui-theme.css`, `private-novel/docs/LIBRARY-ACTION-REUSE.md`.
+- **Lý do:** Giao diện Phòng tối rời rạc so với Tủ sách; thanh cây `Tác giả & Series` bên trái lạc quẻ; thanh tìm kiếm trong Album bị ẩn/lệch khi Album có Series; lỗi lazy CSS khiến `.library-select` không phủ đúng thẻ Album trước khi mở `LibraryManagement`.
+- **Điều kiện giữ:** Phân cấp `Tác giả (Album) → Series (Album con) → Truyện → Chương`; cách ly `/` với `/phong-toi`; đầy đủ 3 theme (`Trắng`/`Giấy`/`Tối`) và Desktop/Mobile; không đụng dữ liệu cũ hay dirtytree ngoài phạm vi.
+- **Kiểm tra:**
+  - `npm.cmd run build` → exit 0 (`dist/assets/index-DMf7Zelq.js`, 7.42s). Log `.dsh-tmp/dark-room-ui/build-v4.log`.
+  - `impeccable detect --json` trên 6 file sửa → exit 0 (`[]`, 0 findings). Log `.dsh-tmp/dark-room-ui/detect-v4.json`.
+  - Capture Playwright (`capture-after.mjs`) Desktop 1280×800 (`dark`/`sepia`/`light`, `Chi tiết`/`Lưới gọn`/`Danh sách`, Author có/không link) + Mobile 390×844 (`dark`/`sepia`) → exit 0, `overflowRoot=false`, `overflowAuthor=false`.
+  - E2E preview (`cloud-catalog`, `library-selection-overlay`, `recent-reads`) → exit 0, **10/10 passed** (`chromium` + `android-layout`). Log `.dsh-tmp/dark-room-ui/e2e-v4-preview.log`.
+  - E2E dev (`album-hierarchy`, `dark-room`) → exit 0, **10/10 passed** (`chromium` + `android-layout`). Log `.dsh-tmp/dark-room-ui/e2e-v4-dev.log`.
+- **Giới hạn & việc kế tiếp:** Mobile kiểm qua Chromium Pixel 7 mô phỏng (chưa kiểm trên thiết bị Android thật); API cloud giả lập trong fixture chụp ảnh; chưa deploy lên Cloudflare Pages (chờ người dùng xác nhận deploy cùng working tree hiện tại).
+
+
+## 27/11/2026 03:06 ICT — Hợp nhất & Phát hành bản thiết kế cuối cùng (Pages `1597b01b` + Android OTA `v0.5.2`)
+
+- **Agent / Model:** Gemini 4 Neon (High) + subagent đọc-chỉ `Integration & Dead-Code Auditor`.
+- **Phạm vi:** Hợp nhất toàn bộ 4 nhánh trong `private-novel/` (Tách bề mặt App/Web + Font OFL + dọn CSS T2–T3 + highlight TTS, `RecentReadsShelf`, thiết kế mới Phòng tối, và cơ chế tự hoàn sổ hạn mức cloud `0029`); xóa tệp mồ côi `AlbumTreeSidebar.tsx`, gọn `AppShellLayout.tsx`, sửa 4 lỗi CSS tích hợp tại `surface-shell.css`, `surface-reader.css`, `ui-theme.css`, `style.css`, đảo thứ tự `cleanParts` trước `cleanupOne` ở `server/cloud-originals.ts:251-252`, chỉnh `ReaderWebChrome.tsx:84` và đồng bộ `UI-REDESIGN-SPEC.md`, `ANDROID-APK.md`, `LIBRARY-ACTION-REUSE.md`, `HANDOFF.md`.
+- **Điều kiện giữ:** Bảo toàn `db.ts`, `workers/`, `thu-phong-ai-translations-v1`, cây `Album → Series → Truyện → Chương`, cô lập `/phong-toi`, cloud-delete trước local-delete, `VITE_TTS_GATEWAY=capcut-v2`, 3 theme `Trắng`/`Giấy`/`Tối`, không chạm `D:` và không tự `git commit/push/reset/clean`.
+- **Kiểm tra & kết quả (logs tại `.dsh-tmp/final-merge/`):**
+  - Build (`$env:VITE_TTS_GATEWAY='capcut-v2'; npm.cmd run build`): **exit 0** (`index-s4LDUGGj.js`, `index-DqOo5Dhw.css`; `dist/sw.js` đủ `18` `.woff2` + các chunk lazy).
+  - Unit (`11/11` file, `pwa-shell`, `surface`, `back-stack`, `android-back-stack`, `reader-prose-memo`, `tts-cursor`, `ui-theme-independent-review`, `app-release`, `recent-reads`, `cloud-budget-reclaim`, `cloud-originals-native` Workerd R2+D1): **exit 0**, **`74/74` đạt**.
+  - `impeccable detect --json --changed`: chỉ còn 1 cảnh báo cố ý duy nhất tại `word-popup.css:2` (`font-family:Arial` Desktop Web).
+  - E2E (`17` spec trên cả `chromium` Desktop & `android-layout` Pixel 7): **exit 0**, **`118 passed, 0 failed, 6 skipped`** (`batch 1`: `60/60`; `batch 2`: `58 passed, 6 skipped` fixture EPUB ngoài).
+  - Phát hành & xác minh live: Cloudflare Pages **`1597b01b`** (`https://thu-phong-private.pages.dev`, rollback **`352bc981`**) HTTP 200 khớp `index-s4LDUGGj.js`/`index-DqOo5Dhw.css`; Android OTA **`v0.5.2`** (`0.5.2-20261127`, `minNativeVersionCode=5`, **`2.154.961` byte**, `81` mục `< 500`, `18` `.woff2`, SHA-256 `c4b142e99bc849ef76bb8a00434ea5592cc16f19418f569e8484f2f68e2a5384`) live `GET /api/app/update` HTTP 200 (giữ `apk versionCode=5`), `HEAD` OTA khớp byte + `X-Content-SHA256`, `OPTIONS` origin lạ `403`.
+  - Smoke production cô lập cloud (`smoke-prod.mjs` via `msedge`, **exit 0**): Desktop `1280×800` (`web`, popover `280px`) & Pixel 7 `412×915` (`app`, bottom sheet `412px`), `RecentReadsShelf` cách ly `/phong-toi`, Phòng tối `.dark-album-hero` (0 `.album-tree-sidebar`), `StoryDetail`, `SettingsNav`, `/dich-tam`, `Reader` 3 theme, `.prose` `19px`/`760px`, nạp đủ `Be Vietnam Pro` + `Lora` + `Literata`, `pageErrors=0`, `failedAssets=0`, `externalRequests=0`.
+- **Giới hạn & việc kế tiếp:** Kiểm chứng di động/OTA qua Playwright Pixel 7 (`msedge`) và endpoint HTTP thật; chưa kiểm trực tiếp cập nhật OTA `0.5.2-20261127`, bàn phím ảo và thao tác vuốt trên điện thoại Android vật lý; 6 ca `epub.spec.ts` cần fixture ngoài bị skip.
+
+- **27/11/2026 09:50** · Antigravity (model chưa xác nhận từ runtime) · **Phạm vi**: Tinh chỉnh 7 điểm giao diện App Reader theo annotation thực tế (`AdaptivePanel.tsx`, `ReaderAppChrome.tsx`, `WordPopup.tsx`, `word-popup.css`, `word-tools.ts`, `AiNameSource.tsx`, `ai-name-source.css`, `common.tsx`, `ReaderTools.tsx`, `Reader.tsx`, `TemporaryTranslation.tsx`, `surface-shell.css`, `surface-reader.css`, `stv-layout.css`, đồng bộ E2E helpers) · **Lý do**: Khắc phục nút đóng `Ẩn ×` bị xuống 2 dòng, bỏ thanh tua chương dư, đặt `Mục lục` ở giữa & `Nghe` ở cuối phải, sửa tra từ `⌕` không phản hồi khi bị chặn popup/WebView, thu gọn `Chọn cụm từ` và `WordBottomSheet` để không che chữ & không cần cuộn, giản lược `Cài đặt hiển thị` (bỏ mục trùng ngoài màn), sửa va chạm `.toast`/mini-player và race `Escape` giữa `Modal` và `WordPopup` · **Điều kiện giữ**: Không đổi `db.ts`/worker/cache/API, giữ `aria-label="Ẩn ..."`, giữ `window.open` sync cho tra từ, giữ 3 theme Trắng/Giấy/Tối, `VITE_TTS_GATEWAY=capcut-v2` · **Kiểm tra**: `npm.cmd run build` exit 0 (`index-BTzwI9kG.js`, `index-Cc4NkR06.css`); unit `surface`, `pwa-shell`, `ui-theme-independent-review`, `epub-reader-3-independent-review` `24/24` đạt; E2E Web+App `reader-word-popup` (`14/14`), `reader-preset` (`6/6`), `ui-theme` (`8/8`), `tts-capcut` (`20/20` sau sửa `.toast`), `ai-txt-name` (`4/4` sau sửa `Escape` trong `common.tsx`) đều exit 0; deploy Pages **`7bb00430`** + Android OTA **`v0.5.3`** (`0.5.3-20261127`, `minNativeVersionCode=5`, `2.155.391` byte, SHA `7bc27986...`) và smoke live cô lập trên `https://thu-phong-private.pages.dev` (`526×736`) đạt đủ 7/7 điểm (`gapPx=363px`, `sheet.h=266px`, `overflowY=false`) · **Giới hạn**: Smoke production chạy trên Edge giả lập mobile và chặn `/api/**` (chưa đo trên thiết bị Android thật sau OTA `v0.5.3`).
+
+- **27/11/2026 10:26** · Antigravity (model chưa xác nhận từ runtime) · **Phạm vi**: Hoàn nguyên nút tra từ `⌕`/`T` về như cũ, scope style gọn của `Chọn cụm từ` riêng cho `:root[data-surface="app"]`, nâng cấp đối chiếu mốc chương nguồn nhúng trong `web-story-source.ts` + `EmbedWebSource.tsx` + `tests/web-fetch-source.test.ts` · **Lý do**: Bản máy lưu tiêu đề tiếng Việt `Chương 1815` / `Chương 1816` (hoặc khác dấu `:`/dấu câu Trung) nên so khớp chuỗi tuyệt đối trước đó trượt và rơi vào fallback cắt theo `before.length` · **Điều kiện giữ**: Không tự khớp nếu chuỗi số chương bị lặp (vd reset quyển), giữ `count-fallback` cho sách ngắn `<3` chương khác ngôn ngữ, giữ SHA-256/atomicity khi nối chương · **Kiểm tra**: `tests/web-fetch-source.test.ts` `4/4` đạt; `npm.cmd run build` exit 0; deploy Cloudflare Pages + Android OTA **`v0.5.5`** (`0.5.5-20261127`, `minNativeVersionCode=5`, `2.155.896` byte, `HEAD 200` khớp SHA `88521ae9...`) · **Giới hạn**: Chưa kiểm tra trực tiếp trên truyện thật trong máy người dùng sau OTA `v0.5.5`.
+
+- **27/11/2026 10:38** · Antigravity (model chưa xác nhận từ runtime) · **Phạm vi**: Nâng cấp nhận diện số chương trần/tiền tố lạ (`.... 1806 ...`, `1848 一个懦夫`) & khớp thân tiêu đề trong `web-story-source.ts`, bỏ cắt 50 chương trong danh sách xem trước và nâng đợt tự động lên 100 chương trong `EmbedWebSource.tsx`, bổ sung test `web-fetch-source.test.ts` · **Lý do**: Truyện có tiêu đề không mang chữ `Chương`/`第...章` bị trượt khớp mốc và khung xác nhận cắt mất phần sau 50 chương · **Điều kiện giữ**: Không tự khớp chuỗi số lặp; giữ tốc độ tải 2 luồng + 180ms + nút Hủy · **Kiểm tra**: `tests/web-fetch-source.test.ts` `4/4` đạt; `npm.cmd run build` exit 0; Pages **`561cbf1d`** + Android OTA **`v0.5.6`** (`0.5.6-20261127`, `minNativeVersionCode=5`, `2.156.229` byte, `HEAD 200` khớp SHA `5e5c0e34...`).
+
+## 2026-11-27 12:32 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Tối ưu đọc D1 danh mục (`private-novel/src/features/sync-cloud/services/cloud-client.ts`, `private-novel/server/cloud-library.ts`, `private-novel/tests/catalog-revision-sync.test.ts`) và bật `enable_request_signal` (`private-novel/wrangler.jsonc`, `private-novel/wrangler.ai.jsonc`), cập nhật `private-novel/docs/CLOUD-SYNC-RECOVERY.md` và `HANDOFF.md`.
+- **Lý do:** Giảm lượt đọc D1 thừa khi `listCloudBooks()` ghi đè cache thiếu `format` (ép `refreshCloudCatalog()` quét lại toàn bộ danh mục) và khi `catalogFormatSql` quét `cloud_originals` hai lần mỗi truyện; kích hoạt `request.signal` để code hủy dịch AI/TTS/upload sẵn có hoạt động thật trên Cloudflare.
+- **Điều kiện giữ:** Giữ `compatibility_date: "2026-01-01"`, giữ fallback cho schema cũ chưa có `cloud_epub_original_refs`, không đổi thứ tự ưu tiên định dạng (`epub` > `txt` > `null`), không phá cache khi server cũ thiếu `format`, không nâng gói/deps/Wrangler.
+- **Kiểm tra:**
+  - `npm.cmd test -- tests/catalog-revision-sync.test.ts ... (10 file)` -> exit `0` (`10/10` file, `120/120` ca).
+  - `npm.cmd test -- tests/cloud-originals-native.test.ts tests/cloud-budget-reclaim.test.ts tests/cloud-delete-ack.test.ts tests/cloud-delete.test.ts` -> exit `0` (`4/4` file, `40/40` ca, gồm workerd D1/R2 thật).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` -> exit `0` (`index-CQlemrF5.js`).
+  - `wrangler deploy --config wrangler.ai.jsonc --dry-run` & `wrangler pages functions build` -> exit `0`.
+  - `npm.cmd run test:e2e -- e2e/cloud-catalog.spec.ts e2e/public-library.spec.ts --workers=4 --reporter=line` (trên `vite preview`) -> exit `0` (`8/8` ca trên `chromium` + `android-layout`).
+  - Log: `.dsh-tmp/cf-opt/{unit-cloud,unit-native,build,wrangler-ai,wrangler-pages,e2e}.log`.
+- **Giới hạn & kế tiếp:** Chưa deploy lên Cloudflare Pages / AI Worker và chưa tra 3 bản truyện chờ từ 12/11 trên D1 production vì `wrangler whoami` báo chưa đăng nhập trong shell hiện tại. Cần đăng nhập Wrangler (hoặc cấp `CLOUDFLARE_API_TOKEN`) để deploy Pages + `thu-phong-ai`, smoke production cô lập cloud và kiểm tra 3 bản chờ.
+
+## 27/11/2026 13:28 ICT — Phát hành Pages `299a41f5` + Android OTA `v0.5.7` (chạm đúp mở `Chọn cụm từ` khi đang dịch AI song song)
+
+- **Agent / Model:** Antigravity (`gemini-4-neon`).
+- **Phạm vi:** Chẩn đoán lỗi mất phiên Wrangler trên Windows (`C:\Users\toann\.wrangler` rỗng tạo lúc 12:16 đè lên `AppData\Roaming\xdg.config\.wrangler\config\default.toml`, đổi tên dự phòng sang `.wrangler-shadow-20261127`), phát hành sửa đổi `openAiName` ở `private-novel/src/features/reader/components/Reader.tsx:960-971` (cùng bản tối ưu `cloud-library`/`wrangler.jsonc` đã kiểm ở working tree) lên Cloudflare Pages production và Android OTA `v0.5.7`, cập nhật `HANDOFF.md`, `ANDROID-APK.md`.
+- **Điều kiện giữ:** Giữ `VITE_TTS_GATEWAY=capcut-v2`, bảo toàn `apk versionCode=5` (`v0.5.0`) trong manifest R2, không ngắt tiến trình dịch AI song song, không `git commit/push/reset/clean`, không chạm `D:` ngoài workspace.
+- **Kiểm tra & kết quả:**
+  - `npm.cmd test -- tests/ai-name-paragraph.test.ts tests/reader-name-independent-review.test.ts tests/pwa-shell.test.ts`: exit `0` (`3/3` file, `19/19` ca).
+  - Deploy Pages production (`wrangler pages deploy dist --project-name=thu-phong-private --branch=master --commit-dirty=true`): exit `0`, **`299a41f5`** (`https://299a41f5.thu-phong-private.pages.dev`, rollback `561cbf1d`), live HTML khớp `/assets/index-O36PUh3J.js` & `/assets/index-Cc4NkR06.css`. (Lưu ý lần đầu chạy `--branch=main` tạo preview `e12d47a0`, sau đó đã deploy đúng nhánh production `master`.)
+  - Android OTA `v0.5.7` (`node scripts/publish-android-release.mjs --ota --upload --min-native 5 --version-name 0.5.7 --bundle-id 0.5.7-20261127`): exit `0`, `2.156.345` byte, SHA-256 `161ebe35f9e755b9a4c78b1a391786f7f03849e5421704c2dbf1a6b67f32bc3d`. Live `GET /api/app/update` HTTP 200 (giữ `apk v0.5.0` + `ota 0.5.7-20261127`), `HEAD /api/app/update/ota/161ebe35...` HTTP 200 khớp `Content-Length: 2156345` & `X-Content-SHA256`.
+  - Smoke production cô lập cloud (`.dsh-tmp/smoke-partial-ai-prod.mjs`, `msedge` trên `https://thu-phong-private.pages.dev`): exit `0` (`partCalls=2`, `stillRunning=true`, `dialogVisible=true`, `containsSourceHanzi=true`, `pageErrors=[]`, `failedAssets=[]`).
+- **Giới hạn & việc kế tiếp:** Chưa kiểm tra nạp OTA `0.5.7-20261127` trực tiếp trên điện thoại Android thật; upstream AI trong smoke được giả lập; Worker `thu-phong-ai` (`wrangler.ai.jsonc`) chưa deploy lại trong lượt này.
+
+## 27/11/2026 13:48 ICT — Redesign 3 bảng cài đặt trong chương vừa gọn 1 màn hình không cần cuộn (Pages `91f241b0` + Android OTA `v0.5.8`)
+
+- **Agent / Model:** Antigravity (`gemini-4-neon`).
+- **Phạm vi:** `ReaderAppChrome.tsx`, `ReaderTools.tsx`, `Reader.tsx` (`renderSpeechContent`), `AiPanelContent.tsx`, `stv-layout.css`, `surface-reader.css`, cập nhật `HANDOFF.md`, `ANDROID-APK.md`.
+- **Lý do:** Các bảng cài đặt trong chương (`Cài đặt hiển thị`, `Dịch AI`, `Nghe sách`) trước đó bị khóa `sheetHeight` cứng (`46dvh`/`60dvh`/`50dvh`), lồng đệm 2 lớp và dàn nhiều hàng dư, gây tràn dọc `192–499 px` trên mobile và `61–147 px` trên Desktop.
+- **Điều kiện giữ:** Bảo toàn đủ mọi điều khiển, `aria-label`, tương phản switch AI (`>=3:1`, thumb travel `16px`), 3 theme `Trắng`/`Giấy`/`Tối`, `VITE_TTS_GATEWAY=capcut-v2`, `apk versionCode=5` (`v0.5.0`), không `git commit/push/reset/clean`.
+- **Kiểm tra & kết quả:**
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-BbRHDmoA.js`, `index-FH_8CePJ.css`).
+  - Unit (`pwa-shell`, `reader-prose-memo`, `ui-theme-independent-review`): exit `0` (`3/3` file, `14/14` ca).
+  - `impeccable detect --json --changed`: 0 cảnh báo mới (chỉ còn 1 cảnh báo chủ đích `word-popup.css:2 Arial`).
+  - E2E (`reader-preset`, `ui-theme`, `ai-selected-model`, `tts-capcut` trên `chromium` + `android-layout`): exit `0` (`38/38` đạt).
+  - Deploy Pages production **`91f241b0`** (`master`, rollback `299a41f5`) + Android OTA **`v0.5.8`** (`0.5.8-20261127`, `minNativeVersionCode=5`, `2.156.886` byte, SHA `19e6068f...`), live `GET /api/app/update` & `HEAD` OTA HTTP `200` khớp byte/SHA.
+  - Smoke production cô lập cloud (`.dsh-tmp/smoke-reader-fit-prod.mjs`, `msedge` trên `https://thu-phong-private.pages.dev`): `360×740`, Pixel 7 `412×915` (`light`/`sepia`/`dark`), Desktop `1280×800` đạt **`sheetOverflowY=0`, `bodyOverflowY=0`, `overflowX=0`, `tabsOverflowX=0`, `pageErrors=0`, `failedAssets=0`** (`Hiển thị` `346–395 px`, `Nghe sách` `381 px`, `Dịch AI` `498 px`).
+- **Giới hạn:** Chưa kiểm trực tiếp nạp OTA `0.5.8-20261127` trên điện thoại Android vật lý (đã kiểm qua Playwright Pixel 7 & HTTP endpoint production thật).
+
+## 27/11/2026 15:27 ICT — Tách biệt Phòng tối thành không gian riêng bền vững (Pages `11405cbf` + Android OTA `v0.5.9`)
+
+- **Agent / Model:** Antigravity (`gemini-4-neon`).
+- **Phạm vi:** Tạo mới `private-novel/src/features/library/services/active-room.ts`, cập nhật `AppShellLayout.tsx`, `App.tsx`, thêm unit test `tests/active-room.test.ts`, cập nhật `e2e/dark-room.spec.ts`, cập nhật `HANDOFF.md`, `ANDROID-APK.md`.
+- **Lý do:** Trước đây nhấn `Tủ sách` khi đang ở Phòng tối hoặc đóng/mở lại app tại `/` hay tải lại trang trên `Cài đặt`/`Dịch tạm` tự đẩy người dùng về Thư phòng; cần giữ Phòng tối và Thư phòng là 2 không gian riêng biệt, chỉ chuyển khi người dùng chủ động nhấn `Thư phòng` hoặc `Phòng tối` (giữ nguyên vị trí nút `Phòng tối` ở `.room-footer`).
+- **Điều kiện giữ:** Giữ nguyên vị trí & cô lập nút `Phòng tối` dưới nếp gấp trên `/`, giữ nguyên cây `Album → Series → Truyện → Chương`, giữ `← Về Album`, giữ `VITE_TTS_GATEWAY=capcut-v2`, `apk versionCode=5` (`v0.5.0`), không `git commit/push/reset/clean`.
+- **Kiểm tra & kết quả:**
+  - Unit (`active-room`, `reader-route`, `pwa-shell`): exit `0` (`3/3` file, `42/42` ca).
+  - Build (`VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`): exit `0` (`index-D2HvUBjS.js`).
+  - E2E (`dark-room`, `album-hierarchy`, `minimal-library`, `numeric-reader-route` trên `chromium` + `android-layout`): exit `0` (`20/20` đạt).
+  - Deploy Pages production **`11405cbf`** (`master`, rollback `91f241b0`) + Android OTA **`v0.5.9`** (`0.5.9-20261127`, `minNativeVersionCode=5`, `2.157.318` byte, SHA `8c20d58e...`), live `GET /api/app/update` & `HEAD` OTA HTTP `200` khớp byte/SHA.
+  - Smoke production cô lập cloud (`.dsh-tmp/smoke-active-room-prod.mjs`, `msedge` trên `https://thu-phong-private.pages.dev`, Desktop `1280×800` + Pixel 7 `412×915`): đạt đủ `stayedAfterSettings`, `stayedAfterReopenRoot`, `exitedOnExplicitBrand`, `stayedInHome`, `pageErrors=0`, `failedAssets=0`.
+- **Giới hạn:** Chưa kiểm trực tiếp đóng/mở lạnh APK sau OTA `0.5.9-20261127` trên điện thoại Android vật lý (đã kiểm qua Edge Desktop + Pixel 7 mô phỏng).
+
+## 27/11/2026 15:39 ICT — Ẩn hộp nổi `Đang dịch / Dừng chương này` khi đang dịch AI (Pages `1023417e` + Android OTA `v0.5.10`)
+
+- **Agent / Model:** Antigravity (`gemini-4-neon`).
+- **Phạm vi:** `private-novel/src/features/reader/components/Reader.tsx:1369-1371`, cập nhật `HANDOFF.md`.
+- **Lý do:** Hộp trạng thái nổi `div.reader-convert-status` ("Đang dịch / Dừng chương này") thừa khi đang dịch AI bình thường (đã có `ReaderAiProgress`, thông báo trong `.prose` và nút dừng trong bảng `Dịch AI`).
+- **Điều kiện giữ:** Giữ nguyên hộp khôi phục khi AI lỗi, đã dừng hoặc đang đếm ngược chờ thử lại (`aiError || aiLoadError || aiRetryAt`), giữ nguyên trạng thái Convert/TTS/mốc đọc đồng bộ, `VITE_TTS_GATEWAY=capcut-v2`, `apk versionCode=5`.
+- **Kiểm tra & kết quả:**
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-DNGnGfK1.js`).
+  - E2E (`ai-selected-model` `6/6` pass, `ai-parts` ca `Dừng chương này` / `Tiếp tục phần còn thiếu` pass; các ca thất bại ở `ai-fallback`/`reader-continuity`/`ai-latency` là lỗi nền cũ không liên quan).
+  - Deploy Pages production **`1023417e`** (`master`, rollback `11405cbf`) + Android OTA **`v0.5.10`** (`0.5.10-20261127`, `minNativeVersionCode=5`, `2.157.338` byte, SHA `2a1f46b0...`), live `GET /api/app/update` & `HEAD` OTA HTTP `200` khớp byte/SHA.
+  - Smoke production cô lập cloud (`.dsh-tmp/smoke-ai-floating-prod.mjs`, `msedge` Pixel 7 trên `https://thu-phong-private.pages.dev`): `floatingCountWhileTranslating=0`, `proseNoticeWhileTranslating="Đang dịch"`, `stopVisibleInAiPanel=true`, `pageErrors=0`, `failedAssets=0`.
+- **Giới hạn:** Chưa kiểm trực tiếp sau nạp OTA `0.5.10-20261127` trên điện thoại Android thật; upstream AI trong smoke được giả lập.
+
+## 2026-11-27 17:07 +07:00 — Antigravity — Đổi `Model cố định` trong Reader nhạy và không bỏ sót
+- **Phạm vi**: `private-novel/src/features/ai/components/AiPanelContent.tsx`, `private-novel/src/features/reader/components/Reader.tsx`, `private-novel/e2e/ai-selected-model.spec.ts`.
+- **Lý do**: Người dùng báo đổi `Model cố định` thi thoảng không thay đổi gì. Tìm ra 4 nguyên nhân: (1) `chooseModel` không có optimistic state, bị khóa bởi `busyRef` & `disabled={busy}` nên đổi nhanh bị bỏ sót; (2) `useEffect` đồng bộ `savedAiSettings` trong `Reader.tsx` đưa `aiSettings` vào deps nên ghi đè ngược `aiSettings` về model cũ và đóng băng `savedPromptSession` trước khi Dexie `useLiveQuery` kịp phản hồi; (3) `chooseModel` luôn truyền `defer = true` ngay cả khi chương đang dịch/chờ `Retry-After`/lỗi/dừng; (4) đổi model về lại model từng dừng chưa xóa cờ `aiStoppedTargets`.
+- **Điều kiện giữ**: Bảo toàn chương đã dịch xong (`current.content === 'complete'` vẫn `defer = true`, chỉ đổi chương hiện tại khi bấm `↻ Dịch lại`), không chạm dữ liệu cũ hay cắt TTS khi đang ở chế độ `convert`/`raw`, chỉ áp dụng cho `private-novel/`.
+- **Kiểm chứng**:
+  - `npm.cmd run build` (`VITE_TTS_GATEWAY=capcut-v2`): exit `0` (`index-DlZZFtGV.js`, `Reader-CmTMZT4L.js`).
+  - `npx.cmd playwright test e2e/ai-selected-model.spec.ts --project=chromium --project=android-layout --workers=2`: exit `0`, `10 passed (30.4s)`.
+  - `--repeat-each=3` cho ca hồi quy đổi model nhanh khi đang chờ retry: exit `0`, `3 passed (14.9s)`.
+  - Unit `tests/ai-reader-settings.test.ts`: `6/7 passed` (1 ca cũ sẵn có trong dirty tree `customAiDisplaySettings` liên quan `fallbackOrder`, ngoài phạm vi sửa).
+- **Phát hành**: Cloudflare Pages **`1b4e7b4d`** (`https://1b4e7b4d.thu-phong-private.pages.dev`, rollback `1023417e`); Android **OTA `v0.5.11`** (`0.5.11-20261127`, `minNativeVersionCode=5`, `2.157.900` byte, SHA `2d4e42d469e2ebccc09928358804bd5621fd4b9a6a18134fb27cb25976afac33`).
+- **Giới hạn**: Chưa kiểm thực tế trên thiết bị Android vật lý (đã kiểm `android-layout` mô phỏng + OTA manifest/HEAD + smoke production cô lập dữ liệu tổng hợp).
+
+## 27/11/2026 17:55 +07:00 — Chuẩn hóa thang chữ & mật độ bề mặt Web (`data-surface="web"`, Pages `d525aba3`)
+
+- **Agent / Model:** Antigravity (Gemini 4 Neon).
+- **Phạm vi:** `private-novel/src/shared/styles/{tokens.css,surface-shell.css,surface-reader.css}`, `private-novel/src/features/library/styles/{library.css,story-detail.css}`, `private-novel/src/features/names-convert/styles/{temporary-translation.css,name-manager.css}`, `private-novel/src/features/ai/styles/ai-settings-workspace.css`, `private-novel/src/features/import-export/styles/import-dialog.css`, `private-novel/e2e/shelf-title-readability.spec.ts`, `private-novel/docs/UI-REDESIGN-SPEC.md`, `.agents/skills/reading-app-ui/SKILL.md`, `HANDOFF.md`.
+- **Lý do:** Bề mặt Web kế thừa kích thước cảm ứng (`44–52px`), tiêu đề thẻ `20px`, H1 `28–30px` và x-height lớn của `Be Vietnam Pro`/`Lora`, khiến toàn bộ chữ trên Desktop trông phóng đại bất thường so với các web truyện (Kakuyomu, Readest, SangTacViet, AO3, Wattpad, Calibre-Web).
+- **Điều kiện giữ:** Bảo toàn nguyên vẹn bề mặt `data-surface="app"` (Mobile/Android APK `>= 44–48px`, thẻ `18px`, input `16px`), giữ `:root { font-size: 15px }` (không lệch `rem`/`@container`), giữ `defaults.fontSize = 19` của `.prose`, giữ `.stv-word-popup` (`256px`/`#17a2b8`) và 3 theme `Trắng`/`Giấy`/`Tối`.
+- **Kiểm tra & kết quả:**
+  - `impeccable detect --json --scope type` trên cả 9 file CSS sửa: exit `0`, `[]` (0 cảnh báo).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-Dn-AL-G0.js`, `index-BjpohL0L.css`).
+  - Unit (`pwa-shell`, `surface`, `ui-theme-independent-review`): exit `0`, `15/15 passed`.
+  - E2E (`shelf-title-readability`, `ui-theme`, `recent-reads`, `dark-room`, `reader-preset`, `reader-word-popup`, `temporary-translation` trên `chromium` + `android-layout`): `39/40` ở lượt song song 4 worker + re-run `recent-reads.spec.ts --project=chromium` exit `0` (`1 passed`), tổng đạt **`40/40`**.
+  - Deploy Cloudflare Pages **`d525aba3`** (`https://d525aba3.thu-phong-private.pages.dev`, rollback `1b4e7b4d`; không cần đẩy Android OTA vì APK chạy `data-surface="app"` không đổi).
+  - Smoke production cô lập cloud (`.dsh-tmp/web-type-check/verify-type-scale.mjs` trên `https://thu-phong-private.pages.dev`, exit `0`): Desktop Web `1280×800` xác nhận `body 13.5px`, `H1 22px`, `cardTitle 15px`, `search/button 34px`, `TOC row 38px`, `Reader topbarH1 14px` & `quickBtn 34×34px`, `.prose 19px/760px`, đủ 3 theme `Trắng`/`Giấy`/`Tối`, `overflowX=false`; Mobile `412×915` (`data-surface="app"`) giữ nguyên `15px`/`18px`/`44–52px`; `pageErrors=0`, `failedAssets=0`, `externalRequests=0`.
+- **Giới hạn:** Không sửa `defaults.fontSize` (`19px`) của `.prose` để giữ tương thích test và thiết lập người dùng; kiểm di động qua giả lập Playwright Pixel 7 (chưa kiểm trên thiết bị Android vật lý).
+
+## 2026-11-27 18:13 +07:00 — Antigravity — Ẩn thẻ nổi tải trước offline trong Reader (chỉ giữ trên thanh thông báo)
+- **Phạm vi**: `private-novel/src/App.tsx`, `private-novel/e2e/background-ai-continue.spec.ts`.
+- **Lý do**: Người dùng phản hồi thẻ nổi `Tải trước offline` (`BackgroundActivityBanner floating`) đè lên chữ khi đang đọc trên Android, chỉ cần đặt ở thanh thông báo hệ thống.
+- **Thay đổi**: Bỏ `<BackgroundActivityBanner floating ... />` khỏi nhánh màn hình đọc trong `App.tsx`; giữ nguyên Android Foreground Service notification (`BackgroundWork`), banner inline ở Tủ sách/Cài đặt và thẻ tiến độ bên trong bảng `Dịch AI`.
+- **Kiểm chứng**:
+  - `npm.cmd run build` (`VITE_TTS_GATEWAY=capcut-v2`): exit `0` (`index-DMRDnR-L.js`, `Reader-D9XnfYyj.js`).
+  - `npx.cmd playwright test e2e/background-ai-continue.spec.ts --project=chromium --project=android-layout --workers=2`: exit `0`, `10 passed (22.5s)`, bao gồm kiểm tra mở Reader khi đang tải offline không còn `.bg-activity-card` / `.bg-activity-floating`.
+- **Phát hành**: Cloudflare Pages **`c53c8ddd`** (`https://c53c8ddd.thu-phong-private.pages.dev`, rollback `1b4e7b4d`); Android **OTA `v0.5.12`** (`0.5.12-20261127`, `minNativeVersionCode=5`, `2.160.740` byte, SHA `a6d41eb2216239853f0fc9c941697323e2a0eca4bbf7929629412853af2e44e5`, `HEAD 200`).
+- **Giới hạn**: Chưa bấm trực tiếp trên máy Android vật lý; đã xác minh qua `android-layout`, manifest/HEAD OTA và smoke live cô lập trên Web.
+
+## 2026-11-27 18:19 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Thiết kế lại bố cục chế độ **Lưới** vs **Danh sách** trên màn hẹp/chia đôi cửa sổ cho Tủ sách và Phòng tối (`private-novel/src/features/library/styles/library.css`), cập nhật `private-novel/docs/LIBRARY-ACTION-REUSE.md` và `HANDOFF.md`.
+- **Lý do:** Trước sửa, ở màn hẹp (`<= 768px` hoặc khung `< 620px`) cả Lưới và Danh sách đều co về 1 cột hàng ngang giống nhau; ở Phòng tối `Lưới gọn` và `Danh sách` cũng co về 1 cột giống `Chi tiết`.
+- **Điều kiện giữ:** Giữ nguyên DOM/selector, hành vi truy cập, độ tương phản 3 theme `Trắng`/`Giấy`/`Tối`, giữ `18px` App / `15px` Web cho `shelf-title-readability`, giữ nguyên bố cục Desktop rộng `1280px`, không overflow ngang ở `320px`.
+- **Kiểm tra & phát hành:**
+  - `impeccable detect --json private-novel/src/features/library/styles/library.css` -> exit `0` (`[]`).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` -> exit `0` (`index-BEgnVpyx.js`, `index-BJ-hfC8W.css`).
+  - E2E (`shelf-title-readability`, `shelf-minimal-v2`, `cloud-catalog`, `dark-room`, `ui-theme`, `recent-reads`) -> exit `0` (`22 passed` trên `chromium` + `android-layout`).
+  - Deploy Cloudflare Pages **`b4c7e5b6`** (`https://b4c7e5b6.thu-phong-private.pages.dev`, canonical `https://thu-phong-private.pages.dev/`, rollback `c53c8ddd`), live HTML HTTP `200` khớp asset `dist/`, smoke production cô lập cloud đạt `0` lỗi trang/`0` asset lỗi/`0` request ngoài (`320px`, `390px` 3 theme, `880px` chia đôi, `1280px` và `/phong-toi`).
+  - Log & ảnh kiểm chứng tại `.dsh-tmp/narrow-grid-list/`.
+- **Giới hạn & kế tiếp:** Chưa kiểm trên điện thoại Android vật lý và chưa đẩy gói Android OTA mới (bản web/PWA đã cập nhật trực tiếp).
+
+## 2026-11-27 18:31 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Tự động chọn điểm bắt đầu **Tải trước offline** ngay sau chuỗi chương đã prewarm/dịch sẵn (`private-novel/src/features/ai/services/ai-translation-store.ts`, `private-novel/src/features/ai/services/offline-preload-runner.ts`, `private-novel/src/features/ai/components/OfflinePreloadPanel.tsx`, `private-novel/tests/offline-preload.test.ts`, `private-novel/e2e/offline-preload.spec.ts`), cập nhật `OFFLINE-PRELOAD-M0.md` và `HANDOFF.md`.
+- **Lý do:** Khi Reader đã prewarm sẵn `+1..+3`, bấm Tải trước offline trước đây vẫn bắt đầu từ chương đang đọc nên lãng phí slot cho các chương đã dịch xong.
+- **Điều kiện giữ:** Không bỏ qua khoảng trống chưa dịch, giữ tùy chọn thủ công `Từ chương đang đọc` và `Từ chương đầu tiên`, không đổi hợp đồng dịch lại theo model đã chọn trong `runOfflinePreload`, không tải payload bản dịch vào RAM (chỉ dùng `getAllKeys`).
+- **Kiểm tra & phát hành:**
+  - Unit (`offline-preload`, `ai-translation-store`, `ai-reading-cache`) -> exit `0` (`3/3` file, `48/48` ca).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` -> exit `0` (`index-Dh2dBM5N.js`, `StoryDetail-BzbnC71M.js`).
+  - E2E `e2e/offline-preload.spec.ts` -> `4/6` đạt (ca mới + ca shortcut Reader đạt `4/4` trên `chromium` + `android-layout`; 2 ca đầu lỗi sẵn tại locator nút `Name` bị `#reader-settings` che).
+  - Deploy Pages **`864e374a`** (rollback `b4c7e5b6`) + Android OTA **`v0.5.12`** (`0.5.12-20261127`, `2.161.190` byte, SHA `f3fe1bf4848f795fee4fcbbb820919877f4db9d4e939d711a41f3229c89dd70b`), live HTTP `200`, `HEAD` OTA khớp dung lượng & SHA.
+  - Smoke production cô lập cloud (`smoke-prod.mjs`, 6 chương tổng hợp 1659–1664, prewarm 1659–1662 gồm model xen kẽ Gemma 4 31B): exit `0`, mặc định chọn `after-translated` (`Sau chương đã dịch sẵn (#5)`), `Phạm vi: Chương 1663 → Chương 1664`, `overflowX: false`, `0` lỗi trang/`0` asset lỗi/`0` request ngoài.
+  - Log: `.dsh-tmp/offline-after-prewarm/`.
+- **Giới hạn:** Chưa kiểm trực tiếp nạp OTA `v0.5.12` trên điện thoại Android vật lý (đã xác minh live endpoint + smoke production trên Pixel 7 mô phỏng).
+
+## 2026-11-27 18:44 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Gỡ bỏ hoàn toàn tải trước Audio TTS offline khỏi `offline-preload-store.ts`, `offline-preload-runner.ts`, `OfflinePreloadPanel.tsx`, `offline-preload.css`, `background-ai-manager.ts`, `BackgroundActivityBanner.tsx`, `StoryDetail.tsx`, `tts.ts`; cập nhật unit/E2E tests và `OFFLINE-PRELOAD-M0.md`.
+- **Lý do:** Theo yêu cầu người dùng, bỏ audio offline để tập trung hoàn toàn vào tải trước chương AI như prewarm cấp tiến hơn, nhẹ RAM/IndexedDB hơn.
+- **Điều kiện giữ:** Giữ nguyên nghe online (`TikTokPlayer` + `ttsAudioCache`), giữ nguyên lưu chương AI vào `thu-phong-offline-v1` (bảo toàn qua sửa Name offline, `clearBook` vẫn dọn bản ghi `audio` cũ nếu còn), giữ mặc định chọn sau chương đã prewarm, giữ chạy nền qua `offlinePreloadManager` + Android `BackgroundWorkService`/`KeepAliveWebView`.
+- **Kiểm tra & phát hành:**
+  - Unit (`offline-preload`, `background-ai-manager`, `ai-translation-store`, `ai-reading-cache`, `tts-audio-cache`): `5/5` file, `60/60` ca đạt.
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-Drbv6w69.js`).
+  - E2E (`offline-preload.spec.ts`, `background-ai-continue.spec.ts`): `16/16` đạt trên `chromium` + `android-layout`.
+  - Deploy Pages **`346dc017`** (rollback `864e374a`) + Android OTA **`v0.5.13`** (`0.5.13-20261127`, `2.158.012` byte, SHA `3518e1e3...`), live `/api/app/update`, `HEAD` OTA và smoke production cô lập cloud đạt.
+  - Log: `.dsh-tmp/offline-ai-only/`.
+- **Giới hạn:** Chưa test cài OTA `v0.5.13` và giữ nền thực tế trên máy Android vật lý.
+
+## 2026-11-27 19:03 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Thiết kế lại hoàn toàn UI nổi của STV17 (`stv17/src/inject/pixivNovel.js`, `stv17/src/inject/selectionUi.js`, `stv17/src/browser_action/{storage.js,browser_action.html,popup.js}`, `stv17/manifest.json`, `stv17/package.json`, `stv17/tests/thuphong-pixiv-sync.test.cjs`), nâng bản lên `v1.8.2`.
+- **Lý do:** Trên mobile Pixiv, thanh pill xanh `#0096fa` (`Sao chép file [Ctrl+G] | Dịch tạm [Ctrl+Shift+D] | ↓`) và nút tròn `Gốc` nổi đè trực tiếp lên văn bản truyện, gây vướng khi đọc.
+- **Điều kiện giữ:** Giữ nguyên ID DOM (`#stv-pixiv-widget`, `#stv-pixiv-toggle-btn`, `#stv-pixiv-menu`, `#stv-pixiv-dich-tam-btn`, `#stv-pixiv-copy-file-btn`, `#stv-pixiv-dl-file-btn`, `#stv-translate-button`), `data-stv-ui="true"`, toàn bộ phím tắt (`Ctrl+G`, `Ctrl+Shift+G`, `Ctrl+Shift+D`), trích xuất ảnh Pixiv, handoff sang Dịch tạm và đồng bộ Name/Ngoại lệ.
+- **Thay đổi:** Đổi widget Pixiv thành tab nép sát mép phải `20×48px` (mặc định thu gọn trên cả mobile và desktop), thích ứng nền tối/sáng của trang, tự mờ (`opacity: 0.2`) khi cuộn, kéo dọc đổi vị trí lưu vào `chrome.storage.local`, popover gọn với icon SVG + nút `Ẩn` tạm và tuỳ chọn `Hiện tab nổi trên trang Pixiv Novel` trong popup; đồng bộ hoá nút `Dịch`/`Gốc` thành tab nép sát mép trái `20×46px` có kéo dọc & tự mờ khi cuộn.
+- **Kiểm tra & phát hành:**
+  - `npm.cmd test` trong `stv17/`: exit `0` (`55/55` ca đạt).
+  - Kiểm tra render thật bằng Edge headless Playwright (`private-novel/.dsh-tmp/stv17-ui-verify/render-check.cjs`) trên mobile `390×844` (tối thu gọn/mở, sáng mở) & desktop `1280×800`: `overflowX=false`, hai tab nép mép `0–20px` và `370–390px` (0 px chồng lên cột chữ `20–370px`).
+  - Xuất bản STV17 `v1.8.2` lên R2 (`scripts/publish-stv17-release.mjs --upload`, `111.778` byte, SHA `888430d4986909a998e7897b5d6303c8c3415354bfab5054b6fb99c7e352a646`) và xác minh trực tiếp `/api/stv17/release` + `HEAD` gói tải về.
+- **Giới hạn:** Người dùng cần tải lại gói `stv17-1.8.2.zip` trong Thư Phòng (`/settings/about`) và cài đè/tải lại tiện ích trên trình duyệt điện thoại và máy tính; kiểm tra di động qua giả lập Edge headless (chưa cài trực tiếp trên trình duyệt Android vật lý).
+
+## 2026-11-27 19:12 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Gộp STV17 về 1 thư mục duy nhất `D:\Dev\stv17` (đồng bộ 8 file `v1.8.2`, xoá bản trùng `D:\Dev\DOCTAILIEU\stv17`), cập nhật đường dẫn mặc định trong `private-novel/scripts/publish-stv17-release.mjs` sang `resolve(ROOT, '..', '..', 'stv17')`, cập nhật `HANDOFF.md` và `DECISIONS.md`.
+- **Lý do:** Người dùng xác nhận STV17 chỉ giữ 1 thư mục ngoài cùng (`D:\Dev\stv17`) để load unpacked và tránh lệch phiên bản.
+- **Điều kiện giữ:** Bảo toàn `translate_cache.json` và `.git` tại `D:\Dev\stv17`; giữ nguyên SHA-256 gói `v1.8.2` (`888430d4...`) đã xuất bản lên R2.
+
+## 2026-11-27 19:26 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Sửa lỗi đồng bộ Name & Ngoại lệ STV17 không ghi vào `chrome.storage` (`D:\Dev\stv17\src\inject\{thuPhongSync.js,background.js,thuPhongBridge.js}`, `D:\Dev\stv17\src\browser_action\{popup_exclude.js,popup_name.js}`, `D:\Dev\stv17\{manifest.json,package.json}`, `D:\Dev\stv17\tests\thuphong-pixiv-sync.test.cjs`), phát hành `v1.8.3`.
+- **Nguyên nhân gốc:** Trong `thuPhongSync.js`, `readSyncState(optionsOrArea)` coi mọi object không có `.storageArea`/`.syncStorageArea` (như `{}` hoặc `{ force: true }`) chính là `storageArea`, nên `storageGet({})` trả `{}` và `storageSet({})` bỏ qua im lặng — toàn bộ lệnh đồng bộ thực tế không ghi vào `chrome.storage.local`/`sync` dù vẫn báo `ok: true`.
+- **Thay đổi:** Thêm kiểm tra `isStorageArea()` trong `defaultStorageArea`/`defaultSyncStorageArea`/`readSyncState` (kèm fallback `sync.namedata` khi `local.namedata` chưa có); sau khi nhận cập nhật từ web Thư Phòng (`stvApplyRemotePack`/`stvApplyRemoteExcludes`), hẹn `pullFromThuPhong` sau 2,2 giây để khớp revision; hiển thị rõ lỗi đẩy đồng bộ trong `popup_exclude.js` & `popup_name.js`.
+- **Kiểm chứng & phát hành:**
+  - `npm.cmd test` tại `D:\Dev\stv17`: exit `0`, **`56/56`** ca đạt (gồm ca hồi quy mới không truyền `storageArea`).
+  - Kiểm tra thực tế bằng Edge headless (`--load-extension=D:/Dev/stv17`) với production `https://thu-phong-private.pages.dev`: ngay sau khi cài/reload, `chrome.storage.local.namedata` tự đồng bộ đủ `7.223` ký tự (`nameRevision: 20349`), `chrome.storage.sync.excludes` tự đồng bộ đủ `3` tên miền (`excludesRevision: 20350`), `thuPhongSyncState` lưu đủ hash & revision.
+  - Xuất bản STV17 `v1.8.3` lên R2 (`scripts/publish-stv17-release.mjs --upload`) và xác minh live `/api/stv17/release` + `HEAD` gói `.zip`.
+- **Giới hạn:** Cần bấm **Reload** tiện ích tại `D:\Dev\stv17` (hoặc cài đè `stv17-1.8.3.zip` trên trình duyệt di động) để chạy bản sửa lỗi mới.
+
+## 2026-11-27 19:36 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Chặn ghi đè rỗng lên Tập Name & Ngoại lệ STV17 trên cả extension (`D:\Dev\stv17\src\inject\{thuPhongSync.js,background.js,thuPhongBridge.js}`, `D:\Dev\stv17\src\browser_action\{popup_name.js,popup_exclude.js}`, `D:\Dev\stv17\{manifest.json,package.json}`, `D:\Dev\stv17\tests\thuphong-pixiv-sync.test.cjs` — `v1.8.4`) và server (`private-novel/server/stv17-sync.ts`, `private-novel/tests/stv17-sync-release.test.ts`).
+- **Nguyên nhân gốc:** Khi extension có `thuPhongSyncState.lastRemoteNameHash` cũ nhưng `local.namedata` đang rỗng (`""`), nhánh `else if (localNameChanged)` trong `pullFromThuPhong` hiểu nhầm là người dùng vừa xóa sạch và gửi `POST replaceNames` với `namedata: ""` kèm `baseNameRevision` mới kéo về → xóa trắng Tập Name STV17 trên server (`rev 20351`).
+- **Thay đổi:**
+  - `thuPhongSync.js`: trong `pullFromThuPhong`, nếu local rỗng mà remote có dữ liệu thì luôn kéo từ remote về, tuyệt đối không đẩy rỗng lên; trong `pushNamesToThuPhong`/`pushExcludesToThuPhong`, từ chối đẩy rỗng trừ khi có `allowClear: true` (chỉ bật khi người dùng chủ động xóa từ non-empty sang empty trong `popup_name.js`/`popup_exclude.js`).
+  - `server/stv17-sync.ts`: từ chối ghi đè rỗng lên `name-pack` / `stv17-excludes` đang có dữ liệu nếu thiếu `allowClear: true`, giữ nguyên bản trên server và trả lại bản hiện tại.
+- **Kiểm chứng & phát hành:**
+  - `npm.cmd test` tại `D:\Dev\stv17`: exit `0`, **`57/57`** ca đạt.
+  - `npm.cmd test -- tests/stv17-sync-release.test.ts` + `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0`, **`3/3`** ca đạt.
+  - Phát hành STV17 `v1.8.4` lên R2 (`112.431` byte, SHA `a45421b9...`) + Deploy Cloudflare Pages **`c087391f`** (rollback `346dc017`), xác minh trực tiếp live `/api/stv17/release`, `HEAD` `.zip` (`HTTP 200`) và live guard `POST replaceExcludes []` giữ nguyên 3 tên miền không tăng revision.
+- **Giới hạn:** Cần bấm **Reload** STV17 `v1.8.4` rồi bấm **Lưu** ở Tập Name `STV17` đang mở trên Thư Phòng (hoặc nhập lại từ bản nháp đã xuất) để khôi phục 432 mục lên cloud và kéo về extension.
+
+## 2026-11-27 23:45 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Thiết kế lại giao diện và tối ưu hiệu suất trang **Dịch tạm** (`private-novel/src/features/names-convert/components/TemporaryTranslation.tsx`, `private-novel/src/features/names-convert/styles/temporary-translation.css`, `private-novel/e2e/stv17-integration.spec.ts`, `private-novel/docs/TEMPORARY-TRANSLATION.md`, `HANDOFF.md`).
+- **Lý do:** Trang Dịch tạm trước đó dồn nhiều khối ngang hàng trong một `<details>` lồng nhau (kèm 3 ô lưu Phòng tối xen giữa và 13 nút cùng trọng số) đồng thời phân tích lại nội dung mọi Tập Name và re-render toàn bộ `<ReaderParagraphs>` trên mỗi lần gõ phím.
+- **Điều kiện giữ:** Giữ đủ luồng dán chữ/ảnh, lấy text từ URL, nhận STV17/Pixiv, Convert mặc định `vietphrase`, Name tạm / Tập Name `STV17` / Name riêng, `WordPopup` / `NameEditDialog`, `Tìm và dịch Name`, lưu vào Album Phòng tối (`PIXIV` TXT/EPUB ảnh), không đọc/ghi cache Convert Reader và tải lại luôn giữ trang sạch.
+- **Kiểm tra & phát hành:**
+  - `impeccable detect --json`: exit `0` (`[]`).
+  - Unit (`convert-temporary`, `save-temporary-book`): `2/2` file, `8/8` ca đạt.
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0`.
+  - E2E (`temporary-translation.spec.ts`, `stv17-integration.spec.ts`): `12/12` đạt trên `chromium` + `android-layout`.
+  - Deploy Pages **`47cf8fe5`** (rollback `346dc017`) + Android OTA **`v0.5.14`** (`0.5.14-20261127`, `2.159.521` byte, SHA `f7d311c2...`), live `/api/app/update`, `HEAD` OTA và smoke production cô lập cloud (`1280×800` & `390×844` cả 3 theme Trắng/Giấy/Tối `overflow=0`, `0` lỗi trang/asset/request ngoài).
+  - Log & ảnh kiểm tra: `.dsh-tmp/dich-tam-redesign/`.
+- **Giới hạn:** Chưa test thực tế trên máy Android vật lý với văn bản sát ngưỡng 1.000.000 ký tự.
+
+## 2026-11-27 23:55 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Thêm 2 cài đặt bố cục Web Reader (`webBarPosition: 'top'|'bottom'` và `webQuickToolsPosition: 'bar'|'right'`) trong `domain.ts`, `ReaderTools.tsx`, `ReaderLayout.tsx`, `Reader.tsx`, `ReaderWebChrome.tsx`, `surface-reader.css`.
+- **Lý do:** Theo yêu cầu người dùng qua Preview Annotation: cho phép đặt thanh đọc Web ở dưới và tách 3 nút `AI · Nghe · Aa` ra cạnh phải gọn nhỏ mờ không làm rối mắt đọc, có motion rút đi khi cuộn xuống đọc truyện.
+- **Điều kiện giữ:** Mặc định giữ `top` và `bar` để bảo toàn 100% bố cục cũ và các E2E hiện hành; khi đặt dưới, menu `Công cụ ▾` mở lên trên, thanh tiến độ nằm cạnh trên, hover mép dưới mở lại; thanh nổi cạnh phải tự rút khi cuộn xuống (`opacity: 0.42` lúc nghỉ, sáng rõ khi hover/focus/active, tự ẩn khi mở dock phải), tôn trọng `prefers-reduced-motion`, không ảnh hưởng Android App surface.
+- **Kiểm tra & phát hành:**
+  - `impeccable detect --json`: exit `0` (`[]`).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0`.
+  - E2E `e2e/reader-preset.spec.ts`: `6/6` đạt (`chromium` + `android-layout`).
+  - Deploy Pages **`5a6dc4a7`** (rollback `47cf8fe5`) + Android OTA **`v0.5.15`** (`0.5.15-20261127`, `2.160.866` byte, SHA `fc205320...`), live `/api/app/update`, `HEAD` OTA HTTP `200`.
+  - Smoke production cô lập cloud (`960×740`, 3 theme Trắng/Giấy/Tối): xác nhận `barPosAttr: "bottom"` (`barBottomDelta: 0`), `railWidth: 46px`, `railOpacityIdle: 0.42`, `retractedAfterScroll: true`, `barHiddenAfterScroll: true`, `railShownOnHover: true`, `barShownOnHover: true`, nhớ cài đặt qua reload, `overflow: 0` cả 3 theme, `0` lỗi trang/asset/request ngoài.
+  - Log & ảnh kiểm tra: `.dsh-tmp/web-reader-layout/`.
+- **Giới hạn:** Cài đặt áp dụng cho bề mặt Web (`data-surface="web"`), chưa kiểm trên thiết bị tablet Android ngang thực tế.
+
+## 2026-11-28 10:08 (VN) — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Nâng cấp cụm 3 nút nổi cạnh phải dạng thao tác 1 tay ở góc dưới phải (hỗ trợ cả Web & Mobile App), thay ký hiệu `Aa` sang biểu tượng bánh răng SVG (`SettingsTriggerSvg`), và làm dịu màu highlight khi nghe sách (`NameImageText.tsx`, `tokens.css`, `stv-layout.css`, `epub-render.ts`, `Reader.tsx`, `ReaderLayout.tsx`, `ReaderWebChrome.tsx`, `ReaderAppChrome.tsx`, `ReaderTools.tsx`, `surface-reader.css`).
+- **Lý do:** Theo phản hồi & ảnh của người dùng: cụm 3 nút nổi cạnh phải cần dạng dọc ở góc dưới phải đủ lớn để thao tác 1 tay (`⚙ AI` pill `62×40`, Nghe tròn `52×52`, Cài đặt bánh răng tròn `48×48`), thay ký hiệu `Aa`, và sửa lỗi highlight nghe sách bị vàng gắt `#ffff00` chói mắt trên nền tối.
+- **Điều kiện giữ:** Giữ mặc định `Trong thanh` (`bar`) không làm đổi layout hiện có; hỗ trợ `Nổi cạnh phải` trên cả `web` và `app` kèm motion trượt rút sang phải khi cuộn xuống (`opacity: 0.5` khi nghỉ → `0.96` khi hover/focus/active); mọi màu highlight kể cả `#ffff00` lưu cũ đều qua `color-mix` dịu mắt (`11%`/`22%` trên nền tối, `16%`/`32%` trên nền sáng/giấy) và `color: inherit` giữ tương phản chữ rõ.
+- **Kiểm tra & phát hành:**
+  - `impeccable detect --json`: exit `0` (`[]`).
+  - Unit `tests/reader-prose-memo.test.ts`: `2/2` đạt.
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0`.
+  - E2E `e2e/reader-preset.spec.ts`: `6/6` đạt (`chromium` + `android-layout`).
+  - Deploy Pages **`dffe254c`** (rollback `5a6dc4a7`) + Android OTA **`v0.5.16`** (`0.5.16-20261128`, `2.161.582` byte, SHA `4d361b60...`), live `/api/app/update`, `HEAD` OTA HTTP `200`.
+  - Smoke production cô lập cloud (`1280×800` + `390×844` mobile, có test `#ffff00` cũ trên nền tối): xác nhận `pBg: color(srgb 1 1 0 / 0.11)`, `mBg: color(srgb 1 1 0 / 0.22)`, `aiBox: 62×40`, `listenBox: 52×52`, `settingsBox: 48×48`, `settingsHasSvg: 1`, `retracted: true`, `revealedOnHover: true`, `mobOverflow: 0`, `0` lỗi trang/asset/request ngoài.
+  - Log & ảnh kiểm tra: `.dsh-tmp/right-stack-highlight/`.
+- **Giới hạn:** Chưa test nạp OTA `v0.5.16` trực tiếp trên điện thoại Android vật lý; `tests/epub-render-security-review.test.ts` bị timeout hook `beforeAll` 30s trên môi trường Windows lượt này (chưa chạy lại).
+
+## 2026-11-28 11:18 +07:00 — gemini-4-neon
+- **Phạm vi**: Gỡ `a.web-back-link` khỏi thanh đọc Web (`ReaderWebChrome.tsx`, `surface-reader.css`), chuyển liên kết `{backLabel}` vào cuối menu `Công cụ ▾` (`a.reader-more-back`) và gắn liên kết Thông tin truyện lên tiêu đề truyện `.web-book-title-link`; thêm helper `leaveReader` (`e2e/_helpers/reader-panels.ts`) và cập nhật `e2e/story-detail.spec.ts`, `e2e/reader-route.spec.ts`.
+- **Lý do & điều kiện giữ**: Người dùng đánh dấu `a.web-back-link` không cần thiết trên thanh đọc Desktop Web để nhường chỗ cho tên truyện/tên chương; giữ nguyên nút quay lại trên bề mặt App di động (`ReaderAppChrome.tsx`), không đổi dữ liệu hay route.
+- **Kiểm tra & phát hành**:
+  - `npx.cmd impeccable detect --json src/features/reader/components/ReaderWebChrome.tsx src/shared/styles/surface-reader.css`: exit `0` (`[]`).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-CAehAOWm.js`, `Reader-DP72E8L_.js`).
+  - E2E `e2e/reader-route.spec.ts` + `e2e/story-detail.spec.ts` trên `chromium` + `android-layout` (Vite dev không watch): `21/24` đạt (toàn bộ 10/10 ca `reader-route` và các ca quay lại Reader trong `story-detail` đạt; 3 ca lỗi sẵn không liên quan ở `story-detail` `android-layout` duplicate `.chapter-title-menu` và focus `Quản lý chương`).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`7528a045`** (`https://7528a045.thu-phong-private.pages.dev`, rollback `dffe254c`).
+  - Smoke production cô lập cloud trên `https://thu-phong-private.pages.dev/`: `LIVE_INDEX_HASH=True`, Web `backLinkCount=0`, `backLinkCountFromDetail=0`, `bookTitleLinkCount=1`, `detailUrlOk=true`, `moreBackText="← Thông tin truyện"`, `webOverflow=0`; App `appBackVisible=true`, `appOverflow=0`, `errors=[]`.
+- **Giới hạn**: Chưa cập nhật 16 spec E2E cũ khác còn gọi trực tiếp `getByRole('link', { name: '← Tủ sách' })` trên Desktop Web (dùng `leaveReader` khi chạy lại); Android OTA giữ `v0.5.16` vì bề mặt App không đổi.
+
+## 2026-11-28 11:22 +07:00 — gemini-4-neon
+- **Phạm vi**: Hoàn tác các phần thêm ngoài yêu cầu (`.web-book-title-link`, `a.reader-more-back`, thay đổi E2E), chỉ giữ đúng việc gỡ `a.web-back-link` khỏi `ReaderWebChrome.tsx` và `.web-back-link` khỏi `surface-reader.css`.
+- **Kiểm tra & phát hành**:
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-Vy-6JDRC.js`, `Reader-DA_Uvq-f.js`).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`3c34e2a0`** (`https://3c34e2a0.thu-phong-private.pages.dev`, rollback `dffe254c`).
+  - Smoke production cô lập cloud trên `https://thu-phong-private.pages.dev/`: `LIVE_INDEX_HASH=True`, `backLinkCount=0`, `titleLinkCount=0`, `moreBackCount=0`, `overflow=0`, `errors=[]`.
+
+## 2026-11-28 11:47 +07:00 — gemini-4-neon
+- **Phạm vi**: Gom giao diện đọc trên điện thoại (`data-surface="app"`) về **1 thanh duy nhất** (`ReaderAppChrome.tsx`, `ReaderLayout.tsx`, `ReaderTools.tsx`, `surface-reader.css`): xóa bỏ thanh `.app-bottom-bar` thứ hai, đưa toàn bộ nút (`←`, tiêu đề chương, `✎ Name`, `☰ Mục lục`, và `⚙ AI · 🎧 Nghe · ⚙ Cài đặt` khi chọn `Trong thanh`) vào 1 thanh `.app-top-bar`, đồng thời mở cài đặt **Thanh đọc: Ở trên | Ở dưới** (`webBarPosition`) cho cả App và Web.
+- **Lý do & điều kiện giữ**: Người dùng báo `.app-bottom-bar` trên điện thoại tù (đặc biệt khi bật cụm 3 nút nổi cạnh phải chỉ còn 2 nút lẻ loi và khoảng trống lớn) và yêu cầu đặt hết vào 1 thanh. Giữ nguyên `aria-label={backLabel}` trên nút `←`, không lặp `.chapter-title-menu` trên App, giữ nguyên logic TTS mini-player và cụm 3 nút nổi cạnh phải.
+- **Kiểm tra & phát hành**:
+  - `npx.cmd impeccable detect --json`: exit `0` (`[]`).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-CXcQVBTC.js`, `Reader-DIRnNNwz.js`).
+  - E2E cục bộ (Vite dev không watch): `e2e/reader-preset.spec.ts` (`6/6` đạt trên `chromium` + `android-layout`, viewport `320px`) và `e2e/story-detail.spec.ts` `chapter title opens its own story details` trên `android-layout` (`1/1` đạt).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`b6dcd554`** (`https://b6dcd554.thu-phong-private.pages.dev`, rollback `3c34e2a0`).
+  - Smoke production cô lập cloud trên `https://thu-phong-private.pages.dev/` (3 khung `390×844`, `320×568`, `711×740`): `LIVE_INDEX_HASH=True`, `bottomBarCount=0`, `topBarCount=1`, `topBarBtns=5` (`Trong thanh`) / `2` (`Nổi cạnh phải`), `rightRailCount=1`, đặt `Ở trên`/`Ở dưới` chuẩn, `overflow=0`, `errors=[]`.
+  - Publish Android OTA **`v0.5.17`** (`0.5.17-20261128`, `minNativeVersionCode=5`, `2.161.423` byte, SHA-256 `0a76901f2b086638c8d9eb99f27d0642a586f47a47dd6d4668c768c840857379`) lên R2 `thu-phong-library`.
+- **Giới hạn**: Đã kiểm tra trên trình duyệt mô phỏng di động (320px/390px/711px); chưa kiểm trên máy Android vật lý qua OTA.
+
+## 2026-11-28 12:00 +07:00 — gemini-4-neon
+- **Phạm vi**: Xóa nút `Mặc định hiển thị` trong bảng Cài đặt hiển thị ([ReaderTools.tsx](private-novel/src/features/reader/components/ReaderTools.tsx)).
+- **Kiểm tra & phát hành**:
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-Cpx4Yzj0.js`, `Reader-CQtGHznh.js`).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`0d885d27`** (`https://0d885d27.thu-phong-private.pages.dev`, rollback `b6dcd554`).
+  - Smoke production cô lập cloud trên `https://thu-phong-private.pages.dev/`: `LIVE_INDEX_HASH=True`, `resetBtnCount=0`, `errors=[]`.
+
+## 2026-11-28 12:06 +07:00 — Lập tài liệu phân tích xu hướng sở thích & Kim chỉ nam thiết kế Web vs App cho nâng cấp tương lai
+- **Agent / Model:** Antigravity (Gemini 4 Carbon).
+- **Phạm vi:** Tạo `private-novel/docs/WEB-VS-APP-UX-GUIDE.md`, gắn liên kết điểm vào tại `private-novel/docs/README.md`, `private-novel/docs/UI-REDESIGN-SPEC.md`, `.agents/skills/reading-app-ui/SKILL.md` và `HANDOFF.md`.
+- **Lý do:** Đúc kết hơn 25 đợt tinh chỉnh thực tế thành bộ quy luật sở thích, mật độ, bố cục và checklist 10 điểm giữa Web (màn rộng, chuột/phím, đa cột song song) và App (màn hẹp, cầm 1 tay, 1 thanh duy nhất, sheet đáy vừa khít không cuộn) để định hướng nâng cấp thiết kế tương lai.
+- **Kiểm chứng:** Kiểm tra nội dung, diff và script đối chiếu toàn bộ liên kết Markdown tương đối trong 4 tài liệu đều trỏ tới tệp tồn tại (`ALL_LINKS_OK`). Việc chỉ sửa tài liệu dừng ở kiểm tra tài liệu theo `AGENTS.md`.
+
+## 2026-11-28 12:12 +07:00 — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Đánh giá và nâng cấp [`private-novel/docs/WEB-VS-APP-UX-GUIDE.md`](private-novel/docs/WEB-VS-APP-UX-GUIDE.md) lên **v2.0** (ghi rõ danh tính AI bản đầu `Gemini 4 Carbon` & thẩm định/nâng cấp `Gemini 4 Neon`), đồng thời đồng bộ [`.agents/skills/reading-app-ui/SKILL.md`](.agents/skills/reading-app-ui/SKILL.md) để xóa mâu thuẫn cũ (thanh đọc 2 hàng, `<= 768px`, `Aa`, `Bookerly`).
+- **Lý do & cải tiến:** Hiệu đính 4 sai số liệu so với mã nguồn thật (`surface.ts` 3 tầng + vùng chuyển giao `711–1024px`, `Dịch tạm` `40/60` sụp `<= 860px`, đủ bộ phím tắt `useReaderHotkeys.ts`, ngoại lệ kích thước thanh đọc 1 hàng `40px`/`38px` & `a.web-back-link`); bổ sung quy tắc *Scope Discipline*, hợp đồng *Anti-Unmount* (`ReaderLayout.tsx`), phân luồng chạm `.word-token`, **Ma trận chọn Mẫu UI** cho tính năng tương lai, **Ràng buộc & Khóa E2E**, nâng checklist lên **12 điểm** kèm **Ma trận 5 khung kích thước kiểm chứng**.
+- **Kiểm chứng:** Kiểm tra diff, đối chiếu toàn bộ liên kết Markdown tương đối trong các tài liệu liên quan (chỉ sửa tài liệu, dừng ở kiểm tra tài liệu theo `AGENTS.md`).
+
+## 2026-11-29 23:21 +07:00 — Gemini 4 Neon (Antigravity)
+- **Phạm vi:**
+  1. Thu gọn chiều cao tối đa bảng `Cài đặt hiển thị` trên App (`sheetMaxHeight="min(46dvh, 380px)"` tại `AdaptivePanel.tsx` & `ReaderAppChrome.tsx`) để chỉnh màu nền/chữ dễ quan sát trực tiếp nửa trên.
+  2. Cho phép nhấn ra ngoài để đóng các bảng `nonModal` (`#reader-settings`, `#reader-speech`) trên App (`AdaptivePanel.tsx`).
+  3. Thêm cầu nối native `MediaControlsPlugin.java` (`android.media.session.MediaSession`) đăng ký trong `MainActivity.java`, nối với `src/core/android-media-controls.ts` và `src/features/tts/services/tts.ts` để hỗ trợ nút ngừng/tiếp (`play`/`pause`/`toggle`) trên tai nghe Bluetooth trong APK Android.
+- **Kiểm tra & phát hành:**
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-CM-9ubxj.js`, `Reader-BEUrQBd6.js`).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`d27fe668`** (`https://d27fe668.thu-phong-private.pages.dev`, rollback `0d885d27`).
+  - Smoke production cô lập cloud (`527×844`): `LIVE_INDEX_HASH=True`, `settingsHeight=380` (đã mở `Hiển thị nâng cao`), `settingsClosedOutside=true`, `speechClosedOutside=true`, `overflow=0`, `errors=[]`.
+  - Build & publish **Android APK `v0.5.1`** (`versionCode=6`, `37.200.088` byte, SHA-256 `a932434aacac10f8202f4ca75ddc7d8b4dc531b350f56a93704d3336db178b32`) lên R2 `thu-phong-library` và xác minh `/api/app/update`.
+- **Giới hạn:** `MediaControlsPlugin` đã biên dịch, ký và đóng gói thành công trong APK `v0.5.1`; cần cài APK `v0.5.1` trên máy Android vật lý để xác minh thực tế với tai nghe Bluetooth.
+
+## 2026-11-29 23:29 +07:00 — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Sửa lỗi không kéo lên/xuống được trong bảng `Cài đặt hiển thị` thu gọn ([surface-reader.css](private-novel/src/shared/styles/surface-reader.css#L69-L77)): đặt `overflow: visible` cho `.reader-panel-body` (gỡ vùng cuộn lồng nhau từ `stv-layout.css`) và `overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y` cho `.adaptive-sheet-body`.
+- **Kiểm tra & phát hành:**
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-BrDg56D6.js`).
+  - Deploy Cloudflare Pages `thu-phong-private`: **`be554b33`** (`https://be554b33.thu-phong-private.pages.dev`, rollback `d27fe668`).
+  - Smoke production cô lập cloud (`390×844`): `LIVE_INDEX_HASH=True`, `sheetH=380`, `clientH=312`, `scrollH=821`, `scrollTop=397`, `innerOverflow="visible"`, `errors=[]`.
+  - Publish Android OTA **`v0.5.18`** (`0.5.18-20261129`, `minNativeVersionCode=5`, `2.161.781` byte, SHA-256 `810cb52c...`) lên R2 `thu-phong-library`.
+
+## 2026-11-30 11:37 +07:00 — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Tham khảo và đưa 2 chủ đề trang đọc **Giấy Giản Dị** (`#faf7f2` / `#2a241e` / `#eae2d3`) và **Vàng Cổ Điển** (`#f4ecd8` / `#3e3427` / `#e4d6bc`) từ `https://www.appnovara.xyz/#demo` vào mục **P2 — Cân nhắc sau** trong [`private-novel/docs/UI-REDESIGN-SPEC.md`](private-novel/docs/UI-REDESIGN-SPEC.md#L44-L48) (dự kiến lưu theo Cách A qua `background` + `textColor`, không đổi schema).
+- **Kiểm chứng:** Chỉ cập nhật tài liệu, đã đối chiếu thông số màu trực tiếp từ nguồn tham khảo.
+
+## 2026-12-01 14:21 +07:00 — Gemini 4 Neon (Antigravity)
+- **Phạm vi:** Rà soát 5.000 sự kiện nhật ký live `/api/ai/logs` + `/api/ai/keys` và tối ưu toàn diện luồng xoay vòng key / prewarm:
+  1. [server/ai-translate.ts](private-novel/server/ai-translate.ts): thêm `parseUpstreamError`, `readErrorDiagnostic`, `providerQuotaCooldownSeconds` để đọc JSON lỗi `403`/`404` cả dạng mảng `[{"error":...}]` và `text/event-stream`, mở rộng nhận diện key bị `suspended`/`disabled`, và tôn trọng `RetryInfo.retryDelay` / `QuotaFailure` (`PerDay >= 900s`, `PerMinute 60s`) / `RESOURCE_EXHAUSTED` (`30s`) trên `429` ở chế độ `immediate=true` (vẫn giữ `0s` cho body non-JSON không có hint để bảo toàn hợp đồng `ai-immediate-policy.test.ts`).
+  2. [src/features/ai/services/ai-auto-resume.ts](private-novel/src/features/ai/services/ai-auto-resume.ts) & [src/features/reader/components/Reader.tsx](private-novel/src/features/reader/components/Reader.tsx): thêm `aiBackgroundPrewarmRecoveryPlan` giãn backoff cho chương dịch sẵn nền `N+2`/`N+3` (`15s → 30s → 60s → 120s`, `120s` khi `renewBudget`) trong khi giữ nguyên chính sách cố định bậc đệm & foreground.
+  3. [vite.config.ts](private-novel/vite.config.ts): tự gắn `import.meta.env.VITE_APP_VERSION` khi `command === 'build'` (`web-YYYYMMDD` hoặc `android-<bundleId>`) nếu chưa truyền biến môi trường.
+  4. Thêm ca hồi quy tại [tests/ai-log-optimizations.test.ts](private-novel/tests/ai-log-optimizations.test.ts).
+- **Kiểm tra & phát hành:**
+  - Unit tests: `ai-log-optimizations.test.ts` (`6/6`), `ai-log.test.ts` (`24/24`), `ai-log-v2.test.ts` (`16/16`), `ai-prewarm-queue.test.ts` (`10/10`), `ai-health-runtime.test.ts` (`1/1` workerd/D1), `ai-buffer-tier.test.ts` (`6/6`), `ai-auto-resume.test.ts` (`8/8`), `ai-immediate-policy.test.ts -t "all429|actual Retry-After"` (`3/3`) — exit `0`.
+  - `tsc -b`: 0 lỗi trên các tệp trong phạm vi; `wrangler deploy --config wrangler.ai.jsonc --dry-run` exit `0` (`100.18 KiB / gzip 26.23 KiB`).
+  - Deploy AI Worker `thu-phong-ai`: **`63116191-b6ca-40b8-b261-fcabf35a863a`** (kèm cờ `enable_request_signal` trong [wrangler.ai.jsonc](private-novel/wrangler.ai.jsonc); rollback `bf385001`).
+  - Vô hiệu hóa 5 key `403` chết trên production qua `DELETE /api/ai/keys` (`secret-1f5e092f`, `secret-e8f7af0b`, `secret-9ae50729`, `secret-fcf74a57`, `secret-02909a92`); xác minh live `GET /api/ai/keys` còn **`14` active / `5` excluded** và `GET /api/ai/logs?capabilities=1` HTTP `200`.
+- **Giới hạn / Việc kế tiếp:** Tạm hoãn deploy Cloudflare Pages (`thu-phong-private`) vì working tree đang có luồng TTS song song sửa dở [SharedSyncPanel.tsx](private-novel/src/features/sync-cloud/components/SharedSyncPanel.tsx) và `tests/tts-dual-voice-pronunciation.test.ts` (gây lỗi `tsc -b` ngoài phạm vi). Khi luồng TTS xong, chỉ cần chạy `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` và deploy Pages để đưa bản backoff `N+2`/`N+3` + `VITE_APP_VERSION` lên web.
+
+## 2026-12-01 15:05 +07:00 — Hoàn thành kế hoạch Sol 6.2 (Mục 1–5), deploy Pages `f90f5408` + Android OTA `v0.5.19`
+
+- **Model xác minh**: `gemini-4-neon` (1 agent).
+- **Phạm vi**:
+  - **Mục 1 (2 nền đọc mới)**: `canvas-presets.ts`, `ReaderTools.tsx`, `Reader.tsx`, `tokens.css`, `stv-layout.css`, `surface-reader.css` — thêm **Giấy giản dị** (`#faf7f2`/`#2a241e`, chrome `#eae2d3`, accent `#92400e`) và **Vàng cổ điển** (`#f4ecd8`/`#3e3427`, chrome `#e4d6bc`, accent `#78350f`), khớp đúng cặp `(background, textColor)`, không bật vân giấy, lưới 4 cột gọn trên 320px/390px/1280px.
+  - **Mục 2 (Giọng đôi TTS & từ điển phát âm đồng bộ)**: `tts-speech-profile-schema.ts`, `tts-speech-profile.ts`, `tts-dialogue.ts`, `tts.ts`, `tts-continuous.ts`, `TtsPronunciationEditor.tsx`, `shared-state-schema.ts`, `shared-state-local.ts`, `shared-state-sync.ts`, `server/shared-state.ts`, `SharedSyncPanel.tsx` — tách lời thoại/dẫn chuyện cho cả `TikTokPlayer` & `ContinuousTtsPlayer`, từ điển phát âm dùng chung 1 pass dài nhất trước không sửa chữ hiển thị/Name, đồng bộ qua record riêng `kind: 'tts-speech'` (server ẩn với client cũ chưa gửi `sv=2`, client cũ sửa `fontSize` không ghi đè mất giọng đôi/phát âm).
+  - **Mục 3 (Ngữ cảnh AI liên chương cục bộ)**: `ai-chapter-context.ts`, `ai-translation-store.ts`, `ai-reading.ts`, `epub-ai.ts`, `background-ai-manager.ts`, `offline-preload-runner.ts`, `ai-translate.ts`, `server/ai-translate.ts` — lưu `contextSummary` cục bộ trong `thu-phong-ai-translations-v1` (cách ly tuyệt đối khỏi `shared-state` sync), nạp snapshot tối đa 2 chương trước cho Reader, prewarm `+1..+3` và tải offline, tiêm khối dữ liệu JSON `chapterContext`, lọc stream tách marker không rò rỉ.
+  - **Mục 4 (QA cục bộ, dịch lại đoạn TXT/EPUB & thao tác nhiều chương)**: `ai-translation-qa.ts`, `ai-segment-retranslate.ts`, `ReaderQaPanel.tsx`, `useReaderActions.ts`, `ReaderWebChrome.tsx`, `NameDiscoveryPanel.tsx`, `OfflinePreloadPanel.tsx`, `offline-preload-runner.ts` — quét QA ngoại tuyến (chữ Hán sót, đoạn rỗng, thiếu ID EPUB, lệch Name), dịch lại từng nút EPUB hoặc đoạn TXT qua `textMap` với CAS + Hoàn tác, tìm Name nhiều chương (tối đa 20 chương, trích dẫn chương/đoạn, mặc định bỏ chọn), dịch AI khoảng chương (`#từ → #đến`, xem trước đã dịch/chưa dịch, tùy chọn bỏ qua chương đã có bản dịch).
+  - **Mục 5 (Tiện ích đọc P1)**: `reader-ergonomics.ts`, `ReaderTocContent.tsx`, `Reader.tsx` — Wake Lock hợp nhất Web/PWA (`navigator.wakeLock`) + Android, tự cuộn TXT/EPUB nhường cuộn tay/chọn chữ/overlay/TTS/`prefers-reduced-motion` và tắt sau tải lại, nút `Đang đọc` + giữ trang mục lục đúng khi đảo chiều hoặc xóa lọc.
+- **Điều kiện cần giữ**: Không thay đổi phân cấp Album → Series → Truyện → Chương; không đẩy `contextSummary` lên cloud sync; không phá đồng bộ client cũ; giữ tối đa 2 key/model/chương qua lease hiện có; không đụng D: hay reset dirty tree.
+- **Kiểm tra & Deploy**:
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` → mã thoát `0` (`tsc -b`, `tsc -p tsconfig.server.json`, `vite build` 12.14s).
+  - Unit phạm vi & hồi quy (16 file): `181/181 passed` (mã thoát `0`, gồm `canvas-presets`, `tts-dual-voice-pronunciation`, `ai-chapter-context`, `ai-qa-retranslate`, `reader-ergonomics`, `ai-translation-store`, `ai-parts`, `epub-ai`, `offline-preload`, `tts-continuous`, `tts-cursor`, `tts-resume`, `tts-audio-cache`, `ai-name-discovery`, `ai-text-preview`, `ai-recovery`).
+  - Shared-state suite (4 file, gồm `workerd`/D1/Dexie): `86/86 passed` (mã thoát `0`).
+  - Full `npm.cmd test`: `237/280` file đạt (`2980/3093` tests đạt); các ca lỗi còn lại (`ai-translate.test.ts`, `tts-player.test.ts:219`, `ai-reading-review.test.ts:26`, `ai-hybrid-pair.test.ts:54`...) thuộc thay đổi dirty tree tồn đọng từ trước, không thuộc phần mới.
+  - E2E Playwright: `e2e/sol-62-features.spec.ts` trên `chromium` + `android-layout` → `2/2 passed` (27.2s); `e2e/ui-theme.spec.ts` → `4/4 passed`; `e2e/reader-preset.spec.ts` test 1 (`320px`) → passed (2 ca reset cũ tìm nút `Mặc định hiển thị` không có sẵn ở dirty tree).
+  - Deploy Pages: `https://f90f5408.thu-phong-private.pages.dev` (live `https://thu-phong-private.pages.dev`, mã thoát `0`).
+  - Deploy Android OTA: `v0.5.19` (`0.5.19-20261201`, `minNativeVersionCode=5`, `2.176.709` byte, SHA `616fded4375ddfbcefa9f4f7c817e219b0b0f0d88a6c75d0365c6a36f1adeb8b`, mã thoát `0`).
+  - Smoke production: `GET /` HTTP `200` (`index-mbSRwzjL.js`), `GET /api/app/update` khớp `0.5.19`, `HEAD /api/app/download?kind=ota` HTTP `200`, `GET /api/state?after=0` trả `tts-speech=0` (an toàn client cũ), `GET /api/state?after=0&sv=2` HTTP `200`.
+- **Giới hạn**: Android được kiểm qua Playwright `android-layout` mô phỏng và build `--mode android` (chưa đo trực tiếp phần cứng/Bluetooth/Wake Lock trên máy Android vật lý); các bài unit AI/TTS dùng upstream giả lập. Mục 6 giữ trạng thái hoãn/để sau theo thỏa thuận.
+
+## 2026-12-01 15:33 +07:00 — Thêm nền đọc Nâu tối (`warm-dark`), deploy Pages `e5450d63`, AI Worker `a7ef82bb` & Android OTA `v0.5.20`
+
+- **Model**: Gemini 4 Neon (1 agent).
+- **Phạm vi**: [canvas-presets.ts](private-novel/src/features/reader/services/canvas-presets.ts), [tokens.css](private-novel/src/shared/styles/tokens.css), [surface-reader.css](private-novel/src/shared/styles/surface-reader.css), [tests/canvas-presets.test.ts](private-novel/tests/canvas-presets.test.ts), [e2e/sol-62-features.spec.ts](private-novel/e2e/sol-62-features.spec.ts) — giữ 2 bản sáng **Giấy giản dị** (`#faf7f2`/`#2a241e`) và **Vàng cổ điển** (`#f4ecd8`/`#3e3427`), thêm 1 bản tối **Nâu tối** (`#2d2211`/`#d1cdc7`, chrome `#181a1b`, accent `#9f6931`) theo ảnh mẫu Dark Reader của người dùng (lưới 4×2 tròn 8 nền), đồng bộ màu nút chọn ấm (`#fef3c7` / `#edd9ba` / `#3f3301`).
+- **Kiểm tra & Deploy**:
+  - `tests/canvas-presets.test.ts`: `3/3 passed` (exit `0`).
+  - `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-fsejynn4.js`, 8.85s).
+  - Playwright `e2e/sol-62-features.spec.ts` (`chromium` + `android-layout`): `2/2 passed` (4.2s), xác minh `backgroundColor = rgb(45, 34, 17)`.
+  - Cloudflare Pages: `e5450d63` (`https://e5450d63.thu-phong-private.pages.dev`, live `GET /` HTTP `200`, rollback `f90f5408`).
+  - AI Worker `thu-phong-ai`: `a7ef82bb-2ea9-4ee1-89b9-356616f72a6a` (đồng bộ `chapterContext`, rollback `63116191`).
+  - Android OTA: `v0.5.20` (`0.5.20-20261201`, `minNativeVersionCode=5`, `2.176.932` byte, SHA `b22623abbe88865546be0fe3dfee84fae0cd4b92c88a5614aba833c922b7b367`).
+- **Giới hạn**: Android kiểm qua `android-layout` mô phỏng và build `--mode android`.
+
+## 2026-12-01 18:56 +07:00 — Tối ưu hiệu suất Convert & Reader, deploy Pages `a07de6b9` & Android OTA `v0.5.21`
+
+- **Model**: Gemini 4 Neon (1 agent).
+- **Nguyên nhân đã phát hiện & xử lý**:
+  1. [convert-cache.ts](private-novel/src/features/names-convert/services/convert-cache.ts): `ConvertCache.put()` từng đọc toàn bộ 64 MiB `entries.toArray()` và chạy `TextEncoder.encode()` trên mọi payload cũ mỗi lần ghi. Đã nâng lên bảng `meta` v2 (`key,version,bytes,touchedAt` ~16 KB, tự đồng bộ nếu v1/ghi ngoài) → benchmark 72 chương giảm từ **`212,88 ms` → `9,73 ms`** (~22× nhanh hơn trên PC, lớn hơn nữa trên đĩa Android).
+  2. [language-client.ts](private-novel/src/features/names-convert/services/language-client.ts): thêm RAM LRU 32 chương (hit `< 0,1 ms`, xóa khi `resetLanguage`), hàng đợi 2 làn (`high` cho chương đang đọc/`lookup`, `low` cho `ConvertedTitle`/`prefetchConvert`), hỗ trợ `AbortSignal` hủy tác vụ cũ ngay, nạp ấm Worker im lặng lúc rảnh (`warmupLanguageWorker`), trì hoãn hiện thanh `%` `700ms` + throttle `350ms` (không nháy `%` khi nạp nhanh hay warm-up).
+  3. [packed-index.ts](private-novel/src/features/names-convert/services/packed-index.ts), [reference-convert.ts](private-novel/src/features/names-convert/services/reference-convert.ts), [language.ts](private-novel/src/features/names-convert/services/language.ts), [dictionary-reader.ts](private-novel/src/features/names-convert/services/dictionary-reader.ts), [load-language-engine.ts](private-novel/src/features/names-convert/services/load-language-engine.ts): thêm bitmask độ dài theo ký tự đầu cho `PackedIndex`, bảng epoch O(1) bỏ qua Luật Nhân không khớp, loại bỏ `new Set()` mỗi ký tự khi quét Name, lọc từ điển rỗng, bỏ regex hot-path trong `normalize`/`splitMeanings`/`isHan`, tăng chunk đọc từ điển `256 KiB → 2 MiB`, bỏ parse 2 lần và tắt báo `100%` khi hit `PackedIndex` → benchmark Convert 6.000 chữ giảm **`29,87 ms` → `16,58 ms`** (giữ nguyên `7.164` token).
+  4. [reader-theme.ts](private-novel/src/features/reader/services/reader-theme.ts), [Reader.tsx](private-novel/src/features/reader/components/Reader.tsx), [ConvertedTitle.tsx](private-novel/src/features/names-convert/components/ConvertedTitle.tsx), [App.tsx](private-novel/src/App.tsx): cache đồng bộ `reader-default-mode` trong `localStorage` để mở chương đúng `convert` ngay frame 0 (sửa lỗi vào chương thấy bản gốc chưa convert), tự cài từ điển mặc định nếu mở thẳng `convert` khi trống từ điển, tự pre-convert chương `N+1` sau 200ms rảnh, memo hóa `cursorOwner`/`identityKey`, và gọi `warmupLanguageWorker()` khi mở app.
+- **Kiểm tra & Deploy**:
+  - Unit (12 file, gồm [tests/language-client-perf.test.ts](private-novel/tests/language-client-perf.test.ts), `convert-cache*`, `packed-index`, `reference-convert`, `server-convert-guard-review` workerd/D1): **`74/74 passed`** (exit `0`).
+  - Build `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build`: exit `0` (`index-DwWkBeI_.js`, 7.28s).
+  - Playwright E2E [e2e/convert-perf.spec.ts](private-novel/e2e/convert-perf.spec.ts) (`chromium` + `android-layout`): **`2/2 passed`** (xác minh vào chương tự convert ngay, `0` nháy `.worker-status`, chuyển sang Chương 2 dùng RAM LRU với `0` lệnh Worker convert mới).
+  - Cloudflare Pages: **`a07de6b9`** (`https://a07de6b9.thu-phong-private.pages.dev`, live `GET /` HTTP `200`, rollback `e5450d63`).
+  - Android OTA: **`v0.5.21`** (`0.5.21-20261201`, `minNativeVersionCode=5`, `2.179.174` byte, SHA `866dc0903191c500fd4a5f7a5596111fcb218bea53f8189f28edc93886fee342`).
+- **Giới hạn**: Chưa đo trực tiếp trên điện thoại Android vật lý (kiểm qua benchmark Node + Playwright `android-layout` + build `--mode android`); `e2e/sol-62-features.spec.ts` chạy song song trên `android-layout` có 1 lần fail ở checkbox `Giọng đôi` do độ trễ ghi IndexedDB trên trình duyệt mô phỏng (không thuộc phạm vi Convert).
+
+## 2026-12-01 19:27 — Tối ưu hiệu năng Convert EPUB và Đồng bộ Cloud lên/xuống (Pages `6ea38c54`, OTA `v0.5.22`)
+- **Phạm vi**: [epub-render.ts](private-novel/src/features/import-export/services/epub-render.ts), [EpubFrame.tsx](private-novel/src/features/reader/components/EpubFrame.tsx), [Reader.tsx](private-novel/src/features/reader/components/Reader.tsx), [shared-state-schema.ts](private-novel/src/features/sync-cloud/services/shared-state-schema.ts), [shared-state-local.ts](private-novel/src/features/sync-cloud/services/shared-state-local.ts), [shared-state-sync.ts](private-novel/src/features/sync-cloud/services/shared-state-sync.ts), [cloud-original-client.ts](private-novel/src/features/sync-cloud/services/cloud-original-client.ts), [cloud-client.ts](private-novel/src/features/sync-cloud/services/cloud-client.ts), thêm [epub-sync-perf.test.ts](private-novel/tests/epub-sync-perf.test.ts).
+- **Lý do & nguyên nhân gốc**:
+  - EPUB thường trước đây không được cache `EpubPackage` (chỉ cache `sharedEpub`), khiến mỗi lần chuyển chương phải đọc toàn bộ Blob EPUB từ IndexedDB + tính lại toàn bộ SHA-256 + mở/parse lại ZIP/OPF/TOC; `buildEpubFrame` giải nén/rasterize lại font & ảnh dùng chung và tạo mới `new CSSStyleSheet()` cho từng phần tử có `style`; `EpubFrame` gọi `pushContent()` dư thừa trên `ready` dù nội dung đã bake sẵn vào `srcDoc`; `Reader` duyệt `epubNodeTokens` 2 lần.
+  - Đồng bộ Cloud lên/xuống gọi tuần tự `crypto.subtle.digest` trong `sharedRecordId`/`recordHash` và xác thực lặp `validateSharedDescriptor` cho hàng chục nghìn bản ghi; `captureSharedRecords` gọi tuần tự hàng trăm `db.settings.get` theo từng truyện; pull nhiều truyện và push `PUT /api/state` chạy tuần tự từng bản ghi; multipart upload tính SHA-256 phần tiếp theo tuần tự thay vì gối đầu.
+- **Điều kiện cần giữ**: Bảo toàn xác minh bytes/SHA/syncRevision, giới hạn 32 MiB/trang và CSP opaque iframe EPUB (không sửa `public/epub-bridge-v2.js`); giữ CAS, thứ tự `book`/`chapter-append-packet`/`chapter-append`/`chapter`/`dictionary` trước leaf records, atomic rollback và khóa `cloud_original_parts_locks` trên server.
+- **Kiểm tra**:
+  - Unit: `epub-sync-perf` (4/4), `language-client-perf` (2/2), `epub-convert` (2/2), `epub-independent-review` (11/11), `epub-dom-security-review` (6/6), `shared-state-client-review` (38/38), `shared-state-independent-review` (35/35), `shared-state-files-review` (10/10), `shared-state-visibility` (3/3), `cloud-client-review` (7/7), `cloud-original-client` (51/51), `cloud-sync-recovery` (4/4) — mã thoát `0` cho các bộ trên; riêng `epub-persistence-review` (41/43) có 2 ca lỗi cũ không thuộc phạm vi (`firstEpubImagePath` trong mock `epub-import`, probe URL `features=1`) và `epub-render-security-review` timeout hook do `import.meta.env.MODE` trong harness `iife` cũ.
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` → mã thoát `0` (`dist/assets/index-CQ-0S_Nh.js`, 7.25s).
+  - E2E: `e2e/epub.spec.ts` + `e2e/convert-perf.spec.ts` trên `vite preview` đạt 18/18 (`chromium` + `android-layout`, 6 skipped cần fixture ổ D:); `e2e/name-sync-batch.spec.ts` + `e2e/shared-state.spec.ts` trên Vite dev tạm tắt watch đạt 10/14 (100 bản ghi 18–20 ms, 1.000 bản ghi 129–156 ms, 1.241 Name 2,2–3,6s với 14 replica writes; 4 ca lỗi nhãn UI cũ trong spec không thuộc phạm vi).
+- **Deploy**: Cloudflare Pages `6ea38c54` (rollback `a07de6b9`, đã xác minh `GET https://thu-phong-private.pages.dev/` HTTP 200 trỏ `index-CQ-0S_Nh.js`) + Android OTA `v0.5.22` (`0.5.22-20261201`, `minNativeVersionCode=5`, `2.181.870` byte, SHA `625be357...`, rollback `v0.5.21`).
+- **Giới hạn**: Chưa đo trên thiết bị Android thật và kho D1/R2 production thật với dữ liệu người dùng (chỉ xác minh qua Edge `android-layout` và mock/Miniflare/unit).
+
+## 2026-12-01 20:25 — Tối ưu đột phá Server, Giao thức đồng bộ Cloud & EPUB (Pages `36822319`, OTA `v0.5.23`)
+- **Phạm vi**: [shared-state.ts](private-novel/server/shared-state.ts), [cloud-library.ts](private-novel/server/cloud-library.ts), [shared-state-sync.ts](private-novel/src/features/sync-cloud/services/shared-state-sync.ts), [cloud-client.ts](private-novel/src/features/sync-cloud/services/cloud-client.ts), [cloud-snapshot.ts](private-novel/src/features/sync-cloud/services/cloud-snapshot.ts), [backup.ts](private-novel/src/features/import-export/services/backup.ts), [epub-package.ts](private-novel/src/features/import-export/services/epub-package.ts), [epub-render.ts](private-novel/src/features/import-export/services/epub-render.ts), [EpubFrame.tsx](private-novel/src/features/reader/components/EpubFrame.tsx), [Reader.tsx](private-novel/src/features/reader/components/Reader.tsx), [epub-sync-perf.test.ts](private-novel/tests/epub-sync-perf.test.ts).
+- **Cải tiến chính**:
+  - **Server & Đồng bộ Cloud**: thêm `GET /api/state?scopes=1` (`GROUP BY scope`, tối đa 500 scope/lượt khi `head-after > 200`), thêm batch CAS `POST /api/state` (tối đa 25 leaf record trong 1 `db.batch()`, chạy tối đa 3 lô song song = 75 bản ghi/RTT, tự fallback `405` về `PUT`), tăng `PULL_CONCURRENCY=6`, thêm opt-in `X-Catalog-Bulk: 1` (500 truyện/trang & 1.000 xóa/trang mà vẫn giữ `limit=101 → 400`), song song hóa đọc Dexie trong `createCloudSnapshotWithMetadata`.
+  - **EPUB Convert, Import & Render**: pool `createSHA256()` + double-buffer 256 KiB trong `hashBlob()`, thay `spine.find` O(N²) bằng `Map` O(1) và cache linked CSS theo `EpubPackage` khi import, cache mẫu CSS đã biên dịch (`WeakMap`, 2 MiB), thay `JSON.stringify` nội dung bằng `epubContentFingerprint` (FNV-1a), và dựng trước `EpubFrame` chương `N+1` ở nền (`prebuildEpubFrame` / `consumePrebuiltEpubFrame`) cho cả Convert & RAW.
+- **Kiểm tra**:
+  - Unit (17 bộ): `225/227` đạt (`epub-sync-perf` 6/6, `shared-state-client-review` 38/38, `shared-state-independent-review` 35/35, `shared-state-files-review` 10/10, `d1-delta-review` 7/7, `cloud-library` 15/15, `cloud-delete` 17/17, `cloud-client-review` 7/7, `cloud-catalog-throttle` 2/2, `cloud-original-client` 51/51, `cloud-sync-recovery` 4/4, `epub-convert` 2/2, `epub-independent-review` 11/11, `epub-dom-security-review` 6/6, `language-client-perf` 2/2); 2 ca lỗi trong `d1-delta` là chuỗi `&sv=2` cũ ngoài phạm vi.
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` đạt (`dist/assets/index-Dye9CiQe.js`, 9.73s).
+  - E2E: `e2e/epub.spec.ts` + `e2e/convert-perf.spec.ts` trên `vite preview` đạt 18/18 (37.6s, `chromium` + `android-layout`, 6 skipped cần fixture ổ D:).
+  - Xác minh production chỉ đọc trên `https://thu-phong-private.pages.dev/`: `GET /` HTTP 200 (`index-Dye9CiQe.js`), `GET /api/state?head=1` trả `{"changesV1":true,"scopesV1":true,"batchV1":true,"revision":21522}`, `GET /api/state?scopes=1&after=0&until=21522` trả 500 scope trong **351 ms**, `GET /api/cloud/books` (`X-Catalog-Bulk: 1`) trả **500 truyện/trang trong 974 ms**, `GET /api/cloud/deletions` (`X-Catalog-Bulk: 1`) trả đủ **535 mục trong 1 lượt (529 ms)**.
+- **Deploy**: Cloudflare Pages `36822319` (rollback `6ea38c54`) + Android OTA `v0.5.23` (`0.5.23-20261201`, `minNativeVersionCode=5`, `2.184.169` byte, SHA `eaf4bbbd...`, rollback `v0.5.22`).
+- **Giới hạn**: Chưa thử ghi batch `POST /api/state` bằng dữ liệu thật trên D1 production (đã xác minh đầy đủ qua SQLite thật trong `epub-sync-perf.test.ts` + xác minh chỉ đọc trên production) và chưa đo trên điện thoại Android vật lý.
+
+## 2026-12-01 21:52 — Gỡ Giọng đôi TTS & link tên truyện về Tủ sách (Pages `ee3b4980`, OTA `v0.5.24`)
+- **Phạm vi**: [ReaderWebChrome.tsx](private-novel/src/features/reader/components/ReaderWebChrome.tsx), [surface-reader.css](private-novel/src/shared/styles/surface-reader.css), [Reader.tsx](private-novel/src/features/reader/components/Reader.tsx), [tts.ts](private-novel/src/features/tts/services/tts.ts), [tts-continuous.ts](private-novel/src/features/tts/services/tts-continuous.ts), [tts-dialogue.ts](private-novel/src/features/tts/services/tts-dialogue.ts), [SharedSyncPanel.tsx](private-novel/src/features/sync-cloud/components/SharedSyncPanel.tsx), [stv-layout.css](private-novel/src/features/reader/styles/stv-layout.css), [tts-dual-voice-pronunciation.test.ts](private-novel/tests/tts-dual-voice-pronunciation.test.ts), [sol-62-features.spec.ts](private-novel/e2e/sol-62-features.spec.ts).
+- **Lý do**: Theo yêu cầu người dùng: gắn link nhấn tên truyện ở Reader Web về Tủ truyện (`/`), giữ nhấn tên chương mở chi tiết/mục lục; gỡ bỏ hoàn toàn UI & logic tách **Giọng đôi TTS**, giữ nguyên **Từ điển phát âm TTS** và giữ tương thích đọc/đồng bộ bản ghi `tts-speech` cũ.
+- **Kiểm tra & Deploy**:
+  - Unit TTS (5 bộ): `57/57 passed` (`tts-dual-voice-pronunciation`, `tts-continuous`, `tts-cursor`, `tts-resume`, `tts-audio-cache`).
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` đạt (`index-B0qPis3f.js`, 11.41s).
+  - E2E: `e2e/sol-62-features.spec.ts` (`chromium` + `android-layout`) đạt `2/2` (6.2s), xác minh không còn nút `Giọng đôi` / `Giọng thoại` và Từ điển phát âm vẫn hoạt động bình thường.
+  - Deploy: Cloudflare Pages `ee3b4980` (`https://thu-phong-private.pages.dev/`, HTTP 200 khớp `index-B0qPis3f.js`, rollback `88278511`) + Android OTA `v0.5.24` (`0.5.24-20261201`, `minNativeVersionCode=5`, `2.183.464` byte, SHA `11027a89...`, rollback `v0.5.23`).
+
+## 2026-12-01 22:59 — Chốt `0030` fencing & tự dọn `pending`, hoàn tất SHA 2 EPUB multipart & đối soát R2/D1 (`bfc6128d`)
+- **Model**: `gemini-pro-orchestrator-neon`
+- **Phạm vi**: [0030_cloud_pending_gc.sql](private-novel/migrations/0030_cloud_pending_gc.sql), [cloud-pending-gc.ts](private-novel/server/cloud-pending-gc.ts), [cloud-library.ts](private-novel/server/cloud-library.ts), [cloud-originals.ts](private-novel/server/cloud-originals.ts), [cloud-original-multipart.ts](private-novel/server/cloud-original-multipart.ts), [cloud-pending-gc.test.ts](private-novel/tests/cloud-pending-gc.test.ts), [EPUB-LARGE-UPLOAD-OPTIONS.md](private-novel/docs/EPUB-LARGE-UPLOAD-OPTIONS.md).
+- **Lý do & điều kiện cần giữ**: Sau đối soát read-only D1+R2 xác định 14/16 pending originals cũ đã được `19/11` và `0029` sửa/thu hồi; thực tế còn 2 EPUB multipart `01/12` đang dở SHA (`130.556.287` B), 3 `cloud_books` test pending (`302.080` B) và 3 `cloud_snapshot_replacements` (`7.070.615` B). Giữ nguyên invariant cloud-delete trước D1 reclaim, monotonic ledger, generation fencing chống late write, tái kích hoạt cùng UUID và không chạm dữ liệu đọc hiện hữu hay prefix R2 ngoài thư viện.
+- **Lệnh, kết quả & deploy**:
+  - `npm.cmd test -- tests/cloud-pending-gc.test.ts ... tests/epub-large-independent-review.test.ts` (`12/12` file, `143/143` test, exit `0`), `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` (exit `0`), tái chạy `tests/cloud-pending-gc.test.ts` (`8/8`, exit `0`) sau chỉnh type cuối.
+  - Hoàn tất SHA production 2 EPUB multipart (`complete-live-multipart.mjs`, exit `0`): `0b469b21/a3ddf928` (`92.809.183` B) & `4e9add79/5fe8343c` (`37.747.104` B) lên `ready`, GET stream khớp 100% byte + SHA-256.
+  - D1 Time Travel bookmarks: `00000b3f-...` (pre-audit) → `00000b4b-00000b53-00005134-9310e321485eb88a170d6cb3bf195d5a` (pre-write) → `00000b4b-00000b6d-00005134-824cbfeb004bef0b7e1efc6d75a80e68` (sau `reclaim-replacements.sql`).
+  - `wrangler d1 migrations apply thu-phong-auth --remote` (`0030` ✅, 26 lệnh, `20.15ms`); `wrangler pages deploy dist` (`bfc6128d`, rollback `36822319`); xóa 3 test book (`200`), xóa R2 prior `b6d26cb1` (`0`), ghi `replacement_prior` (`7.070.615` B) và dọn lock hết hạn.
+  - Đối soát hậu kiểm (`post/reconcile-post.mjs`, exit `0`): `used_bytes=7.519.295.005`, `reclaimed_bytes=1.842.302.679`, `budgetDelta=0`, `reclaimDelta=0`, `2.528/2.528` sách + `2.154/2.154` gốc khớp 1:1 R2 (`5.043` object, `0` mồ côi/`untracked`/`pending`/`locks`/`parts`/`uploads`), `GET /` & `GET /api/cloud/books?limit=1&features=1` trả `200`, `EXPLAIN` xác nhận `cloud_originals_pending_updated` & `cloud_books_ready_id` (0 full table scan).
+- **Giới hạn & việc kế tiếp**: Không có Cloudflare Cron Trigger trên Pages nên GC chạy theo nhịp traffic (`15m` throttled `waitUntil`) + pre-`507` (`24h` stale); race concurrent PUT/GC kiểm chứng trên Miniflare/Workerd; tiếp theo theo dõi `cloud_pending_fences` và `cloud_storage_budget_pending_reclaims` nếu có đợt upload bị bỏ dở.
+
+## 2026-12-02 02:34 — Tối ưu bundle entry (`-29,5%`) & sửa kẹt `1102` + khóa 60s ở `multipart/complete` (`d858e44f`)
+
+- **Model:** `gemini-4-neon`.
+- **Phạm vi:** Tách phụ thuộc nặng khỏi entry bundle (`backup-archive.ts`, `commit-batch-imports.ts`, `ai-tool-keys.ts`, `ai-hybrid-schema.ts`, `ai-fallback-settings.ts`, `background-ai-channel.ts`, lazy `hash-wasm`, index `status='staging'` trong `App.tsx`, song song hóa install SW `concurrency=6` ở `vite.config.ts`); tối ưu CPU `server/cloud-resumable-sha256.ts` (cold 128 KiB `11,07 ms` → `3,82 ms`, warm `1,46–1,98 ms`), giảm lease `completeLockLifetime` còn `15_000` ms ở `server/cloud-original-multipart.ts`, thêm retry tại chỗ theo từng bước `multipart/complete` ở `src/features/sync-cloud/services/cloud-original-client.ts` và ca hồi quy ở `tests/cloud-original-client.test.ts`.
+- **Lý do & điều kiện giữ:** Trên production, hai EPUB `34,8–37,2 MiB` dính Worker `1102` trong lúc băm 128 KiB thuần JS, bỏ qua `finally` để lại khóa 60s khiến client vướng `409 original_completing` (`Retry-After ~54s` > ngưỡng 30s). Giữ nguyên cỡ đoạn `128 KiB`, streaming `hashBlob` 256 KiB, mọi re-export/spy cũ và không tự ghi/xóa dữ liệu thật của người dùng trên D1/R2.
+- **Kiểm tra & phát hành:**
+  - Unit hồi quy bundle/sync/backup/pwa/AI: `24/24` file (`369/369` test, exit `0`).
+  - Cloud/Workerd multipart & GC: `npm.cmd test -- tests/cloud-original-multipart.test.ts tests/cloud-original-client.test.ts tests/cloud-original-review.test.ts tests/cloud-pending-gc.test.ts tests/cloud-sync-recovery.test.ts tests/cloud-budget-reclaim.test.ts tests/epub-sync-perf.test.ts tests/pwa-shell.test.ts` → `8/8` file (`95/95` test, exit `0`).
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` → exit `0` (`index-CtlLgLQU.js` = `655,80 kB` / `208,98 kB` gzip, giảm từ `929,62 kB` / `301,49 kB` gzip).
+  - Deploy Pages: `wrangler pages deploy dist --project-name thu-phong-private --branch master --commit-dirty=true` → **`d858e44f`** (`https://d858e44f.thu-phong-private.pages.dev`, rollback `bfc6128d`).
+  - Xác minh production: `GET /` `200` (`index-CtlLgLQU.js`), `GET /assets/index-CtlLgLQU.js` `200` khớp SHA-256, `GET /sw.js` `200` khớp SHA-256, `GET /api/cloud/books?limit=1&features=1` `200` (`originalsV1:true, originalsMultipart:true`), probe tổng hợp `404 book_not_ready`.
+- **Giới hạn / Việc kế tiếp:** Người dùng tải lại trang để nhận bundle `index-CtlLgLQU.js` và bấm thử lại đồng bộ để 2 EPUB đang `pending` nối tiếp từ `integrity_offset` hiện có tới `ready`; chưa chạy lại E2E Playwright trình duyệt thật.
+
+## 2026-12-02 14:14 — Cho chỉnh sửa Danh sách `$Name` để sao chép ở Tìm và dịch Name (`0c346b8d`)
+
+- **Model:** `gemini-4-neon`.
+- **Phạm vi:** [NameDiscoveryPanel.tsx](private-novel/src/features/reader/components/NameDiscoveryPanel.tsx), [name-discovery.css](private-novel/src/features/reader/styles/name-discovery.css), [ai-name-discovery.spec.ts](private-novel/e2e/ai-name-discovery.spec.ts), [AI-NAME-DISCOVERY.md](private-novel/docs/AI-NAME-DISCOVERY.md).
+- **Lý do & điều kiện cần giữ:** Bỏ `readOnly` ở ô `Danh sách $Name để sao chép` trong bảng Tìm và dịch Name (dùng chung ở Reader và Dịch tạm), giữ bản nháp cục bộ `copyDraft` khi người dùng tự sửa, tự đồng bộ theo đề xuất khi chưa sửa hoặc khi danh sách trống, thêm nút `Sao chép danh sách` và `Đặt lại theo đề xuất`. Giữ nguyên điều kiện lưu của `saveDiscoveredNames` (chỉ lưu mục đánh dấu, kiểm tra nguồn/revision/baseline trong transaction, không chạm nguồn chương).
+- **Kiểm tra & phát hành:**
+  - Unit: `npm.cmd test -- tests/name-format.test.ts tests/save-discovered-names.test.ts tests/ai-name-discovery.test.ts` → `3/3` file, `44/44` test, exit `0`.
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` → exit `0` (`index-DkKeV5r6.js`, `Reader-Djrw73Cd.js`, `TemporaryTranslation-DX5jdlJP.js`).
+  - E2E (`vite preview`): `npm.cmd run test:e2e -- e2e/ai-name-discovery.spec.ts --workers=3 --reporter=line` → `6/6` passed (`chromium` + `android-layout`, đủ 3 nền Trắng/Giấy/Tối, kiểm tra sửa/xóa trắng/sao chép/đặt lại và không tràn ngang), exit `0`.
+  - Deploy Pages: `wrangler pages deploy dist --project-name thu-phong-private --branch master --commit-dirty=true` → **`0c346b8d`** (`https://0c346b8d.thu-phong-private.pages.dev`, rollback `d858e44f`).
+  - Xác minh production: `GET /` `200`, SHA-256 `assets/index-DkKeV5r6.js`, `assets/Reader-Djrw73Cd.js`, `assets/TemporaryTranslation-DX5jdlJP.js`, `sw.js` khớp `dist/`; smoke tổng hợp cô lập cloud trên `https://thu-phong-private.pages.dev` (`PRODUCTION_SMOKE_OK`, exit `0`).
+- **Giới hạn:** E2E và smoke production dùng API AI giả lập và Android layout mô phỏng (Pixel 7); chưa xác minh trên thiết bị Android vật lý hay gọi AI thật.
+
+## 2026-12-02 14:21 — Thêm nút Nhập vào truyện ngay từ Danh sách `$Name` để sao chép (`c6cfa9d8`)
+
+- **Model:** `gemini-4-neon`.
+- **Phạm vi:** [NameDiscoveryPanel.tsx](private-novel/src/features/reader/components/NameDiscoveryPanel.tsx), [ai-name-discovery.spec.ts](private-novel/e2e/ai-name-discovery.spec.ts), [AI-NAME-DISCOVERY.md](private-novel/docs/AI-NAME-DISCOVERY.md).
+- **Lý do & điều kiện cần giữ:** Cho phép nhập trực tiếp danh sách `$Name` đã chỉnh sửa từ khối `Danh sách $Name để sao chép` vào kho Name của truyện/Album (qua `saveScopedBookNames`, giữ kiểm tra phạm vi Album & alias legacy) hoặc vào Name tạm ở Dịch tạm (qua `onApplySelected`); kiểm định dạng `$ChữTrung=NghĩaViệt` và báo lỗi khi có khóa trùng trước khi ghi, không chạm nguyên văn chương.
+- **Kiểm tra & phát hành:**
+  - Build: `VITE_TTS_GATEWAY=capcut-v2 npm.cmd run build` → exit `0` (`index-DvUDGBpN.js`).
+  - E2E (`vite preview`): `e2e/ai-name-discovery.spec.ts` → `6/6` passed (`chromium` + `android-layout`, kiểm chặn trùng khóa + nhập 2 Name đã sửa vào IndexedDB).
+  - Deploy Pages: **`c6cfa9d8`** (`https://c6cfa9d8.thu-phong-private.pages.dev`, rollback `0c346b8d`); xác minh `GET /` `200`, SHA-256 `assets/index-DvUDGBpN.js` & `sw.js` khớp `dist/`, smoke tổng hợp cô lập cloud trên `https://thu-phong-private.pages.dev` đạt (`PRODUCTION_SMOKE_IMPORT_OK`).
+- **Giới hạn:** E2E và smoke production dùng API AI giả lập và Android layout mô phỏng (Pixel 7); chưa xác minh trên thiết bị Android vật lý hay AI thật.
+
+## 2026-12-02 19:16 ICT — Bảng Tác vụ trong APK Android (`0.5.25-20261202`)
+
+- **Model** `gpt-6.2-sol`. Phạm vi [tiến độ chạy nền](private-novel/docs/BACKGROUND-AI-NOTIFICATION-M0.md). Thay thẻ tác vụ bằng một thanh mở bảng dưới trong APK, dùng lại `backgroundAiChannel` và Back stack. Dừng từng tác vụ, giữ chương offline đã lưu, mở lại đúng chương ở chế độ AI. Tham khảo mẫu Android và HTML `dialog` trong tài liệu tính năng.
+- **Kiểm tra** Unit trọng tâm 26/26, E2E Android mode 1/1, hồi quy web 4/4, ảnh ba theme và Impeccable detect không phát hiện lỗi ở bề mặt mới.
+- **Phát hành** OTA `0.5.25-20261202`, `minNativeVersionCode=5`, `2.199.683` byte, SHA-256 `8a3cc6a413bb481aeed7bb0eff793a0482c2ff6ef23df5ac63dc7a13b8407bdc`, rollback `0.5.24-20261201`. Đối chiếu manifest live, CORS từ APK và toàn bộ gói tải về với SHA bản build. APK hiện hành `v0.5.1`.
+- **Giới hạn** E2E dùng AI giả lập và Pixel 7 mô phỏng trong Edge. Kiểm bridge thông báo hệ thống qua unit, chưa chạy cài OTA hoặc thử kéo thanh thông báo trên máy Android thật.

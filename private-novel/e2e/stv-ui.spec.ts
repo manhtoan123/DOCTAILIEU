@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {openNamePanel,openSpeechPanel,selectReaderTheme} from './_helpers/reader-panels';
 
 test('late saved settings hydration cannot overwrite a newer theme edit',async({page})=>{
   await page.goto('/');
@@ -15,7 +16,7 @@ test('late saved settings hydration cannot overwrite a newer theme edit',async({
   });
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
   await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();
-  await page.getByLabel('Nền',{exact:true}).selectOption('dark');
+  await selectReaderTheme(page,'dark');
   await expect(page.locator('.reader')).toHaveClass(/theme-dark/);
   expect(await page.evaluate(()=>(window as any).readerSettingsWrites)).toBe(0);
   await page.evaluate(()=>{(window as any).releaseReaderSettings();});
@@ -44,8 +45,8 @@ test('settings read failure is surfaced and cannot overwrite unread saved settin
   });
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
   await expect(page.getByRole('status').filter({hasText:'Không tải được cài đặt: Injected settings read failure'})).toBeVisible();
-  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await page.getByLabel('Nền',{exact:true}).selectOption('dark');
-  await page.getByRole('button',{name:'Ẩn Cài đặt hiển thị'}).click();await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();
+  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await selectReaderTheme(page,'dark');
+  await page.getByRole('button',{name:'Ẩn Cài đặt hiển thị'}).click();await openSpeechPanel(page);
   await expect(page.getByRole('button',{name:'Lưu cài đặt',exact:true})).toBeDisabled();
   expect(await page.evaluate(()=>(window as any).readerSettingsWrites)).toBe(0);
   expect(await page.evaluate(async()=>(await(window as any).readSavedReader('reader')).value)).toEqual({theme:'sepia',font:'times'});
@@ -60,7 +61,7 @@ test('settings write failure is surfaced without an unhandled rejection',async({
     db.settings.put=()=>Promise.reject(new Error('Injected settings write failure'));
   });
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();
-  await expect(page.getByLabel('Font',{exact:true})).toHaveValue('times');await page.getByLabel('Nền',{exact:true}).selectOption('dark');
+  await expect(page.getByLabel('Font',{exact:true})).toHaveValue('times');await selectReaderTheme(page,'dark');
   await expect(page.getByRole('status').filter({hasText:'Không lưu được cài đặt: Injected settings write failure'})).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -95,11 +96,11 @@ test('pending settings writes from an old reader cannot overwrite newer edits af
   });
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();
   await expect(page.locator('.prose')).toHaveCSS('max-width','800px');
-  await page.getByLabel('Nền',{exact:true}).selectOption('dark');
+  await selectReaderTheme(page,'dark');
   await expect.poll(()=>page.evaluate(()=>(window as any).readerWriteStarted)).toBe(true);
   await page.getByLabel('Font',{exact:true}).selectOption('times');
   await page.getByRole('link',{name:'← Tủ sách'}).click();await page.getByRole('link',{name:'Mở sách →'}).click();
-  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await page.getByLabel('Nền',{exact:true}).selectOption('light');
+  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await selectReaderTheme(page,'light');
   await page.evaluate(()=>{(window as any).releaseReaderWrite();});
   await expect(page.getByLabel('Font',{exact:true})).toHaveValue('times');
   await expect(page.locator('.reader')).toHaveClass(/theme-light/);
@@ -112,7 +113,7 @@ test('STV controls hide, retain settings and recover from reading-only mode',asy
   await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();
-  await page.getByLabel('Nền',{exact:true}).selectOption('dark');await page.getByLabel('Font',{exact:true}).selectOption('times');
+  await selectReaderTheme(page,'dark');await page.getByLabel('Font',{exact:true}).selectOption('times');
   await expect(page.locator('.reader')).toHaveClass(/theme-dark/);await expect(page.locator('.prose')).toHaveCSS('font-family',/Times New Roman/);
   await page.getByRole('button',{name:'Ẩn Cài đặt hiển thị'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Chỉ đọc',exact:true})).toHaveCount(0);await expect(page.locator('.reader-actions')).toBeVisible();
@@ -125,8 +126,8 @@ test('STV controls hide, retain settings and recover from reading-only mode',asy
 
 test('Name panel keeps hidden draft; Convert and word editing are enabled by default',async({page})=>{
   await page.goto('/');await page.getByRole('button',{name:'Thêm truyện',exact:true}).click();await page.getByLabel('Tên truyện').fill('Tên riêng');await page.getByText('Dán nội dung truyện',{exact:true}).click();await page.getByLabel('Hoặc dán nội dung').fill('Chương 1: Thử Name\n张三来了。\nChương 2: Tiếp\n张三回家。');await page.getByRole('button',{name:'Nhập truyện'}).click();
-  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await page.getByRole('button',{name:'✎ Name',exact:true}).click();await page.getByLabel('Nội dung Name List').fill('张三=Trương Tam');await page.getByRole('button',{name:'Ẩn Name riêng của truyện'}).click();
-  await page.getByRole('button',{name:'Cài đặt đọc truyện'}).click();await page.getByRole('button',{name:'✎ Name',exact:true}).click();await expect(page.getByLabel('Nội dung Name List')).toHaveValue('张三=Trương Tam');await page.getByRole('button',{name:'Lưu nhiều dòng',exact:true}).click();await page.getByRole('button',{name:'Ẩn Name riêng của truyện'}).click();
+  await openNamePanel(page);await page.getByLabel('Nội dung Name List').fill('张三=Trương Tam');await page.getByRole('button',{name:'Ẩn Name riêng của truyện'}).click();
+  await openNamePanel(page);await expect(page.getByLabel('Nội dung Name List')).toHaveValue('张三=Trương Tam');await page.getByRole('button',{name:'Lưu nhiều dòng',exact:true}).click();await page.getByRole('button',{name:'Ẩn Name riêng của truyện'}).click();
   await page.getByRole('button',{name:'Convert',exact:true}).click();
   await expect(page.locator('.prose')).toContainText('Trương Tam');await expect(page.locator('.word-token').filter({hasText:'Trương Tam'})).toHaveCount(1);
   await expect(page.getByRole('button',{name:'Convert',exact:true})).toHaveCount(1);await expect(page.getByRole('button',{name:'Convert',exact:true})).toHaveAttribute('aria-pressed','true');await expect(page.getByRole('button',{name:/Sửa từ:/})).toHaveCount(0);
@@ -138,7 +139,7 @@ test('Name panel keeps hidden draft; Convert and word editing are enabled by def
 
 test('speech panel discloses remote text and reports missing audio gateway',async({page})=>{
   await page.route('https://ottsy.weilbyte.dev/api/generation',route=>route.fulfill({contentType:'text/html',body:'<html>Gateway unavailable</html>'}));
-  await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();
+  await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await openSpeechPanel(page);
   await expect(page.getByLabel('Đồng ý gửi câu đang đọc đến gateway TTS')).toHaveCount(0);await expect(page.getByRole('button',{name:'▶ Nghe TikTok',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'▶ Nghe TikTok',exact:true}).click();
   await expect(page.getByRole('status').filter({hasText:'Gateway chưa trả JSON âm thanh'})).toBeVisible();

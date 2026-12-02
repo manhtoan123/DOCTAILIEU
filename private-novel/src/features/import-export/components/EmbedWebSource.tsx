@@ -14,7 +14,7 @@ import {
   saveBookSource,
 } from '../services/web-story-source';
 
-const MAX_CHAPTERS_PER_BATCH=50;
+const MAX_AUTO_CHAPTERS_PER_BATCH=100;
 
 export function EmbedWebSource({bookId}:{bookId:string}){
   const saved=useLiveQuery(()=>readBookSource(bookId),[bookId]);
@@ -26,6 +26,7 @@ export function EmbedWebSource({bookId}:{bookId:string}){
   const [candidates,setCandidates]=useState<RemoteTocChapter[]>([]);
   const [selectedUrls,setSelectedUrls]=useState<string[]>([]);
   const [pendingTotal,setPendingTotal]=useState(0);
+  const [remoteTotal,setRemoteTotal]=useState(0);
   const abortRef=useRef<AbortController|undefined>(undefined);
   const alive=useRef(true);
 
@@ -80,7 +81,7 @@ export function EmbedWebSource({bookId}:{bookId:string}){
   }
 
   async function downloadAndAppend(chaptersToFetch:readonly RemoteTocChapter[],sourceUrl:string,totalRemoteCount:number,remainingAfterBatch:number,signal:AbortSignal){
-    const slice=chaptersToFetch.slice(0,MAX_CHAPTERS_PER_BATCH);
+    const slice=chaptersToFetch;
     const downloaded:Array<{title:string;text:string}>=new Array(slice.length);
     let completed=0;
     let cursor=0;
@@ -173,22 +174,25 @@ export function EmbedWebSource({bookId}:{bookId:string}){
       }
 
       if(match.mode==='matched'){
-        const remaining=Math.max(0,match.newChapters.length-MAX_CHAPTERS_PER_BATCH);
+        const batch=match.newChapters.slice(0,MAX_AUTO_CHAPTERS_PER_BATCH);
+        const remaining=Math.max(0,match.newChapters.length-batch.length);
         setStatus(
           remaining>0
-            ?`Tìm thấy ${match.newChapters.length} chương mới. Đang tải ${MAX_CHAPTERS_PER_BATCH} chương đầu tiên…`
+            ?`Tìm thấy ${match.newChapters.length} chương mới. Đang tải ${batch.length} chương đầu tiên…`
             :`Tìm thấy ${match.newChapters.length} chương mới. Đang tải…`,
         );
-        await downloadAndAppend(match.newChapters,normalizedUrl,toc.chapters.length,remaining,controller.signal);
+        await downloadAndAppend(batch,normalizedUrl,toc.chapters.length,remaining,controller.signal);
         return;
       }
 
       // Count-fallback: local titles differ from source titles (e.g. Vietnamese vs Chinese), ask user confirmation.
-      const proposed=match.newChapters.slice(0,MAX_CHAPTERS_PER_BATCH);
+      const proposed=match.newChapters;
+      const tailTitle=before.at(-1)?.displayTitle||before.at(-1)?.title||'';
       setCandidates(proposed);
       setSelectedUrls(proposed.map(c=>c.url));
       setPendingTotal(match.newChapters.length);
-      setStatus(`Không khớp tên chương cuối do khác ngôn ngữ; phát hiện ${match.newChapters.length} chương phía sau mốc hiện tại (${before.length}/${toc.chapters.length}). Hãy xem và xác nhận các chương muốn tải.`);
+      setRemoteTotal(toc.chapters.length);
+      setStatus(`Không khớp tên chương cuối (${tailTitle || `#${before.length}`}); phát hiện ${match.newChapters.length} chương phía sau mốc hiện tại (${before.length}/${toc.chapters.length}). Hãy xem và xác nhận các chương muốn tải.`);
     }catch(cause){
       if(alive.current){
         if(cause instanceof DOMException&&cause.name==='AbortError'){
@@ -214,9 +218,8 @@ export function EmbedWebSource({bookId}:{bookId:string}){
     setBusy(true);
     setError('');
     try{
-      const totalRemote=(saved?.lastRemoteCount??0)||pendingTotal;
-      const remaining=Math.max(0,pendingTotal-chosen.length);
-      await downloadAndAppend(chosen,normalizedUrl,totalRemote,remaining,controller.signal);
+      const totalRemote=remoteTotal||(saved?.lastRemoteCount??0)||pendingTotal;
+      await downloadAndAppend(chosen,normalizedUrl,totalRemote,0,controller.signal);
     }catch(cause){
       if(alive.current){
         if(cause instanceof DOMException&&cause.name==='AbortError')setStatus('Đã hủy tải chương mới.');

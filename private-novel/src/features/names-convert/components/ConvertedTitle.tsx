@@ -3,7 +3,7 @@ import {useContext,useEffect,useState} from 'react';
 import {EffectiveNamesContext} from './EffectiveNamesContext';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db} from '../../../core/db';
-import {convert,convertLocal} from '../services/language-client';
+import {convert,convertTitleLocal} from '../services/language-client';
 import {useConvertBackend} from '../services/convert-server-client';
 import {CONVERT_NAMES_KEY} from '../services/convert-names';
 import {readCachedConvertedTitle,runDeduplicatedTitleConvert,writeCachedConvertedTitle} from '../services/converted-title-cache';
@@ -79,7 +79,7 @@ function ConvertibleTitle({text,bookId,displayTitle,onReady,render=true,showOrig
     const dedupeKey=`${backend}\0${bookId}\0${text}\0${signature}`;
     void runDeduplicatedTitleConvert(dedupeKey,async()=>{
       const tokens=backend==='local'
-        ?await convertLocal(text,context.names,{capitalize:true,standardizePunctuation:true})
+        ?await convertTitleLocal(text,context.names,{capitalize:true,standardizePunctuation:true})
         :await convert(text,context.names,{capitalize:true,standardizePunctuation:true});
       return tokens.map(token=>token.targetText).join('').trim()||text;
     },backend==='server').then(value=>{

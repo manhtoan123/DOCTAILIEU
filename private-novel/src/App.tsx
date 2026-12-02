@@ -1,7 +1,10 @@
 import {isAndroidApp,syncOrigin} from './core/runtime-origin';
+import {BACK_PRIORITY,useBackHandler} from './core/back-stack';
+import {AppShellLayout,type AppShellCloudBadge} from './shared/surface/AppShellLayout';
+import {useSurface} from './shared/surface/SurfaceContext';
+import {SettingsNav,normalizeSettingsGroup,settingsGroupLabel} from './features/settings/components/SettingsNav';
 import {checkAndroidAppUpdate,confirmAndroidBundleReady,type AppUpdateCheckResult} from './core/app-updater';
-import {AppUpdatePanel} from './features/app-update/components/AppUpdatePanel';import {Stv17ExtensionPanel} from './features/app-update/components/Stv17ExtensionPanel';import {AndroidPullToRefresh} from './features/app-update/components/AndroidPullToRefresh';import {BackgroundActivityBanner} from './features/ai/components/BackgroundActivityBanner';import {backgroundAiManager} from './features/ai/services/background-ai-manager';
-import TemporaryTranslation from './features/names-convert/components/TemporaryTranslation';
+import {AndroidPullToRefresh} from './features/app-update/components/AndroidPullToRefresh';import {BackgroundActivityBanner} from './features/ai/components/BackgroundActivityBanner';import {backgroundAiChannel} from './features/ai/services/background-ai-channel';
 import {isStv17NamePack,type NamePack} from './features/names-convert/services/name-packs';
 import {notifyStv17ExcludesChanged,notifyStv17PackChanged,subscribeStv17Incoming} from './features/names-convert/services/stv17-bridge';
 import type {Stv17ExcludesStore} from './features/names-convert/services/stv17-excludes';
@@ -11,10 +14,11 @@ import {readEffectiveNamesByBook} from './features/names-convert/services/scoped
 import {bookIdForNumber,ensureBookNumber} from './features/reader/services/numeric-reader-route';
 import {chapterIdForNumber} from './features/reader/services/chapter-route-number';
 import {useSharedImage} from './shared/components/SharedImage';
-import CoverImage from './shared/components/SharedImage';
 import {AlbumShelf} from './features/library/components/AlbumShelf';
 import {LibraryBookCard} from './features/library/components/LibraryBookCard';
 import {LibrarySearchSort} from './features/library/components/LibrarySearchSort';
+import {RecentReadsShelf} from './features/library/components/RecentReadsShelf';
+import {buildRecentReadItems,readRecentDismissed,saveRecentDismissed} from './features/library/services/recent-reads';
 import {BOOK_SORT_KEY,BOOK_SORT_OPTIONS,readStoredSort,saveStoredSort,sortLibraryBooks,type BookSortOption} from './features/library/services/library-sort';
 import {setLibraryBackground} from './features/sync-cloud/services/shared-images';
 import {defaults,type ReaderSettings} from './core/domain';
@@ -23,46 +27,53 @@ import {UiThemePicker} from './shared/components/UiThemePicker';
 import {setDefaultReaderMode,setReaderTheme} from './features/reader/services/reader-theme';
 import {startSharedStateSync,syncBookSharedState,syncSharedState} from './features/sync-cloud/services/shared-state-sync';
 import type {SharedRecord} from './features/sync-cloud/services/shared-state-schema';
-import SharedSyncPanel from './features/sync-cloud/components/SharedSyncPanel';
 import {ConvertedTitle,type TitlePresentation} from './features/names-convert/components/ConvertedTitle';
-import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {Suspense,lazy,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db,deleteBook} from './core/db';
 import {removeBookWithLocalData} from './features/library/services/book-removal';
-import {uid,type Book,type NameEntry} from './core/domain';
+import {uid} from './core/domain';
 import {CONVERT_NAMES_KEY} from './features/names-convert/services/convert-names';
-import {setLanguageStatus} from './features/names-convert/services/language-client';
+import {setLanguageStatus,warmupLanguageWorker} from './features/names-convert/services/language-client';
 import {convertBackend,useConvertBackend} from './features/names-convert/services/convert-server-client';
-import ImportDialog from './features/import-export/components/ImportDialog';
-import DictionaryPanel from './features/names-convert/components/DictionaryPanel';
-import {AiSettingsWorkspace} from './features/ai/components/AiSettingsWorkspace';
-import {AiLogPage} from './features/ai/components/AiLogPage';
 import {initializeAiLogOutbox} from './features/ai/services/ai-log-client';
-
-import BookNamesSettings from './features/names-convert/components/BookNamesSettings';
 import {startPromptSync} from './features/ai/prompt/prompt-sync';
-import {LibraryManagement} from './features/library/components/LibraryManagement';
 import {createAlbum} from './features/library/services/album-registry';
 import {albumLinks} from './features/library/services/album-links';
 import {AlbumLinksEditor,AlbumProfileImage,AlbumSourceLinks} from './features/library/components/AlbumLinks';
 import {readStoredAlbumRegistry} from './features/library/services/album-registry';
-import BackupPanel from './features/import-export/components/BackupPanel';
-import Reader from './features/reader/components/Reader';
-import {StoryDetail} from './features/library/components/StoryDetail';
-import CloudPanel from './features/sync-cloud/components/CloudPanel';
 import {CloudRequestError,type CloudSyncIssue} from './features/sync-cloud/services/cloud-sync-status';
 import {syncLocalBooksReport,readCachedCloudCatalog,refreshCloudCatalog,clearCachedCloudCatalog,listDeletedCloudBooks,downloadCloudBook,type CloudBook} from './features/sync-cloud/services/cloud-client';
 import {createCloudSnapshotWithMetadata,contentHash} from './features/sync-cloud/services/cloud-snapshot';
 import {download} from './features/import-export/services/backup';
 import {initializeCloudDevice,connectCloudDeviceFromLocation} from './features/sync-cloud/services/cloud-device';
 import {errorText} from './shared/components/common';
-import {hasChinese} from './features/library/services/title-resolver';
 import {matchesLibraryBook,normalizeLibrarySearch} from './features/library/services/library-search';
+import {buildTitleSignatures} from './features/library/services/title-signature';
 import {useChapterSearch} from './features/library/components/useChapterSearch';
 import {albumContains,buildAlbumTree,type AlbumNode} from './features/library/services/album-tree';
+import {resolveInitialRoomState,saveActiveRoom,saveDarkRoomAlbum} from './features/library/services/active-room';
 import {parseReaderRoute,readerRoutePath,type ReaderRoute} from './features/reader/services/reader-route';
+
+const Reader=lazy(()=>import('./features/reader/components/Reader'));
+const StoryDetail=lazy(()=>import('./features/library/components/StoryDetail').then(m=>({default:m.StoryDetail})));
+const TemporaryTranslation=lazy(()=>import('./features/names-convert/components/TemporaryTranslation'));
+const ImportDialog=lazy(()=>import('./features/import-export/components/ImportDialog'));
+const LibraryManagement=lazy(()=>import('./features/library/components/LibraryManagement').then(m=>({default:m.LibraryManagement})));
+const BookNamesSettings=lazy(()=>import('./features/names-convert/components/BookNamesSettings'));
+const SharedSyncPanel=lazy(()=>import('./features/sync-cloud/components/SharedSyncPanel'));
+const DictionaryPanel=lazy(()=>import('./features/names-convert/components/DictionaryPanel'));
+const AiSettingsWorkspace=lazy(()=>import('./features/ai/components/AiSettingsWorkspace').then(m=>({default:m.AiSettingsWorkspace})));
+const AiLogPage=lazy(()=>import('./features/ai/components/AiLogPage').then(m=>({default:m.AiLogPage})));
+const BackupPanel=lazy(()=>import('./features/import-export/components/BackupPanel'));
+const CloudPanel=lazy(()=>import('./features/sync-cloud/components/CloudPanel'));
+const AppUpdatePanel=lazy(()=>import('./features/app-update/components/AppUpdatePanel').then(m=>({default:m.AppUpdatePanel})));
+const Stv17ExtensionPanel=lazy(()=>import('./features/app-update/components/Stv17ExtensionPanel').then(m=>({default:m.Stv17ExtensionPanel})));
 const sample=`Chương 1: Một chỗ ngồi bên cửa sổ\n\nBuổi sáng, nắng ghé qua khung cửa gỗ. Trên bàn có một cuốn sách chưa đọc hết và tách trà vừa pha.\n\nBạn mở trang sách, chỉnh cỡ chữ vừa mắt, rồi để câu chuyện dẫn mình đi. Không có thông báo, không có vội vàng. Chỉ có những trang chữ và một chút thời gian dành riêng cho mình.\n\nChương 2: Lối mòn trong vườn\n\nSau cơn mưa, khu vườn trở nên yên tĩnh. Tiếng lá xào xạc như một lời nhắc: đôi khi điều cần làm chỉ là chậm lại.\n\nBạn có thể thử nút Nghe truyện, đổi nền Sepia, hoặc quay về tủ sách để nhập TXT của mình.\n\nChương 3: Trang sách tiếp theo\n\nThư phòng ghi nhớ nơi bạn dừng lại. Khi trở về, câu chuyện vẫn chờ ở đó.\n\nĐây là văn bản mẫu tự viết để kiểm tra trình đọc và giọng nói.\n`;
 export default function App(){
+  const {surface,override,setOverride}=useSurface();
+  const surfaceRef=useRef(surface);
+  surfaceRef.current=surface;
   const appearance=useLiveQuery(()=>db.settings.get('reader'),[],null);const libraryBackground=useSharedImage((appearance?.value as ReaderSettings|undefined)?.libraryBackground);
   const [initialUiTheme]=useState(cachedUiTheme),[themeSaving,setThemeSaving]=useState(false);
   const uiTheme=appearance===null?initialUiTheme:normalizeUiTheme((appearance?.value as ReaderSettings|undefined)?.theme??defaults.theme);
@@ -71,9 +82,10 @@ export default function App(){
   useEffect(()=>startPromptSync(),[]);
   useEffect(()=>{initializeAiLogOutbox();},[]);
   useEffect(()=>{
-    if(isAndroidApp||window.matchMedia?.('(display-mode: standalone)').matches){
-      void navigator.storage?.persist?.().catch(()=>{});
-    }
+    void navigator.storage?.persist?.().catch(()=>{});
+    void db.settings.get('ai-durable-migrated:v1')
+      .then(done=>done?undefined:import('./features/ai/services/ai-reading-cache').then(m=>m.migrateLegacyAiReadingCacheOnce()))
+      .catch(()=>{});
   },[]);
   useEffect(()=>{
     const vv=window.visualViewport;
@@ -86,9 +98,11 @@ export default function App(){
     vv.addEventListener('resize',syncIme);
     return()=>{vv.removeEventListener('resize',syncIme);delete document.documentElement.dataset.imeOpen;};
   },[]);
-  const books=useLiveQuery(()=>db.books.where('status').equals('ready').reverse().sortBy('updatedAt'),[]);const staged=useLiveQuery(async()=>(await db.books.toArray()).filter(book=>book.status==='staging'),[]);
+  const books=useLiveQuery(()=>db.books.where('status').equals('ready').reverse().sortBy('updatedAt'),[]);const staged=useLiveQuery(()=>db.books.where('status').equals('staging').toArray(),[]);
   const[tab,setTab]=useState<'library'|'appearance'|'dictionary'|'names'|'prompts'|'ai'|'ai-log'|'sync'|'backup'|'cloud'|'about'>('library');const[active,setActive]=useState('');const[importing,setImporting]=useState(false);const[search,setSearch]=useState('');const[toast,setToast]=useState('');const[languageStatus,setStatus]=useState('');
-  const [route,setRoute]=useState<ReaderRoute>(()=>parseReaderRoute(location.pathname,location.search));const routeRef=useRef(route);const routeGeneration=useRef(0);const appliedRoute=useRef<ReaderRoute|null>(null);const [readerNavigation,setReaderNavigation]=useState(0);
+  const [initialRoom]=useState(()=>resolveInitialRoomState(location.pathname,location.search));
+  const [route,setRoute]=useState<ReaderRoute>(initialRoom.route);const routeRef=useRef(route);const routeGeneration=useRef(0);const appliedRoute=useRef<ReaderRoute|null>(null);const handledNonReaderRoute=useRef<ReaderRoute|null>(null);const [readerNavigation,setReaderNavigation]=useState(0);
+  const [settingsMenu,setSettingsMenu]=useState<boolean>(()=>surface==='app'&&location.pathname.replace(/\/+$/,'')==='/settings');
   const readingRoute=route.kind==='read'||route.kind==='numeric-read';
   const backend=useConvertBackend();
   useEffect(()=>startSharedStateSync(()=>convertBackend()==='local'&&!['read','numeric-read'].includes(routeRef.current.kind)),[]);
@@ -108,8 +122,9 @@ export default function App(){
     const unsub=subscribeStv17Incoming({onSyncPullNeeded:()=>{void syncSharedState().catch(()=>{});}});
     return()=>{window.removeEventListener('shared-state-applied',onApplied);unsub();};
   },[]);
-  const navigate=useCallback((next:ReaderRoute)=>{routeRef.current=next;routeGeneration.current++;history.pushState(null,'',readerRoutePath(next));setRoute(next);if(next.kind==='read'||next.kind==='numeric-read')setOpening(true);},[]);
-  useEffect(()=>{const pop=()=>{const next=parseReaderRoute(location.pathname,location.search);routeRef.current=next;routeGeneration.current++;setRoute(next);setOpening(next.kind==='read'||next.kind==='numeric-read');};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
+  const navigate=useCallback((next:ReaderRoute)=>{routeRef.current=next;routeGeneration.current++;history.pushState(null,'',readerRoutePath(next));setRoute(next);setSettingsMenu(false);if(next.kind==='read'||next.kind==='numeric-read')setOpening(true);},[]);
+  useEffect(()=>{const pop=()=>{const next=parseReaderRoute(location.pathname,location.search);routeRef.current=next;routeGeneration.current++;setRoute(next);setSettingsMenu(surfaceRef.current==='app'&&next.kind==='settings'&&location.pathname.replace(/\/+$/,'')==='/settings');setOpening(next.kind==='read'||next.kind==='numeric-read');};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
+  useEffect(()=>{if(surface==='web'&&settingsMenu)setSettingsMenu(false);},[surface,settingsMenu]);
   const [cloudStatus,setCloudStatus]=useState('');
   const [batchProgress,setBatchProgress]=useState<{processed:number;total:number}>();
   const [originalProgress,setOriginalProgress]=useState<{confirmedBytes:number;totalBytes:number}>();
@@ -118,18 +133,25 @@ export default function App(){
   const [manualSyncPhase,setManualSyncPhase]=useState<'queued'|'running'>();
   const [syncIssues,setSyncIssues]=useState<CloudSyncIssue[]>([]);
   const syncIssueState=useRef(new Map<string,{issue:CloudSyncIssue;retryAt:number}>());
-  const [selectedAlbum,setSelectedAlbum]=useState<string|null>(()=>location.pathname==='/phong-toi'?new URLSearchParams(location.search).get('album'):null);
-  const [darkRoom,setDarkRoom]=useState(()=>parseReaderRoute(location.pathname,location.search).kind==='library'&&location.pathname==='/phong-toi');
+  const [selectedAlbum,setSelectedAlbum]=useState<string|null>(initialRoom.selectedAlbum);
+  const [darkRoom,setDarkRoom]=useState(initialRoom.darkRoom);
   const roomRef=useRef(darkRoom);
   const libraryDestination:ReaderRoute=darkRoom?{kind:'library',room:'dark',...(selectedAlbum?{album:selectedAlbum}:{})}:{kind:'library'};
   useEffect(()=>{
+    if(initialRoom.redirected)history.replaceState(null,'',readerRoutePath(initialRoom.route));
+  },[initialRoom]);
+  useEffect(()=>{
     if(route.kind!=='library')return;
     const next=route.room==='dark';
-    setSelectedAlbum(next?route.album??null:null);roomRef.current=next;
+    const nextAlbum=next?route.album??null:null;
+    setSelectedAlbum(nextAlbum);roomRef.current=next;
     setDarkRoom(next);
+    saveActiveRoom(next?'dark':'main');
+    saveDarkRoomAlbum(nextAlbum);
   },[route]);
-  const [libraryView,setLibraryView]=useState<'grid'|'list'|'compact'>(()=>{try{const value=localStorage.getItem('library-view');return value==='list'||value==='compact'?value:'grid';}catch{return 'grid';}});
-  useEffect(()=>{try{localStorage.setItem('library-view',libraryView);}catch{}},[libraryView]);
+  const [libraryView,setLibraryView]=useState<'grid'|'list'|'compact'>(()=>{try{const value=localStorage.getItem('library-view');if(value==='grid'||value==='list'||value==='compact')return value;}catch{}return surface==='app'?'list':'grid';});
+  const changeLibraryView=(next:'grid'|'list'|'compact')=>{setLibraryView(next);try{localStorage.setItem('library-view',next);}catch{}};
+  useEffect(()=>{try{const value=localStorage.getItem('library-view');if(value==='grid'||value==='list'||value==='compact')return;}catch{}setLibraryView(surface==='app'?'list':'grid');},[surface]);
   const [bookSort,setBookSort]=useState<BookSortOption>(()=>readStoredSort(BOOK_SORT_KEY,BOOK_SORT_OPTIONS,'default'));
   const changeBookSort=(next:BookSortOption)=>{setBookSort(next);saveStoredSort(BOOK_SORT_KEY,next);};
   const [titleIndex,setTitleIndex]=useState<Record<string,TitlePresentation>>({});
@@ -337,6 +359,11 @@ export default function App(){
   const ownedChapterChanged=useCallback((chapterId:string,number?:number)=>chapterChanged(readerOwnerGeneration,active,chapterId,number),[chapterChanged,readerOwnerGeneration,active]);
   useEffect(()=>{if(active)return;const frame=requestAnimationFrame(()=>window.scrollTo({top:detail?0:libraryScroll.current,behavior:'instant'}));return()=>cancelAnimationFrame(frame);},[active,detail]);
   useEffect(()=>{setLanguageStatus(setStatus);},[]);
+  useEffect(()=>{
+    if(backend!=='local')return;
+    const timer=setTimeout(()=>warmupLanguageWorker(),600);
+    return()=>clearTimeout(timer);
+  },[backend]);
   useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),9000);return()=>clearTimeout(timer);},[toast]);
   const demoOpening=useRef(false);
   async function demo(){
@@ -360,8 +387,8 @@ export default function App(){
     return {ids,purge:new Set([...ids].filter(id=>!protectedIds.has(id)))};
   }),[]);
   const deletedOnCloud=cloudDeletions?.purge;
-  const localIds=new Set(books?.map(book=>book.id));
-  const shelf=[...(books||[]),...cloudBooks.filter(book=>!localIds.has(book.id)&&!cloudDeletions?.ids.has(book.id)).map(book=>({...book,author:book.author??'',createdAt:book.updatedAt,status:'ready' as const,chapterCount:0,charCount:0}))];
+  const localIds=useMemo(()=>new Set(books?.map(book=>book.id)),[books]);
+  const shelf=useMemo(()=>[...(books||[]),...cloudBooks.filter(book=>!localIds.has(book.id)&&!cloudDeletions?.ids.has(book.id)).map(book=>({...book,author:book.author??'',createdAt:book.updatedAt,status:'ready' as const,chapterCount:0,charCount:0}))],[books,cloudBooks,localIds,cloudDeletions]);
   const readerAlbum=active?shelf.find(book=>book.id===active)?.album:undefined;
   const readerDestination:ReaderRoute=readerAlbum?{kind:'library',room:'dark',album:readerAlbum}
     :detail?{kind:'book',bookId:active}:libraryDestination;
@@ -387,27 +414,34 @@ export default function App(){
   const albumProgress=progressBundle?.rows;
   const readingMap=useMemo(()=>new Map((albumProgress??[]).filter(p=>p.reading).map(p=>[p.bookId,p])),[albumProgress]);
   const readingChapterMeta=progressBundle?.chapters;
-  const shelfTitles:Record<string,string>={};
-  for(const book of shelf){const entry=titleIndex[book.id],signature=titleContext?JSON.stringify({names:titleContext.namesByBook.get(book.id)||[],global:titleContext.global,dictionaries:titleContext.dictionaries}):'';shelfTitles[book.id]=book.displayTitle||(entry?.text===book.title&&(entry.signature===signature||entry.signature.includes('"server"'))?entry.value:book.title);}
-  const albums=[...new Set([...shelf.map(book=>book.album).filter((album):album is string=>!!album),...(albumRegistry?.albums.map(album=>album.name)??[])])].sort((a,b)=>a.localeCompare(b,'vi'));
-  const albumTree=buildAlbumTree(albums,shelf.map(book=>({
+  const titleSignatures=useMemo(()=>buildTitleSignatures(titleContext),[titleContext]);
+  const {shelfTitles,convertedTitles}=useMemo(()=>{
+    const titles:Record<string,string>={};
+    const converted:Record<string,string>={};
+    for(const book of shelf){
+      const entry=titleIndex[book.id],signature=titleSignatures?titleSignatures.forBook(book.id):'';
+      const resolved=book.displayTitle||(entry?.text===book.title&&(entry.signature===signature||entry.signature.includes('"server"'))?entry.value:'');
+      converted[book.id]=resolved;
+      titles[book.id]=resolved||book.title;
+    }
+    return {shelfTitles:titles,convertedTitles:converted};
+  },[shelf,titleIndex,titleSignatures]);
+  const albums=useMemo(()=>[...new Set([...shelf.map(book=>book.album).filter((album):album is string=>!!album),...(albumRegistry?.albums.map(album=>album.name)??[])])].sort((a,b)=>a.localeCompare(b,'vi')),[shelf,albumRegistry]);
+  const albumTree=useMemo(()=>buildAlbumTree(albums,shelf.map(book=>({
     album:book.album,
     format:'format' in book?book.format:localIds.has(book.id)?('epub' in book&&book.epub?'epub':'txt'):null,
-  })));
+  }))),[albums,shelf,localIds]);
   const currentAlbum=selectedAlbum?albumTree.nodes.get(selectedAlbum):undefined;
   const childAlbums=selectedAlbum?currentAlbum?.children||[]:albumTree.roots;
   const albumTrail:AlbumNode[]=[];
   for(let node=currentAlbum;node;node=node.parent?albumTree.nodes.get(node.parent):undefined)albumTrail.unshift(node);
-  const directBooks=selectedAlbum?shelf.filter(b=>b.album===selectedAlbum):darkRoom?[]:shelf.filter(b=>!b.album);
-  const currentBooks=search.trim()?(selectedAlbum?shelf.filter(book=>albumContains(selectedAlbum,book.album)):darkRoom?shelf.filter(book=>!!book.album):directBooks):directBooks;
+  const directBooks=useMemo(()=>selectedAlbum?shelf.filter(b=>b.album===selectedAlbum):darkRoom?[]:shelf.filter(b=>!b.album),[shelf,selectedAlbum,darkRoom]);
+  const currentBooks=useMemo(()=>search.trim()?(selectedAlbum?shelf.filter(book=>albumContains(selectedAlbum,book.album)):darkRoom?shelf.filter(book=>!!book.album):directBooks):directBooks,[search,selectedAlbum,darkRoom,shelf,directBooks]);
   const searchChapters=!readingRoute&&tab==='library'&&!detail&&(!darkRoom||!!selectedAlbum);
-  const chapterSearch=useChapterSearch(searchChapters?currentBooks.filter(book=>localIds.has(book.id)).map(book=>book.id):[],searchChapters?search:'',titleContext?.namesByBook,JSON.stringify(titleContext?{names:[...titleContext.namesByBook],global:titleContext.global,dictionaries:titleContext.dictionaries}:null));
+  const searchBookIds=useMemo(()=>searchChapters?currentBooks.filter(book=>localIds.has(book.id)).map(book=>book.id):[],[searchChapters,currentBooks,localIds]);
+  const chapterSearch=useChapterSearch(searchBookIds,searchChapters?search:'',titleContext?.namesByBook,titleSignatures?.chapterSearchSignature??'null');
   const searchNeedle=normalizeLibrarySearch(search);
-  const filtered=sortLibraryBooks(currentBooks.filter(b=>{
-    const entry=titleIndex[b.id],signature=titleContext?JSON.stringify({names:titleContext.namesByBook.get(b.id)||[],global:titleContext.global,dictionaries:titleContext.dictionaries}):'';
-    const converted=b.displayTitle||(entry?.text===b.title&&(entry.signature===signature||entry.signature.includes('"server"'))?entry.value:'');
-    return matchesLibraryBook([b.title,converted],b.author,b.album,searchNeedle)||Boolean(chapterSearch.matches[b.id]);
-  }),bookSort,readingMap,b=>shelfTitles[b.id]||b.displayTitle||b.title);
+  const filtered=useMemo(()=>sortLibraryBooks(currentBooks.filter(b=>matchesLibraryBook([b.title,convertedTitles[b.id]||''],b.author,b.album,searchNeedle)||Boolean(chapterSearch.matches[b.id])),bookSort,readingMap,b=>shelfTitles[b.id]||b.displayTitle||b.title),[currentBooks,convertedTitles,searchNeedle,chapterSearch.matches,bookSort,readingMap,shelfTitles]);
   const emptyView=darkRoom&&!selectedAlbum?!childAlbums.length:!filtered.length;
   const catalogLoading=books===undefined||(!cloudLoaded&&!catalogCached&&!cloudError);
   const catalogCurrent=cloudLoaded&&!cloudError&&!catalogRefreshing;
@@ -423,12 +457,22 @@ export default function App(){
   }
   useEffect(()=>{
     if(routeRef.current!==route)return;
-    const generation=++routeGeneration.current;let alive=true;
     if(route.kind==='library'||route.kind==='settings'||route.kind==='translate'){
-      setOpening(false);setActive('');setDetail('');setTab(route.kind==='settings'?route.group:'library');
-      if(route.kind==='settings')setLastSetting(route.group);
+      if(handledNonReaderRoute.current===route)return;
+      handledNonReaderRoute.current=route;
+      routeGeneration.current++;
+      setOpening(false);setActive('');setDetail('');
+      if(route.kind==='settings'){
+        const group=normalizeSettingsGroup(route.group);
+        setTab(group);
+        setLastSetting(group);
+      }else{
+        setTab('library');
+      }
       return;
     }
+    handledNonReaderRoute.current=null;
+    const generation=++routeGeneration.current;let alive=true;
     setOpening(true);
     void (async()=>{
       if(route.kind==='numeric-read'){
@@ -492,73 +536,156 @@ export default function App(){
   function toggleLibrarySelection(){clearSelection();setLibrarySelecting(value=>!value);}
   const toggleSelected=(kind:'book'|'album',id:string)=>{const set=kind==='book'?setSelectedBooks:setSelectedAlbums;set(old=>old.includes(id)?old.filter(value=>value!==id):[...old,id]);};
   const selectedCount=selectedBooks.length+selectedAlbums.length;
+  const openSettingsMenu=useCallback(()=>{
+    const next:ReaderRoute={kind:'settings',group:normalizeSettingsGroup(lastSetting)};
+    routeRef.current=next;
+    routeGeneration.current++;
+    history.pushState(null,'','/settings');
+    setRoute(next);
+    setSettingsMenu(true);
+  },[lastSetting]);
+  const temporaryRoute=route.kind==='translate';
+  useBackHandler(librarySelecting&&tab==='library'&&!detail&&!temporaryRoute&&!active,BACK_PRIORITY.SELECTION,()=>{clearSelection();setLibrarySelecting(false);return true;});
+  useBackHandler(surface==='app'&&!temporaryRoute&&tab!=='library'&&!settingsMenu&&!active,BACK_PRIORITY.SETTINGS_SUBPAGE,()=>{openSettingsMenu();return true;});
   const [newAlbumName,setNewAlbumName]=useState(''),[creatingAlbum,setCreatingAlbum]=useState(false);
-  function selectAlbum(name:string|null){setSelectedAlbum(name);setSearch('');setNewAlbumName('');setCreatingAlbum(false);navigate({kind:'library',room:'dark',...(name?{album:name}:{})});}
-  function enterRoom(dark:boolean){setSelectedAlbum(null);setSearch('');navigate(dark?{kind:'library',room:'dark'}:{kind:'library'});}
+  function selectAlbum(name:string|null){saveActiveRoom('dark');saveDarkRoomAlbum(name);setDarkRoom(true);roomRef.current=true;setSelectedAlbum(name);setSearch('');setNewAlbumName('');setCreatingAlbum(false);navigate({kind:'library',room:'dark',...(name?{album:name}:{})});}
+  function enterRoom(dark:boolean){saveActiveRoom(dark?'dark':'main');saveDarkRoomAlbum(null);setDarkRoom(dark);roomRef.current=dark;setSelectedAlbum(null);setSearch('');navigate(dark?{kind:'library',room:'dark'}:{kind:'library'});}
+  function navigateActiveShelf(){
+    if(darkRoom){
+      if(route.kind==='library'&&!detail&&selectedAlbum){selectAlbum(null);return;}
+      navigate(libraryDestination);
+      return;
+    }
+    navigate({kind:'library'});
+  }
   const darkRoomLink=<NavigationLink className="text-button" href="/phong-toi" aria-label="Mở Phòng tối" onNavigate={()=>enterRoom(true)}>Phòng tối</NavigationLink>;
+  const homeRoomLink=<NavigationLink className="text-button" href="/" aria-label="Về Thư phòng" onNavigate={()=>enterRoom(false)}>Thư phòng</NavigationLink>;
   async function addAlbum(){if(!newAlbumName.trim())return;try{const album=await createAlbum(selectedAlbum?`${selectedAlbum}/${newAlbumName.trim()}`:newAlbumName);selectAlbum(album.name);}catch(e){notify(errorText(e));}}
 
   const directReaderPending=opening&&readingRoute&&!active;
-  const temporaryRoute=route.kind==='translate';
-  const recentCandidate=useMemo(()=>{
-    if(tab!=='library'||detail||search.trim()||librarySelecting)return undefined;
-    const scopeBooks=selectedAlbum?shelf.filter(b=>albumContains(selectedAlbum,b.album)):darkRoom?shelf.filter(b=>!!b.album):shelf.filter(b=>!b.album);
-    if(scopeBooks.length<2&&!(darkRoom&&!selectedAlbum))return undefined;
-    let bestBook:typeof shelf[number]|undefined;
-    let bestAt=-1;
-    for(const b of scopeBooks){
-      if(!localIds.has(b.id))continue;
-      const p=readingMap.get(b.id);
-      if(p&&p.updatedAt>bestAt){bestAt=p.updatedAt;bestBook=b;}
-    }
-    if(!bestBook)return undefined;
-    const ch=readingChapterMeta?.get(bestBook.id);
-    const pct=bestBook.chapterCount>0&&ch?Math.min(100,Math.max(1,Math.round(((ch.order+1)/bestBook.chapterCount)*100))):0;
-    return {book:bestBook,chapterTitle:ch?.title,chapterOrder:ch?.order,pct};
-  },[tab,detail,search,librarySelecting,selectedAlbum,darkRoom,shelf,localIds,readingMap,readingChapterMeta]);
-  return <EffectiveNamesContext.Provider value={readingRoute?(active?undefined:null):titleContext?.namesByBook??null}>{directReaderPending?<main className="reader-route-loading" role="status" aria-live="polite">Đang mở chương…</main>:active?<><Reader key={`${active}:${entryChapter||'resume'}:${readerNavigation}`} bookId={active} initialChapterId={entryChapter} backHref={readerRoutePath(readerDestination)} backLabel={readerBackLabel} onChapterChange={ownedChapterChanged} onBack={()=>navigate(readerDestination)} onBookInfo={()=>navigate({kind:'book',bookId:active})} onAiSettings={()=>navigate({kind:'settings',group:'ai',bookId:active})} notify={notify}/><BackgroundActivityBanner floating route={route} activeReaderBookId={active} activeReaderChapterId={route.kind==='read'?route.chapterId:entryChapter} onOpenChapter={(b,c)=>{backgroundAiManager.requestOpenAiChapter(b,c);openReader(b,c);}} onOpenOffline={b=>navigate({kind:'book',bookId:b})}/></>:<div data-detail-open={tab==='library'&&!!detail?'true':undefined} className={`shell ${libraryBackground?'has-library-background':''}`} style={libraryBackground?{backgroundImage:`url("${libraryBackground}")`}:undefined}>
-    <header className="sidebar"><NavigationLink className="brand" href="/" onNavigate={()=>enterRoom(false)}><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M5 9c7-3 12-2 15 1 3-3 8-4 15-1v23c-7-3-12-2-15 1-3-3-8-4-15-1z"/><path d="M20 10v23"/></svg><span>Thư phòng</span></NavigationLink>
-    <nav aria-label="Điều hướng chính" data-ptr-block="true"><button className={!temporaryRoute&&tab==='library'?'active':''} aria-current={!temporaryRoute&&tab==='library'&&!darkRoom?'page':undefined} onClick={()=>enterRoom(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22.5V5.5Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/></svg>Tủ sách</button><button className={temporaryRoute?'active':''} aria-current={temporaryRoute?'page':undefined} onClick={()=>{if(!temporaryRoute)navigate({kind:'translate'});}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>Dịch tạm</button><button className={!temporaryRoute&&tab!=='library'?'active':''} aria-current={!temporaryRoute&&tab!=='library'?'page':undefined} onClick={()=>{navigate({kind:'settings',group:lastSetting});}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>Cài đặt</button></nav>
-    </header>
-    <main className="workspace">
-    <BackgroundActivityBanner route={route} onOpenChapter={(b,c)=>{backgroundAiManager.requestOpenAiChapter(b,c);openReader(b,c);}} onOpenOffline={b=>navigate({kind:'book',bookId:b})}/>
-    {temporaryRoute?<TemporaryTranslation
+  const cloudBadge:AppShellCloudBadge|undefined=cloudError||cloudSyncError||syncIssues.length>0
+    ?{label:'Kho có lưu ý',tone:'warn'}
+    :catalogRefreshing||manualSyncPhase==='running'
+      ?{label:'Đang đồng bộ…',tone:'busy'}
+      :cloudLoaded
+        ?{label:'Kho đã nối',tone:'ok'}
+        :undefined;
+  const [recentDismissed,setRecentDismissed]=useState(readRecentDismissed);
+  const showRecentReads=route.kind==='library'&&!darkRoom&&!selectedAlbum&&!librarySelecting;
+  const recentReads=useMemo(()=>{
+    if(!showRecentReads||!books)return undefined;
+    const homeBooks=books.filter(book=>!book.album);
+    const items=buildRecentReadItems({scopeBooks:homeBooks,localIds,readingMap,readingChapterMeta,shelfTitles,dismissed:recentDismissed});
+    return items.visible.length||items.hiddenCount?items:undefined;
+  },[showRecentReads,books,localIds,readingMap,readingChapterMeta,shelfTitles,recentDismissed]);
+
+  function updateRecentDismissed(next:typeof recentDismissed){
+    setRecentDismissed(next);
+    saveRecentDismissed(next);
+  }
+  const settingsContent=tab!=='library'?(
+    <>
+      {tab==='appearance'&&<section className="appearance-page"><h2>Giao diện</h2><div className="appearance-theme-panel"><h3>Màu giao diện</h3><UiThemePicker value={uiTheme} onChange={theme=>void chooseUiTheme(theme)} disabled={themeSaving}/></div><div className="appearance-theme-panel"><h3>Bố cục giao diện</h3><div className="ui-surface-picker" role="group" aria-label="Bố cục giao diện">{([['auto','Tự động'],['app','App (Di động)'],['web','Web (Desktop)']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={override===value} onClick={()=>setOverride(value)}>{label}</button>)}</div><p className="muted" style={{margin:'8px 0 0'}}>Đang dùng: {surface==='app'?'App':'Web'}. Chế độ Tự động chọn theo thiết bị và kích thước màn hình.</p></div><div className="appearance-theme-panel"><h3>Chế độ đọc sách</h3><label className="setting-line" style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',margin:'8px 0'}}><span>Mặc định mở chương</span><select aria-label="Mặc định mở chương" value={(appearance?.value as ReaderSettings|undefined)?.defaultMode||defaults.defaultMode||'raw'} onChange={e=>void setDefaultReaderMode(e.target.value as 'raw'|'convert').catch(error=>notify(errorText(error)))} style={{padding:'6px 10px',borderRadius:'4px'}}><option value="raw">Bản gốc</option><option value="convert">Bản Convert</option></select></label></div><h3>Ảnh nền tủ truyện</h3><div className="shelf-background-tools"><label className="image-picker">Ảnh nền<input aria-label="Chọn ảnh nền tủ truyện" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void setLibraryBackground(file).catch(error=>notify(errorText(error)));e.target.value='';}}/></label>{(appearance?.value as ReaderSettings|undefined)?.libraryBackground&&<button onClick={()=>void setLibraryBackground().catch(error=>notify(errorText(error)))}>Bỏ ảnh nền</button>}</div></section>}
+      <Suspense fallback={<p className="muted" role="status" aria-live="polite">Đang tải…</p>}>
+        {tab==='names'&&<BookNamesSettings books={books} bookId={route.kind==='settings'&&route.group==='names'?route.bookId:undefined} onSelect={bookId=>navigate({kind:'settings',group:'names',bookId})}/>}{tab==='sync'&&<SharedSyncPanel/>}{tab==='dictionary'&&<DictionaryPanel/>}{(tab==='ai'||tab==='prompts')&&<AiSettingsWorkspace initialBookId={route.kind==='settings'?route.bookId:undefined} books={books||[]} notify={notify}/>}
+        {tab==='ai-log'&&<AiLogPage/>}{tab==='backup'&&<BackupPanel/>}{tab==='cloud'&&<CloudPanel status={cloudSyncError||(!batchProgress?cloudStatus:'')} onSync={()=>syncCloud('recheck')} onRead={id=>openReader(id)}/>}{tab==='about'&&<section><h2>Thông tin</h2>{isAndroidApp&&<AppUpdatePanel initialResult={appUpdateCheck} onChecked={result=>{setAppUpdateCheck(result);setDismissedUpdateBanner(false);}} notify={notify}/>}<Stv17ExtensionPanel onOpenNames={()=>navigate({kind:'settings',group:'names'})} notify={notify}/><div className="panel"><p>Truyện lưu trên thiết bị và tự đồng bộ khi có kho chung. Người có đường dẫn kho chung có thể đọc truyện đã đồng bộ.</p><p>Dịch AI, Nghe sách và đồng bộ Kho chung cần mạng. Sau khi trình duyệt cài xong khung ứng dụng (PWA), bạn có thể mở lại và đọc truyện đã lưu trên thiết bị khi mất mạng.</p><button onClick={async()=>{const ok=await navigator.storage?.persist();notify(ok?'Trình duyệt đã cho phép lưu trữ bền vững. Vẫn cần sao lưu.':'Trình duyệt chưa cấp lưu trữ bền vững. Hãy sao lưu thường xuyên.');}}>Xin lưu trữ bền vững</button><button onClick={async()=>{await navigator.clipboard.writeText(syncOrigin());notify('Đã sao chép địa chỉ ứng dụng.');}}>Sao chép địa chỉ</button></div>
+        <div className="panel"><h2>Bản nhập chưa hoàn tất ({staged?.length??0})</h2>{staged?.length?<><p>Những tác vụ này bị gián đoạn trước khi nhập xong. Có thể xóa phần tạm và nhập lại từ file gốc.</p>{staged.map(b=><div className="restore-row" key={b.id}><span>{b.displayTitle||b.title}</span><button onClick={()=>void deleteBook(b.id,book=>{if(book&&book.status!=='staging')throw Error('Chỉ xóa được bản tạm chưa hoàn tất.');}).catch(error=>notify(errorText(error)))}>Xóa bản tạm</button></div>)}</>:<p className="muted">Hiện không có bản nhập chưa hoàn tất.</p>}</div>
+        </section>}
+      </Suspense>
+    </>
+  ):null;
+  return <EffectiveNamesContext.Provider value={readingRoute?(active?undefined:null):titleContext?.namesByBook??null}>{directReaderPending?<main className="reader-route-loading" role="status" aria-live="polite">Đang mở chương…</main>:active?<Suspense fallback={<main className="reader-route-loading" role="status" aria-live="polite">Đang mở chương…</main>}><Reader key={`${active}:${entryChapter||'resume'}:${readerNavigation}`} bookId={active} initialChapterId={entryChapter} backHref={readerRoutePath(readerDestination)} backLabel={readerBackLabel} onChapterChange={ownedChapterChanged} onBack={()=>navigate(readerDestination)} onBookInfo={()=>navigate({kind:'book',bookId:active})} onAiSettings={()=>navigate({kind:'settings',group:'ai',bookId:active})} notify={notify}/></Suspense>:<AppShellLayout
+    tab={temporaryRoute?'translate':tab==='library'?'library':'settings'}
+    darkRoom={darkRoom}
+    detailOpen={tab==='library'&&!!detail}
+    hasLibraryBackground={Boolean(libraryBackground)}
+    libraryBackgroundUrl={libraryBackground}
+    cloudBadge={cloudBadge}
+    onNavigateHomeRoom={()=>enterRoom(false)}
+    onNavigateLibrary={navigateActiveShelf}
+    onNavigateTranslate={()=>{if(!temporaryRoute)navigate({kind:'translate'});}}
+    onNavigateSettings={()=>{if(surface==='app')openSettingsMenu();else navigate({kind:'settings',group:normalizeSettingsGroup(lastSetting)});}}
+  >
+    <BackgroundActivityBanner route={route} onOpenChapter={(b,c)=>{backgroundAiChannel.requestOpenAiChapter(b,c);openReader(b,c);}} onOpenOffline={b=>navigate({kind:'book',bookId:b})}/>
+    {temporaryRoute?<Suspense fallback={<p className="muted" role="status" aria-live="polite">Đang tải…</p>}><TemporaryTranslation
       onDictionary={()=>navigate({kind:'settings',group:'dictionary'})}
       onAbout={()=>navigate({kind:'settings',group:'about'})}
       onOpenBook={id=>openReader(id)}
       onOpenAlbum={album=>selectAlbum(album)}
       onBookSaved={()=>{void syncCloud('auto');}}
-    />:<>
-    {tab!=='library'&&<header className="settings-heading"><h1>Cài đặt</h1><select aria-label="Nhóm cài đặt" value={tab} onChange={event=>{const group=event.target.value as typeof lastSetting;navigate({kind:'settings',group});}}><option value="appearance">Giao diện</option><option value="dictionary">Từ điển</option><option value="names">Name riêng</option><option value="ai">Dịch AI &amp; Prompt</option><option value="ai-log">Nhật ký</option><option value="sync">Đồng bộ chỉnh sửa</option>{!publicMode&&<><option value="cloud">Kho & thiết bị</option><option value="backup">Sao lưu & khôi phục</option></>}<option value="about">Thông tin</option></select></header>}
+    /></Suspense>:<>
+    {tab!=='library'&&(surface==='app'?(
+      settingsMenu?(
+        <section className="settings-menu-page">
+          <header className="settings-heading"><h1>Cài đặt</h1></header>
+          <SettingsNav activeGroup={null} publicMode={publicMode} variant="menu" onSelect={group=>navigate({kind:'settings',group})}/>
+        </section>
+      ):(
+        <div className="settings-subpage">
+          <header className="settings-subpage-header">
+            <button type="button" className="settings-back-btn" onClick={openSettingsMenu}>← Cài đặt</button>
+            <span className="settings-subpage-crumb" aria-hidden="true">{settingsGroupLabel(tab)}</span>
+          </header>
+          <div className="settings-content">{settingsContent}</div>
+        </div>
+      )
+    ):(
+      <div className="settings-master-detail">
+        <header className="settings-heading"><h1>Cài đặt</h1></header>
+        <div className="settings-layout">
+          <SettingsNav activeGroup={tab} publicMode={publicMode} variant="rail" onSelect={group=>navigate({kind:'settings',group})}/>
+          <div className="settings-content">{settingsContent}</div>
+        </div>
+      </div>
+    ))}
     {batchProgress&&<div className="progress">
       <p className="muted">{`Đồng bộ lên Kho chung · ${batchProgress.processed}/${batchProgress.total} truyện đã xử lý`}</p>
       <p className="muted" role="status">{cloudStatus||'Đang chuẩn bị truyện tiếp theo…'}{originalProgress&&` · ${Math.floor(originalProgress.confirmedBytes/originalProgress.totalBytes*100)}% tệp gốc`}</p>
       <progress aria-label={originalProgress?'Tiến độ tệp gốc':'Tiến độ đồng bộ Kho chung'} max={originalProgress?originalProgress.totalBytes:1} value={originalProgress?.confirmedBytes}/>
     </div>}
-    {tab==='library'&&detail&&<StoryDetail key={detail} bookId={detail} backHref={readerRoutePath(detailDestination)} backLabel={detailDestination.room==='dark'?'← Phòng tối':'← Tủ sách'} onBack={()=>navigate(detailDestination)} onRead={chapterId=>openReader(detail,chapterId)}/>}
+    {tab==='library'&&detail&&<Suspense fallback={<p className="muted" role="status" aria-live="polite">Đang tải…</p>}><StoryDetail key={detail} bookId={detail} backHref={readerRoutePath(detailDestination)} backLabel={detailDestination.room==='dark'?'← Phòng tối':'← Tủ sách'} onBack={()=>navigate(detailDestination)} onRead={chapterId=>openReader(detail,chapterId)}/></Suspense>}
     {tab==='library'&&!detail&&<>
-      {selectedAlbum&&<nav className="album-breadcrumbs" aria-label="Đường dẫn Album">
-        <NavigationLink href="/phong-toi" onNavigate={()=>selectAlbum(null)}>Phòng tối</NavigationLink>
-        {albumTrail.filter(node=>node.path!==selectedAlbum).map(node=><span key={node.path}><span aria-hidden="true">/</span><NavigationLink aria-label={`Về Album ${node.path}`} href={readerRoutePath({kind:'library',room:'dark',album:node.path})} onNavigate={()=>selectAlbum(node.path)}><ConvertedTitle text={node.name} bookId=""/></NavigationLink></span>)}
-      </nav>}
-      <header className="library-title">
-        <div className="album-title-group"><AlbumProfileImage key={albumEntry?.avatar?.userId} links={currentAlbumLinks} avatar={albumEntry?.avatar}/><h1>{selectedAlbum?<ConvertedTitle text={currentAlbum?.name||selectedAlbum} bookId="" showOriginal/>:darkRoom?'Phòng tối':'Tủ sách'}</h1></div>
-        <div className="library-actions">
-          {darkRoom&&<button aria-expanded={creatingAlbum} onClick={()=>setCreatingAlbum(old=>!old)}>{selectedAlbum?'Tạo Album con / Series':'Tạo Album'}</button>}
-          {darkRoom&&<button disabled={opening||(!catalogCurrent&&!librarySelecting)} aria-pressed={librarySelecting} onClick={toggleLibrarySelection}>{librarySelecting?'Xong':'Quản lý'}</button>}
-          <button className="primary" onClick={()=>setImporting(true)}>Thêm truyện</button>
+      {darkRoom&&selectedAlbum?(
+        <div className="dark-album-hero">
+          <nav className="album-breadcrumbs" aria-label="Đường dẫn Album">
+            <NavigationLink href="/phong-toi" onNavigate={()=>selectAlbum(null)}><svg className="album-crumb-back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Phòng tối</NavigationLink>
+            {albumTrail.filter(node=>node.path!==selectedAlbum).map(node=><span key={node.path}><span aria-hidden="true">/</span><NavigationLink aria-label={`Về Album ${node.path}`} href={readerRoutePath({kind:'library',room:'dark',album:node.path})} onNavigate={()=>selectAlbum(node.path)}><ConvertedTitle text={node.name} bookId=""/></NavigationLink></span>)}
+          </nav>
+          <header className="library-title dark-album-hero-header">
+            <div className="album-title-group">
+              <AlbumProfileImage key={albumEntry?.avatar?.userId} links={currentAlbumLinks} avatar={albumEntry?.avatar} name={currentAlbum?.name||selectedAlbum} showFolder series={Boolean(currentAlbum?.parent)}/>
+              <div className="album-title-text">
+                <h1><ConvertedTitle text={currentAlbum?.name||selectedAlbum} bookId="" showOriginal/></h1>
+                {currentAlbum&&<p className="album-hero-stats">{currentAlbum.txtCount} TXT · {currentAlbum.epubCount} EPUB{currentAlbum.bookCount>currentAlbum.txtCount+currentAlbum.epubCount&&` · ${currentAlbum.bookCount-currentAlbum.txtCount-currentAlbum.epubCount} chưa rõ`}{currentAlbum.children.length>0&&` · ${currentAlbum.children.length} Album con`}</p>}
+              </div>
+            </div>
+            <div className="library-actions">
+              <button aria-expanded={creatingAlbum} onClick={()=>setCreatingAlbum(old=>!old)}>Tạo Album con / Series</button>
+              <button disabled={opening||(!catalogCurrent&&!librarySelecting)} aria-pressed={librarySelecting} onClick={toggleLibrarySelection}>{librarySelecting?'Xong':'Quản lý'}</button>
+              <button className="primary" onClick={()=>setImporting(true)}>Thêm truyện</button>
+            </div>
+          </header>
+          {currentAlbum&&<div className={`album-link-settings${currentAlbumLinks.length?' has-links':''}`}>
+            <AlbumSourceLinks links={currentAlbumLinks}/>
+            <AlbumLinksEditor key={selectedAlbum} path={selectedAlbum} links={currentAlbumLinks} avatar={albumEntry?.avatar}/>
+          </div>}
         </div>
-      </header>
-      {darkRoom&&selectedAlbum&&currentAlbum&&<div className="album-link-settings">
-        <AlbumSourceLinks links={currentAlbumLinks}/>
-        <AlbumLinksEditor key={selectedAlbum} path={selectedAlbum} links={currentAlbumLinks} avatar={albumEntry?.avatar}/>
-      </div>}
+      ):(
+        <header className={`library-title${darkRoom?' dark-room-header':''}`}>
+          <div className="album-title-group"><h1>{darkRoom?'Phòng tối':'Tủ sách'}</h1></div>
+          <div className="library-actions">
+            {darkRoom&&<button aria-expanded={creatingAlbum} onClick={()=>setCreatingAlbum(old=>!old)}>Tạo Album</button>}
+            {darkRoom&&<button disabled={opening||(!catalogCurrent&&!librarySelecting)} aria-pressed={librarySelecting} onClick={toggleLibrarySelection}>{librarySelecting?'Xong':'Quản lý'}</button>}
+            <button className="primary" onClick={()=>setImporting(true)}>Thêm truyện</button>
+          </div>
+        </header>
+      )}
       {darkRoom&&creatingAlbum&&<div className="album-create">
         <input aria-label={selectedAlbum?'Tên Album con mới':'Tên Album mới'} value={newAlbumName} onChange={e=>setNewAlbumName(e.target.value)} maxLength={120}/>
         <button onClick={()=>void addAlbum()}>Tạo</button>
       </div>}
       {darkRoom&&librarySelecting&&selectedCount>0&&<div className="library-selection-actions" role="group" aria-label="Thao tác đã chọn"><span>{selectedCount} đã chọn</span><button disabled={opening||!catalogCurrent||selectedCount!==1} onClick={()=>setManagingLibrary({action:'rename',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>{selectedAlbums.length?'Sửa tên Album':'Sửa thông tin'}</button><button className="btn-danger" disabled={opening||!catalogCurrent} onClick={()=>setManagingLibrary({action:'delete',bookIds:[...selectedBooks],albumPaths:[...selectedAlbums]})}>Xóa</button></div>}
-      <section className="library-section">
+      <section className={`library-section${recentReads?' library-section--with-recent':''}`}>
         {isAndroidApp&&!dismissedUpdateBanner&&appUpdateCheck?.update&&appUpdateCheck.update.kind!=='none'&&!(appUpdateCheck.update.kind==='ota'&&appUpdateCheck.update.previouslyFailed)&&(
           <p className="notice" role="status">
             Có bản cập nhật mới <strong>v{appUpdateCheck.update.versionName}</strong> ({appUpdateCheck.update.kind==='ota'?'cập nhật nhanh':'APK mới'}).{' '}
@@ -585,34 +712,12 @@ export default function App(){
           {syncFeedback&&<p className="muted" role="status">{syncFeedback}</p>}
         </details>}
 
-        {recentCandidate&&(()=>{
-          const rTitle=shelfTitles[recentCandidate.book.id]||recentCandidate.book.displayTitle||recentCandidate.book.title;
-          return <NavigationLink
-            className="recent-read-card"
-            href={readerRoutePath({kind:'read',bookId:recentCandidate.book.id})}
-            disabled={opening}
-            aria-label={`Đọc tiếp: ${rTitle}`}
-            onNavigate={()=>void openShelf(recentCandidate.book.id)}
-          >
-            <span className="recent-read-cover" aria-hidden="true">
-              {recentCandidate.book.cover?<CoverImage value={recentCandidate.book.cover} title={rTitle}/>:<span>{(('epub' in recentCandidate.book&&recentCandidate.book.epub)||('format' in recentCandidate.book&&recentCandidate.book.format==='epub'))?'EPUB':'TXT'}</span>}
-              {recentCandidate.pct>0&&<span className="cover-progress-bar"><i style={{width:`${recentCandidate.pct}%`}}/></span>}
-            </span>
-            <span className="recent-read-body">
-              <span className="recent-read-pill">Đọc tiếp gần đây</span>
-              <strong className="recent-read-title">{rTitle}</strong>
-              {recentCandidate.chapterTitle&&<span className="recent-read-chapter">{recentCandidate.chapterOrder!==undefined?`Ch. ${recentCandidate.chapterOrder+1} · `:''}{recentCandidate.chapterTitle}</span>}
-              {recentCandidate.pct>0&&<span className="recent-read-meter" aria-hidden="true"><span className="recent-read-track"><i style={{width:`${recentCandidate.pct}%`}}/></span><span className="recent-read-pct">{recentCandidate.pct}%</span></span>}
-            </span>
-            <span className="recent-read-cta" aria-hidden="true">Đọc →</span>
-          </NavigationLink>;
-        })()}
-        {darkRoom&&childAlbums.length > 0 && (
+        {darkRoom&&!selectedAlbum&&childAlbums.length > 0 && (
           <AlbumShelf
-            key={selectedAlbum??'root'} books={shelf} titles={shelfTitles} progress={albumProgress??[]} showSearch={!selectedAlbum}
+            key="root" books={shelf} titles={shelfTitles} progress={albumProgress??[]} showSearch
             search={search} onSearch={setSearch} opening={opening} onRead={id=>void openShelf(id)}
             albums={childAlbums}
-            heading={selectedAlbum?undefined:'Album tác giả'}
+            heading="Album tác giả"
             catalogStatus={!cloudLoaded&&!catalogCached&&!cloudError?'Đang tải Kho chung…':catalogRefreshing?'Đang cập nhật Kho chung…':undefined}
             onSelect={selectAlbum}
             selected={selectedAlbums} albumEntries={albumEntries}
@@ -620,92 +725,111 @@ export default function App(){
           />
         )}
 
-        <div className="library-toolbar" hidden={darkRoom&&childAlbums.length>0&&(!selectedAlbum||(!directBooks.length&&!search.trim()))}>
-          <LibrarySearchSort
-            value={search}
-            onChange={setSearch}
-            ariaLabel={selectedAlbum ? `Tìm truyện trong ${selectedAlbum}` : 'Tìm truyện'}
-            placeholder="Tìm truyện, tác giả hoặc chương…"
-            sort={bookSort}
-            options={BOOK_SORT_OPTIONS}
-            onSortChange={changeBookSort}
-          />
-          <div className="segmented library-view" role="group" aria-label="Cách xem tủ sách">
-            <button className={libraryView==='grid'?'active':''} aria-pressed={libraryView==='grid'} onClick={()=>setLibraryView('grid')}>Lưới</button>
-            <button className={libraryView==='list'?'active':''} aria-pressed={libraryView==='list'} onClick={()=>setLibraryView('list')}>Danh sách</button>
-            <button className={libraryView==='compact'?'active':''} aria-pressed={libraryView==='compact'} onClick={()=>setLibraryView('compact')}>Thu gọn</button>
+        <div className="library-shelf-layout">
+          {recentReads&&<RecentReadsShelf
+            items={recentReads.visible}
+            hiddenCount={recentReads.hiddenCount}
+            opening={opening}
+            onRead={id=>void openShelf(id)}
+            onOpenDetails={id=>void openShelf(id,true)}
+            onDismiss={(id,updatedAt)=>updateRecentDismissed({...recentDismissed,[id]:updatedAt})}
+            onRestoreDismissed={()=>updateRecentDismissed({})}
+          />}
+          <div className="library-shelf-main">
+            <div className="library-toolbar" hidden={darkRoom&&!selectedAlbum}>
+              <LibrarySearchSort
+                value={search}
+                onChange={setSearch}
+                ariaLabel={selectedAlbum ? `Tìm truyện trong ${selectedAlbum}` : 'Tìm truyện'}
+                placeholder="Tìm truyện, tác giả hoặc chương…"
+                sort={bookSort}
+                options={BOOK_SORT_OPTIONS}
+                onSortChange={changeBookSort}
+              />
+              <div className="segmented library-view" role="group" aria-label="Cách xem tủ sách">
+                <button className={libraryView==='grid'?'active':''} aria-pressed={libraryView==='grid'} onClick={()=>changeLibraryView('grid')}>Lưới</button>
+                <button className={libraryView==='list'?'active':''} aria-pressed={libraryView==='list'} onClick={()=>changeLibraryView('list')}>Danh sách</button>
+                <button className={libraryView==='compact'?'active':''} aria-pressed={libraryView==='compact'} onClick={()=>changeLibraryView('compact')}>Thu gọn</button>
+              </div>
+            </div>
+            {search.trim()&&(!darkRoom||!!selectedAlbum)&&<p className="muted" role="status">{chapterSearch.pending?'Đang tìm tên chương…':chapterSearch.error?'Không thể tìm theo tên chương.':`${filtered.length} kết quả`}{currentBooks.some(book=>!localIds.has(book.id))&&' Chỉ tìm tên chương trong truyện đã tải.'}</p>}
+
+            {darkRoom&&selectedAlbum&&childAlbums.length > 0 && (
+              <AlbumShelf
+                key={selectedAlbum} books={shelf} titles={shelfTitles} progress={albumProgress??[]} showSearch={false}
+                search={search} onSearch={setSearch} opening={opening} onRead={id=>void openShelf(id)}
+                albums={childAlbums}
+                catalogStatus={!cloudLoaded&&!catalogCached&&!cloudError?'Đang tải Kho chung…':catalogRefreshing?'Đang cập nhật Kho chung…':undefined}
+                onSelect={selectAlbum}
+                selected={selectedAlbums} albumEntries={albumEntries}
+                onToggle={librarySelecting?path=>toggleSelected('album',path):undefined}
+              />
+            )}
+
+            {selectedAlbum&&childAlbums.length>0&&directBooks.length>0&&!search.trim()&&<div className="section-heading"><h2>Truyện ngoài Series ({directBooks.length})</h2></div>}
+
+            {showRoomEntry ? (
+              <div className="library-empty"><p>Chưa có truyện ngoài Album</p>{darkRoomLink}</div>
+            ) : emptyView&&catalogLoading ? (
+              <p className="library-empty" role="status">Đang tải tủ sách…</p>
+            ) : emptyView&&!cloudLoaded&&cloudError ? null : darkRoom&&!selectedAlbum ? (
+              !childAlbums.length&&<p className="library-empty">Chưa có Album</p>
+            ) : !selectedAlbum&&!shelf.length&&cloudLoaded&&!cloudError ? (
+              <div className="library-empty">
+                <p>Chưa có truyện</p>
+                <button onClick={()=>void demo()}>Đọc truyện mẫu →</button>
+              </div>
+            ) : selectedAlbum && childAlbums.length>0&&!search.trim()&&!directBooks.length ? (
+              null
+            ) : !currentBooks.length && !search.trim() ? (
+              <p className="library-empty">Chưa có truyện</p>
+            ) : !filtered.length ? (
+              <p className="notice">{chapterSearch.pending?'Đang tìm truyện và tên chương…':'Không có truyện hoặc tên chương khớp từ khóa tìm kiếm.'}</p>
+            ) : (
+              <div className={`book-grid ${libraryView==='grid'?'cover-shelf':libraryView==='compact'?'compact-shelf':'list-shelf'}`}>
+                {filtered.map((book, index) => {
+                  const chMeta=readingChapterMeta?.get(book.id);
+                  const progressPct=book.chapterCount>0&&chMeta?Math.min(100,Math.max(1,Math.round(((chMeta.order+1)/book.chapterCount)*100))):undefined;
+                  return (
+                  <LibraryBookCard
+                    key={book.id}
+                    book={book}
+                    index={index}
+                    compact={libraryView==='compact'}
+                    hideAlbum={!!selectedAlbum && book.album === selectedAlbum}
+                    displayTitle={book.displayTitle || (titleIndex[book.id]?.text === book.title ? titleIndex[book.id].value : book.title)}
+                    isLocal={localIds.has(book.id)}
+                    canEdit={localIds.has(book.id)||catalogCurrent}
+                    deletedOnCloud={deletedOnCloud?.has(book.id) ?? false}
+                    opening={opening}
+                    selected={selectedBooks.includes(book.id)}
+                    hideActions={darkRoom}
+                    progressPercent={progressPct}
+                    onToggle={darkRoom&&selectedAlbum&&librarySelecting?()=>toggleSelected('book',book.id):undefined}
+                    onOpenDetails={() => void openShelf(book.id, true)}
+                    onRead={() => void openShelf(book.id)}
+                    chapterMatch={chapterSearch.matches[book.id]}
+                    onReadChapter={chapterId=>openReader(book.id,chapterId)}
+                    onEdit={() => setManagingLibrary({action:'rename',bookIds:[book.id],albumPaths:[]})}
+                    onRemove={() => {
+                      if (!catalogCurrent) {notify('Cần cập nhật Kho chung trước khi xóa truyện.'); return;}
+                      setManagingLibrary({action:'delete',bookIds:[book.id],albumPaths:[]});
+                    }}
+                  />
+                );})}
+              </div>
+            )}
           </div>
         </div>
-        {search.trim()&&(!darkRoom||!!selectedAlbum)&&<p className="muted" role="status">{chapterSearch.pending?'Đang tìm tên chương…':chapterSearch.error?'Không thể tìm theo tên chương.':`${filtered.length} kết quả`}{currentBooks.some(book=>!localIds.has(book.id))&&' Chỉ tìm tên chương trong truyện đã tải.'}</p>}
-
-        {selectedAlbum&&childAlbums.length>0&&directBooks.length>0&&!search.trim()&&<div className="section-heading"><h2>Truyện ngoài Series ({directBooks.length})</h2></div>}
-
-        {showRoomEntry ? (
-          <div className="library-empty"><p>Chưa có truyện ngoài Album</p>{darkRoomLink}</div>
-        ) : emptyView&&catalogLoading ? (
-          <p className="library-empty" role="status">Đang tải tủ sách…</p>
-        ) : emptyView&&!cloudLoaded&&cloudError ? null : darkRoom&&!selectedAlbum ? (
-          !childAlbums.length&&<p className="library-empty">Chưa có Album</p>
-        ) : !selectedAlbum&&!shelf.length&&cloudLoaded&&!cloudError ? (
-          <div className="library-empty">
-            <p>Chưa có truyện</p>
-            <button onClick={()=>void demo()}>Đọc truyện mẫu →</button>
-          </div>
-        ) : selectedAlbum && childAlbums.length>0&&!search.trim()&&!directBooks.length ? (
-          null
-        ) : !currentBooks.length && !search.trim() ? (
-          <p className="library-empty">Chưa có truyện</p>
-        ) : !filtered.length ? (
-          <p className="notice">{chapterSearch.pending?'Đang tìm truyện và tên chương…':'Không có truyện hoặc tên chương khớp từ khóa tìm kiếm.'}</p>
-        ) : (
-          <div className={`book-grid ${libraryView==='grid'?'cover-shelf':libraryView==='compact'?'compact-shelf':'list-shelf'}`}>
-            {filtered.map((book, index) => {
-              const chMeta=readingChapterMeta?.get(book.id);
-              const progressPct=book.chapterCount>0&&chMeta?Math.min(100,Math.max(1,Math.round(((chMeta.order+1)/book.chapterCount)*100))):undefined;
-              return (
-              <LibraryBookCard
-                key={book.id}
-                book={book}
-                index={index}
-                compact={libraryView==='compact'}
-                hideAlbum={!!selectedAlbum && book.album === selectedAlbum}
-                displayTitle={book.displayTitle || (titleIndex[book.id]?.text === book.title ? titleIndex[book.id].value : book.title)}
-                isLocal={localIds.has(book.id)}
-                canEdit={localIds.has(book.id)||catalogCurrent}
-                deletedOnCloud={deletedOnCloud?.has(book.id) ?? false}
-                opening={opening}
-                selected={selectedBooks.includes(book.id)}
-                hideActions={darkRoom}
-                progressPercent={progressPct}
-                onToggle={darkRoom&&selectedAlbum&&librarySelecting?()=>toggleSelected('book',book.id):undefined}
-                onOpenDetails={() => void openShelf(book.id, true)}
-                onRead={() => void openShelf(book.id)}
-                chapterMatch={chapterSearch.matches[book.id]}
-                onReadChapter={chapterId=>openReader(book.id,chapterId)}
-                onEdit={() => setManagingLibrary({action:'rename',bookIds:[book.id],albumPaths:[]})}
-                onRemove={() => {
-                  if (!catalogCurrent) {notify('Cần cập nhật Kho chung trước khi xóa truyện.'); return;}
-                  setManagingLibrary({action:'delete',bookIds:[book.id],albumPaths:[]});
-                }}
-              />
-            );})}
-          </div>
-        )}
       </section>
-      {!darkRoom&&!showRoomEntry&&<footer className="room-footer">{darkRoomLink}</footer>}
+      {darkRoom?<footer className="room-footer">{homeRoomLink}</footer>:!showRoomEntry&&<footer className="room-footer">{darkRoomLink}</footer>}
     </>}
-    {tab==='appearance'&&<section className="appearance-page"><h2>Giao diện</h2><div className="appearance-theme-panel"><h3>Màu giao diện</h3><UiThemePicker value={uiTheme} onChange={theme=>void chooseUiTheme(theme)} disabled={themeSaving}/></div><div className="appearance-theme-panel"><h3>Chế độ đọc sách</h3><label className="setting-line" style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',margin:'8px 0'}}><span>Mặc định mở chương</span><select aria-label="Mặc định mở chương" value={(appearance?.value as ReaderSettings|undefined)?.defaultMode||defaults.defaultMode||'raw'} onChange={e=>void setDefaultReaderMode(e.target.value as 'raw'|'convert').catch(error=>notify(errorText(error)))} style={{padding:'6px 10px',borderRadius:'4px'}}><option value="raw">Bản gốc</option><option value="convert">Bản Convert</option></select></label></div><h3>Ảnh nền tủ truyện</h3><div className="shelf-background-tools"><label className="image-picker">Ảnh nền<input aria-label="Chọn ảnh nền tủ truyện" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void setLibraryBackground(file).catch(error=>notify(errorText(error)));e.target.value='';}}/></label>{(appearance?.value as ReaderSettings|undefined)?.libraryBackground&&<button onClick={()=>void setLibraryBackground().catch(error=>notify(errorText(error)))}>Bỏ ảnh nền</button>}</div></section>}
-{tab==='names'&&<BookNamesSettings books={books} bookId={route.kind==='settings'&&route.group==='names'?route.bookId:undefined} onSelect={bookId=>navigate({kind:'settings',group:'names',bookId})}/>}{tab==='sync'&&<SharedSyncPanel/>}{tab==='dictionary'&&<DictionaryPanel/>}{(tab==='ai'||tab==='prompts')&&<AiSettingsWorkspace initialBookId={route.kind==='settings'?route.bookId:undefined} books={books||[]} notify={notify}/>}
-    {tab==='ai-log'&&<AiLogPage/>}{tab==='backup'&&<BackupPanel/>}{tab==='cloud'&&<CloudPanel status={cloudSyncError||(!batchProgress?cloudStatus:'')} onSync={()=>syncCloud('recheck')} onRead={id=>openReader(id)}/>}{tab==='about'&&<section><h2>Thông tin</h2>{isAndroidApp&&<AppUpdatePanel initialResult={appUpdateCheck} onChecked={result=>{setAppUpdateCheck(result);setDismissedUpdateBanner(false);}} notify={notify}/>}<Stv17ExtensionPanel onOpenNames={()=>navigate({kind:'settings',group:'names'})} notify={notify}/><div className="panel"><p>Truyện lưu trên thiết bị và tự đồng bộ khi có kho chung. Người có đường dẫn kho chung có thể đọc truyện đã đồng bộ.</p><p>Dịch AI, Nghe sách và đồng bộ Kho chung cần mạng. Sau khi trình duyệt cài xong khung ứng dụng (PWA), bạn có thể mở lại và đọc truyện đã lưu trên thiết bị khi mất mạng.</p><button onClick={async()=>{const ok=await navigator.storage?.persist();notify(ok?'Trình duyệt đã cho phép lưu trữ bền vững. Vẫn cần sao lưu.':'Trình duyệt chưa cấp lưu trữ bền vững. Hãy sao lưu thường xuyên.');}}>Xin lưu trữ bền vững</button><button onClick={async()=>{await navigator.clipboard.writeText(syncOrigin());notify('Đã sao chép địa chỉ ứng dụng.');}}>Sao chép địa chỉ</button></div>
-    <div className="panel"><h2>Bản nhập chưa hoàn tất ({staged?.length??0})</h2>{staged?.length?<><p>Những tác vụ này bị gián đoạn trước khi nhập xong. Có thể xóa phần tạm và nhập lại từ file gốc.</p>{staged.map(b=><div className="restore-row" key={b.id}><span>{b.displayTitle||b.title}</span><button onClick={()=>void deleteBook(b.id,book=>{if(book&&book.status!=='staging')throw Error('Chỉ xóa được bản tạm chưa hoàn tất.');}).catch(error=>notify(errorText(error)))}>Xóa bản tạm</button></div>)}</>:<p className="muted">Hiện không có bản nhập chưa hoàn tất.</p>}</div>
-    </section>}
     </>}
-    </main>
-  </div>}
-  {managingLibrary&&tab==='library'&&!detail&&<LibraryManagement books={books||[]} cloudBooks={cloudBooks} {...managingLibrary} shared={cloudLoaded} onClose={()=>setManagingLibrary(undefined)} onChanged={()=>{clearSelection();void refreshCloud(true);}}/>}
-  {importing&&<ImportDialog initialAlbum={selectedAlbum||''} onClose={()=>setImporting(false)} onDone={id=>{setImporting(false);setDetail('');openReader(id);notify('Đã thêm truyện vào thư viện.');}}/>}
+  </AppShellLayout>}
+  {managingLibrary&&tab==='library'&&!detail&&<Suspense fallback={null}><LibraryManagement books={books||[]} cloudBooks={cloudBooks} {...managingLibrary} shared={cloudLoaded} onClose={()=>setManagingLibrary(undefined)} onChanged={()=>{clearSelection();void refreshCloud(true);}}/></Suspense>}
+  {importing&&<Suspense fallback={null}><ImportDialog initialAlbum={selectedAlbum||''} onClose={()=>setImporting(false)} onDone={id=>{setImporting(false);setDetail('');openReader(id);notify('Đã thêm truyện vào thư viện.');}}/></Suspense>}
   {languageStatus&&<div className="worker-status" role="status">◌ {languageStatus}</div>}
   {toast&&<div className="toast" role="status"><span>{toast}</span><button onClick={()=>setToast('')} aria-label="Đóng thông báo">×</button></div>}
-  {isAndroidApp&&<AndroidPullToRefresh enabled={isAndroidApp&&!active} notify={notify}/>}
+  {isAndroidApp&&<AndroidPullToRefresh enabled={isAndroidApp&&route.kind==='library'&&!detail&&!active&&!importing&&!managingLibrary} notify={notify}/>}
   </EffectiveNamesContext.Provider>;
 }

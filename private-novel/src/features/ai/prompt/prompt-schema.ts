@@ -1,6 +1,6 @@
 import type {ReadingAiSettings} from '../types/ai-settings-type';
 import {normalizeAiModel} from '../types/ai-models';
-import {readAiHybrid} from '../services/ai-hybrid-prompt';
+import {readAiHybrid} from '../services/ai-hybrid-schema';
 export const PROMPT_STOCK_KEY = 'prompt-stock-v1';
 export const DEFAULT_PROMPT_PROFILE_ID = 'default';
 export interface PromptProfile { id:string; title:string; bookId?:string; settings:ReadingAiSettings; updatedAt:number }

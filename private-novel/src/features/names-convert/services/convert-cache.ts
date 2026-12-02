@@ -10,6 +10,7 @@ export const CONVERT_CACHE_TOTAL_BYTES=64*1024*1024;
 export const CONVERT_CACHE_ENTRY_BYTES=16*1024*1024;
 const ENTRY_COUNT_LIMIT=256;
 type Row={key:string;version:number;payload:string;digest:string;bytes:number;touchedAt:number};
+type MetaRow={key:string;version:number;bytes:number;touchedAt:number};
 export type CacheInputs={text:string;options:ConvertOptions;globalNames:{key:string;value:string}[];bookNames:{key:string;value:string}[];dictionarySignature:string};
 const encoder=new TextEncoder();
 async function sha256(value:string){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(value)))].map(x=>x.toString(16).padStart(2,'0')).join('');}
@@ -35,10 +36,15 @@ export const convertCacheMetrics={hits:0,misses:0,writes:0,failures:0};
 export class ConvertCache {
   readonly database:Dexie;
   readonly entries:Table<Row,string>;
+  readonly meta:Table<MetaRow,string>;
   private clock=0;
   constructor(name=CONVERT_CACHE_DB,private totalBytes=CONVERT_CACHE_TOTAL_BYTES,private entryBytes=CONVERT_CACHE_ENTRY_BYTES){
     this.totalBytes=Math.min(totalBytes,CONVERT_CACHE_TOTAL_BYTES);this.entryBytes=Math.min(entryBytes,CONVERT_CACHE_ENTRY_BYTES);
-    this.database=new Dexie(name);this.database.version(1).stores({entries:'key,touchedAt'});this.entries=this.database.table('entries');
+    this.database=new Dexie(name);
+    this.database.version(1).stores({entries:'key,touchedAt'});
+    this.database.version(2).stores({entries:'key,touchedAt',meta:'key,touchedAt'});
+    this.entries=this.database.table('entries');
+    this.meta=this.database.table('meta');
   }
   async get(key:string|undefined,text:string):Promise<Token[]|undefined>{
     if(!key)return undefined;
@@ -46,9 +52,17 @@ export class ConvertCache {
       const row=await this.entries.get(key);
       if(row&&row.version===CONVERT_CACHE_VERSION&&typeof row.payload==='string'&&row.bytes===encoder.encode(row.payload).byteLength+256&&row.bytes<=this.entryBytes&&await sha256(row.payload)===row.digest){
         const tokens:unknown=JSON.parse(row.payload);
-        if(validTokens(tokens,text)){await this.entries.update(key,{touchedAt:this.touch()});convertCacheMetrics.hits++;return tokens;}
+        if(validTokens(tokens,text)){
+          const touchedAt=this.touch();
+          await Promise.all([
+            this.entries.update(key,{touchedAt}),
+            this.meta.put({key,version:row.version,bytes:row.bytes,touchedAt}).catch(()=>{}),
+          ]);
+          convertCacheMetrics.hits++;
+          return tokens;
+        }
       }
-      if(row)await this.entries.delete(key);
+      if(row)await Promise.all([this.entries.delete(key),this.meta.delete(key).catch(()=>{})]);
       convertCacheMetrics.misses++;
     }catch{convertCacheMetrics.failures++;}
     return undefined;
@@ -59,17 +73,36 @@ export class ConvertCache {
     try{
       const payload=JSON.stringify(tokens),bytes=encoder.encode(payload).byteLength+256;
       if(bytes>this.entryBytes||bytes>this.totalBytes)return;
-      const row:Row={key,version:CONVERT_CACHE_VERSION,payload,digest:await sha256(payload),bytes,touchedAt:this.touch()};
+      const touchedAt=this.touch();
+      const row:Row={key,version:CONVERT_CACHE_VERSION,payload,digest:await sha256(payload),bytes,touchedAt};
+      const metaRow:MetaRow={key,version:CONVERT_CACHE_VERSION,bytes,touchedAt};
       // Hashing stays outside the transaction: awaiting WebCrypto inside an
       // IndexedDB transaction can close it before the write.
-      await this.database.transaction('rw',this.entries,async()=>{
-        const previous=await this.entries.toArray();let used=bytes,count=1;
-        const keep=previous.filter(r=>r.key!==key&&r.version===CONVERT_CACHE_VERSION&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=this.entryBytes&&Number.isFinite(r.touchedAt)&&typeof r.payload==='string'&&r.bytes===encoder.encode(r.payload).byteLength+256);
-        const keepKeys=new Set(keep.map(r=>r.key));const remove=previous.filter(r=>r.key!==key&&!keepKeys.has(r.key)).map(r=>r.key);
+      await this.database.transaction('rw',[this.entries,this.meta],async()=>{
+        const [entryCount,metaRows]=await Promise.all([this.entries.count(),this.meta.toArray()]);
+        let existing:MetaRow[];
+        if(metaRows.length===entryCount){
+          existing=metaRows;
+        }else{
+          // Reconcile metadata lazily if the cache upgraded from v1 or entries were mutated externally.
+          const all=await this.entries.toArray();
+          existing=all.map(r=>({key:r.key,version:r.version,bytes:r.bytes,touchedAt:r.touchedAt}));
+          await this.meta.clear();
+          if(existing.length)await this.meta.bulkPut(existing);
+        }
+        let used=bytes,count=1;
+        const keep=existing.filter(r=>r.key!==key&&r.version===CONVERT_CACHE_VERSION&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=this.entryBytes&&Number.isFinite(r.touchedAt));
+        const keepKeys=new Set(keep.map(r=>r.key));
+        const remove=existing.filter(r=>r.key!==key&&!keepKeys.has(r.key)).map(r=>r.key);
         for(const item of keep){used+=item.bytes;count++;}
         keep.sort((a,b)=>a.touchedAt-b.touchedAt||a.key.localeCompare(b.key));
         for(const item of keep){if(used<=this.totalBytes&&count<=ENTRY_COUNT_LIMIT)break;remove.push(item.key);used-=item.bytes;count--;}
-        await this.entries.bulkDelete(remove);await this.entries.put(row);
+        if(remove.length){
+          await this.entries.bulkDelete(remove);
+          await this.meta.bulkDelete(remove);
+        }
+        await this.entries.put(row);
+        await this.meta.put(metaRow);
       });
       convertCacheMetrics.writes++;
     }catch{convertCacheMetrics.failures++;}

@@ -1,3 +1,5 @@
+import '../styles/library-management.css';
+
 interface Props {
   label: string;
   checked: boolean;

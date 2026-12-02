@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {isAndroidApp} from '../../../core/runtime-origin';
-import {backgroundAiManager} from '../../ai/services/background-ai-manager';
+import {backgroundAiChannel} from '../../ai/services/background-ai-channel';
 import '../styles/pull-to-refresh.css';
 
 const THRESHOLD_PX = 68;
@@ -8,7 +8,7 @@ const MAX_PULL_PX = 108;
 
 function isBlockedTarget(target:EventTarget|null):boolean{
   if(!(target instanceof Element))return false;
-  if(target.closest('input,textarea,select,[contenteditable="true"],[data-ptr-block],.overlay,.dialog,.reader-panel,.book-action-sheet,.book-action-overlay,.stv-word-popup,.bg-activity-card,.reader-text-actions,.sidebar nav,.floating-tools'))return true;
+  if(target.closest('input,textarea,select,[contenteditable="true"],[data-ptr-block],.overlay,.dialog,.reader-panel,.adaptive-sheet,.adaptive-scrim,.adaptive-dock,.book-action-sheet,.book-action-overlay,.stv-word-popup,.word-bottom-sheet,.bg-activity-card,.reader-text-actions,.sidebar nav,.floating-tools'))return true;
   let el:Element|null=target;
   while(el&&el!==document.documentElement&&el!==document.body){
     if(el.scrollTop>0&&el.scrollHeight>el.clientHeight)return true;
@@ -74,7 +74,7 @@ export function AndroidPullToRefresh({
       startRef.current=null;
       pullRef.current=0;
       if(distance>=THRESHOLD_PX&&!refreshingRef.current){
-        if(backgroundAiManager.getSnapshot().running){
+        if(backgroundAiChannel.getSnapshot().running){
           setPull(0);
           notify('Đang dịch AI hoặc tải offline; hãy dừng tác vụ trước khi tải lại trang.');
           return;

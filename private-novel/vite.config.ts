@@ -47,11 +47,17 @@ function isCacheableStatic(response, expectedPath) {
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    for (const path of SHELL_URLS) {
-      const response = await fetch(path, { cache: 'reload', redirect: 'error' });
-      if (!isCacheableStatic(response, path)) throw new Error('Invalid shell response for ' + path);
-      await cache.put(path, response);
-    }
+    const concurrency = 6;
+    let index = 0;
+    const workers = Array.from({ length: Math.min(concurrency, SHELL_URLS.length) }, async () => {
+      while (index < SHELL_URLS.length) {
+        const path = SHELL_URLS[index++];
+        const response = await fetch(path, { cache: 'reload', redirect: 'error' });
+        if (!isCacheableStatic(response, path)) throw new Error('Invalid shell response for ' + path);
+        await cache.put(path, response);
+      }
+    });
+    await Promise.all(workers);
     await self.skipWaiting();
   })());
 });
@@ -142,20 +148,26 @@ function androidBuildMeta(info:{versionCode:number;versionName:string;bundleId:s
     },
   };
 }
-export default defineConfig(({mode})=>{
+export default defineConfig(({mode,command})=>{
   const isAndroid=mode==='android';
   const isOtaBuild=isAndroid&&process.env.THU_PHONG_OTA_BUILD==='1';
   const androidVersion=isAndroid?readAndroidVersionInfo():undefined;
+  const appVersion=process.env.VITE_APP_VERSION?.trim()||(command==='build'?(isAndroid?`android-${androidVersion!.bundleId}`:`web-${new Date().toISOString().slice(0,10).replace(/-/g,'')}`):undefined);
+  const define:Record<string,string>={};
+  if(isAndroid){
+    define['import.meta.env.VITE_TTS_GATEWAY']=JSON.stringify('capcut-v2');
+    define['import.meta.env.VITE_CONVERT_SERVER_ORIGIN']=JSON.stringify('');
+    define['import.meta.env.VITE_APP_BUNDLE_ID']=JSON.stringify(androidVersion!.bundleId);
+    define['import.meta.env.VITE_APP_VERSION_NAME']=JSON.stringify(androidVersion!.versionName);
+  }
+  if(appVersion){
+    define['import.meta.env.VITE_APP_VERSION']=JSON.stringify(appVersion);
+  }
   return {
     plugins:isAndroid
       ?[react(),...(isOtaBuild?[]:[pdfAssets(),androidDictionaries()]),androidBuildMeta(androidVersion!)]
       :[react(),pdfAssets(),pwaAppShell()],
-    define:isAndroid?{
-      'import.meta.env.VITE_TTS_GATEWAY':JSON.stringify('capcut-v2'),
-      'import.meta.env.VITE_CONVERT_SERVER_ORIGIN':JSON.stringify(''),
-      'import.meta.env.VITE_APP_BUNDLE_ID':JSON.stringify(androidVersion!.bundleId),
-      'import.meta.env.VITE_APP_VERSION_NAME':JSON.stringify(androidVersion!.versionName),
-    }:undefined,
+    define:Object.keys(define).length?define:undefined,
     server:{port:5173,strictPort:true},
     build:{sourcemap:false},
   };

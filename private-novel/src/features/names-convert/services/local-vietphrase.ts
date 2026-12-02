@@ -1,7 +1,7 @@
 import {db} from '../../../core/db';
 import {uid} from '../../../core/domain';
 import {convertBackend} from './convert-server-client';
-import {meanings} from './language';
+import {meanings} from './name-images';
 
 export const LOCAL_VIETPHRASE_KEY='local-vietphrase-overrides';
 const settingKey=LOCAL_VIETPHRASE_KEY;

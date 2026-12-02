@@ -18,12 +18,11 @@ function stable(value:unknown):unknown{
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,stable(item)]));
   return value;
 }
-export function completedAiIdentity(source:AiReadingSource,settings:ReadingAiSettings,names:Names):string{
-  const {model:_model,modelMode:_mode,fallbackModels:_fallback,fallbackOrder:_fallbackOrder,autoModels:_autoModels,splitParts:_splitParts,...contentSettings}=settings;
-  return JSON.stringify(stable([source.bookId,source.id,source.revision,source.text,contentSettings,filterNamesForText(source.text,names)]));
+export function completedAiIdentity(source:AiReadingSource,_settings?:ReadingAiSettings,_names?:Names):string{
+  return JSON.stringify([source.bookId,source.id,source.revision,source.text]);
 }
-/** Survives retain() during a preference change, bounded to current + next chapters.
- * Persistent cache remains authoritative after leaving the reader/reloading. */
+/** Survives retain() during a preference change, bounded to recent chapters.
+ * Persistent durable store remains authoritative after leaving the reader/reloading. */
 export class AiCompletedMemory<T extends AiTranslateClientResponse>{
   private values=new Map<string,T>();
   get(source:AiReadingSource,settings:ReadingAiSettings,names:Names):T|undefined{
@@ -32,7 +31,7 @@ export class AiCompletedMemory<T extends AiTranslateClientResponse>{
   set(source:AiReadingSource,settings:ReadingAiSettings,names:Names,result:T){
     if(!mayReuseCompletedAi(settings)||!validCompletedAi(result))return;
     const key=completedAiIdentity(source,settings,names);this.values.delete(key);this.values.set(key,result);
-    while(this.values.size>16)this.values.delete(this.values.keys().next().value!);
+    while(this.values.size>32)this.values.delete(this.values.keys().next().value!);
   }
   delete(source:AiReadingSource,settings:ReadingAiSettings,names:Names){
     if(mayReuseCompletedAi(settings))this.values.delete(completedAiIdentity(source,settings,names));

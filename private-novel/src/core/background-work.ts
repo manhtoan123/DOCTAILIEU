@@ -7,7 +7,7 @@ export interface BackgroundWorkPayload {
   progress:number;
   max:number;
   indeterminate:boolean;
-  taskKind:'chapter'|'offline'|'both';
+  taskKind:'chapter'|'prewarm'|'offline'|'both';
 }
 
 export interface BackgroundWorkFinishPayload {

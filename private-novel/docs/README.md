@@ -20,7 +20,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 
 | Chủ đề | Tài liệu đầu vào | Tài liệu chi tiết khi cần |
 |---|---|---|
-| Thiết kế lại UI chuẩn app | [Đặc tả UI/UX Thư Phòng (Opus 5.5 + REA)](UI-REDESIGN-SPEC.md) | [Nghiên cứu MTC 1.3.2 & 5 app đọc truyện](APP-UI-REDESIGN-RESEARCH.md), hệ token Trắng/Giấy/Tối, gỡ CSS STV, ràng buộc E2E và [bộ skill UI/Mobile](SKILLS-REFERENCE.md) |
+| Thiết kế lại UI chuẩn app | [Đặc tả UI/UX Thư Phòng (Opus 5.5 + REA)](UI-REDESIGN-SPEC.md), [Xu hướng & Kim chỉ nam Web vs App](WEB-VS-APP-UX-GUIDE.md) | [Nghiên cứu MTC 1.3.2 & 5 app đọc truyện](APP-UI-REDESIGN-RESEARCH.md), hệ token Trắng/Giấy/Tối, thang chữ/mật độ 2 bề mặt, gỡ CSS STV, ràng buộc E2E và [bộ skill UI/Mobile](SKILLS-REFERENCE.md) |
 | Giao diện đọc gọn | [Tủ sách, nhập, thông tin truyện và cài đặt](QUIET-UI.md) | Đường dẫn Album, tìm kiếm, điều hướng và bằng chứng kiểm tra |
 | Nghe trong lúc AI streaming | [Nghe streaming TXT](AI-STREAMING-LISTEN-2026-11-02.md) | Đọc đoạn đã đóng, tự chờ/nối theo thứ tự khi bản dịch đổi; EPUB chỉ prefix đã kiểm tra |
 | Đổi model giữ chương đã dịch | [Giữ cache hoàn tất](AI-COMPLETED-CHAPTER-REUSE-2026-11-02.md) | Auto/Fixed/model mới chỉ áp dụng khi chưa có bản hoàn tất tương thích; không tái dùng từng phần khác model |

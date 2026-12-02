@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {openNamePanel} from './_helpers/reader-panels';
 test('RAW default avoids dictionary download; title opens book details; headphones speak AI with book-only names',async({page})=>{
  let dictionaries=0,tts:string[]=[],requests:any[]=[];
  await page.route('**/api/dictionaries/**',route=>{dictionaries++;return route.abort();});
@@ -12,7 +13,7 @@ test('RAW default avoids dictionary download; title opens book details; headphon
 });
 test('Tập Name is editable and loadable from Reader and empty album deletes directly',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+ await openNamePanel(page);
  const dialog=page.getByRole('dialog',{name:'Name riêng của truyện',exact:true});
  await expect(dialog.getByRole('button',{name:'Names chung',exact:true})).toHaveCount(0);
  await dialog.getByRole('button',{name:'Tập Name',exact:true}).click();

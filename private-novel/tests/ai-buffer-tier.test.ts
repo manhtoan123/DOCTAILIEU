@@ -4,6 +4,7 @@ import {db} from '../src/core/db';
 import {DEFAULT_AI_BUFFER_TIER,normalizeAiBufferTier,resolveBufferTierModels,selectBufferTierLevel,selectBufferTierModel} from '../src/features/ai/services/ai-buffer-tier';
 import {AI_DEFAULTS,AiReadingSession,aiReadingKey,type AiReadingSource} from '../src/features/ai/services/ai-reading';
 import {readCompletedAiReadingCache,writeAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 import {AiTranslateClientError} from '../src/features/ai/services/ai-translate';
 import {validateSharedRecord} from '../src/features/sync-cloud/services/shared-state-schema';
 
@@ -91,6 +92,7 @@ describe('AiReadingSession runtime preferredModels & soft cooldown', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     await db.delete();
     await db.open();
+    await aiTranslationStore.deleteDatabase();
     await db.books.put({ id: 'tier-book', title: 'Test', author: '', createdAt: 1, updatedAt: 1, status: 'ready', charCount: 100, chapterCount: 4 });
     await db.chapters.bulkPut([1, 2, 3, 4].map(n => ({ id: `ch-${n}`, bookId: 'tier-book', order: n - 1, title: `Ch ${n}`, text: `第${n}章\n测试内容`, revision: 1, sourceId: 'orig' })));
   });

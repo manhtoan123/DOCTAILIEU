@@ -1,4 +1,6 @@
 :root{
+  --font-ui:'Be Vietnam Pro',ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-display:'Lora','Be Vietnam Pro',Georgia,serif;
   --ui-page:#f5f7f4;--ui-surface:#ffffff;--ui-surface-raised:#ffffff;
   --ui-inset:#f7f9f6;--ui-hover:#edf3e9;--ui-selected:#e3eee1;
   --ui-text:#26392e;--ui-muted:#526450;
@@ -14,7 +16,15 @@
   --e1:0 1px 3px rgba(0,0,0,.06);--e2:0 6px 20px rgba(0,0,0,.12);--e3:0 -8px 28px rgba(0,0,0,.16);
   --z-chrome:30;--z-status-lane:32;--z-nav:40;--z-ptr:45;--z-scrim:60;--z-sheet:61;--z-text-actions:82;--z-word-popup:85;--z-toast:90;--z-worker:95;
   --safe-b:env(safe-area-inset-bottom,0px);--nav-h:62px;
+  --fs-page:25px;--fs-detail:22px;--fs-section:18px;--fs-card-title:18px;
+  --fs-body:15px;--fs-ui:14px;--fs-control:13.5px;--fs-meta:12px;--fs-micro:11px;
+  --ctrl-h:44px;--ctrl-h-sm:40px;--ctrl-h-lg:48px;--toc-row-h:50px;
   color-scheme:light;
+}
+:root[data-surface="web"]{
+  --fs-page:22px;--fs-detail:22px;--fs-section:16.5px;--fs-card-title:15px;
+  --fs-body:13.5px;--fs-ui:13.5px;--fs-control:13px;--fs-meta:12px;--fs-micro:11px;
+  --ctrl-h:34px;--ctrl-h-sm:30px;--ctrl-h-lg:38px;--toc-row-h:38px;
 }
 :root[data-ui-theme=sepia]{
   --ui-page:#e5d2b3;--ui-surface:#f7ead3;--ui-surface-raised:#fbf3e3;
@@ -47,23 +57,37 @@
 }
 .reader{
   --rd-bg:#eae4d3;--rd-ink:#222222;--rd-muted:#665e4d;--rd-chrome:#e4dcc8;
-  --rd-speaking-bg:#f1dc9a;--rd-speaking-ink:#202020;
+  --rd-speaking-bg:#c6a452;--rd-speaking-ink:inherit;
 }
 .reader.theme-light{
   --rd-bg:#ffffff;--rd-ink:#222222;--rd-muted:#5f6661;--rd-chrome:#f4f6f3;
-  --rd-speaking-bg:#fff0a6;--rd-speaking-ink:#202020;
+  --rd-speaking-bg:#cfb258;--rd-speaking-ink:inherit;
 }
 .reader.theme-dark{
   --rd-bg:#161b19;--rd-ink:#cbd1c8;--rd-muted:#98a499;--rd-chrome:#1f2622;
-  --rd-speaking-bg:#3d3920;--rd-speaking-ink:#f1e6b0;
+  --rd-speaking-bg:#b49d56;--rd-speaking-ink:inherit;
 }
 .reader.theme-gray{
   --rd-bg:#2b3030;--rd-ink:#dde0d8;--rd-muted:#adb5ae;--rd-chrome:#232828;
-  --rd-speaking-bg:#3d3920;--rd-speaking-ink:#f1e6b0;
+  --rd-speaking-bg:#b49d56;--rd-speaking-ink:inherit;
+}
+.reader[data-canvas-preset=simple-paper]{
+  --rd-bg:#faf7f2;--rd-ink:#2a241e;--rd-muted:#685e52;--rd-chrome:#eae2d3;
+  --rd-accent:#92400e;--rd-accent-ink:#ffffff;--rd-speaking-bg:#d6b76a;--rd-speaking-ink:inherit;
+}
+.reader[data-canvas-preset=classic-gold]{
+  --rd-bg:#f4ecd8;--rd-ink:#3e3427;--rd-muted:#6d5f4d;--rd-chrome:#e4d6bc;
+  --rd-accent:#78350f;--rd-accent-ink:#ffffff;--rd-speaking-bg:#c9a857;--rd-speaking-ink:inherit;
 }
 .reader[data-canvas-preset=sage]{
-  --rd-chrome:#c8ddc7;--rd-speaking-bg:#f4e7a1;--rd-speaking-ink:#202020;
+  --rd-bg:#d5e8d4;--rd-ink:#1f3326;--rd-muted:#47604e;--rd-chrome:#c8ddc7;
+  --rd-speaking-bg:#a9b858;--rd-speaking-ink:inherit;
+}
+.reader[data-canvas-preset=warm-dark]{
+  --rd-bg:#2d2211;--rd-ink:#d1cdc7;--rd-muted:#8f897e;--rd-chrome:#181a1b;
+  --rd-accent:#9f6931;--rd-accent-ink:#fff8eb;--rd-speaking-bg:#b4923a;--rd-speaking-ink:inherit;
 }
 .reader[data-canvas-preset=oled]{
-  --rd-chrome:#121412;--rd-speaking-bg:#2e2b14;--rd-speaking-ink:#eadfa6;
+  --rd-bg:#000000;--rd-ink:#b8bdb8;--rd-muted:#858c85;--rd-chrome:#121412;
+  --rd-speaking-bg:#9c8848;--rd-speaking-ink:inherit;
 }

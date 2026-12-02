@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openSpeechPanel} from './_helpers/reader-panels';
 import {zipSync,strToU8} from 'fflate';
 import {readFileSync} from 'node:fs';
 test.beforeEach(async({page})=>{if(process.env.AI_LATENCY_BUILT_PREVIEW==='1'){const body=readFileSync('.dsh-tmp/ai-latency-impl/fixture-bridge.js','utf8');await page.route('**/src/**',r=>r.fulfill({contentType:'application/javascript',body}));}});
@@ -23,7 +24,7 @@ test('out-of-order responses show a contiguous preview, cap concurrency and allo
  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect(page.getByLabel('Tiến độ dịch chương')).toContainText('Đã xong 2/3 phần');
  await expect(page.locator('.prose')).toContainText(translated[0]);await expect(page.locator('.prose')).not.toContainText(translated[2]);expect(max).toBe(2);expect(calls).toEqual([0,1,2]);
  const state=await cache(page);expect(state.full).toBe(0);expect(state.raw).toBe(raw);
- await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.getByRole('button',{name:'▶ Nghe sách',exact:true}).click();await expect(page.getByRole('button',{name:'▶ Nghe CapCut',exact:true})).toBeEnabled();expect(tts).toBe(0);
+ await openSpeechPanel(page);await expect(page.getByRole('button',{name:'▶ Nghe CapCut',exact:true})).toBeEnabled();expect(tts).toBe(0);
  held.release();await expect(page.locator('.reader-convert-status:not(.ai-model-notice)')).toHaveCount(0);await expect(page.locator('.prose [data-paragraph]')).toHaveText(translated);await expect(page.getByLabel('Tiến độ dịch chương')).toHaveCount(0);
  expect((await cache(page)).full).toBe(1);expect(tts).toBe(0);
 });

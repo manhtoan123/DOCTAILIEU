@@ -80,8 +80,35 @@
 .name-discovery-row[data-selected="true"] { background: var(--name-selected); }
 .name-discovery-row label { flex-direction: row; align-items: center; min-height: 44px; cursor: pointer; }
 .name-discovery-row input[type="checkbox"] { flex: none; accent-color: var(--ink); }
-.name-discovery-row small { grid-column: 2; }
+.name-discovery-row small { grid-column: 1 / -1; color: var(--rd-muted, var(--ui-muted)); font-size: 12px; }
+.name-discovery-range { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: 13px; }
+.name-discovery-range label { display: inline-flex; align-items: center; gap: .3rem; }
+.name-discovery-range input[type="number"] { width: 72px; min-height: 36px; }
+.qa-preview-box { border: 1px solid var(--name-border); border-radius: 8px; padding: .6rem; background: var(--paper); display: grid; gap: .45rem; }
+.qa-issue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; max-height: 52vh; overflow: auto; }
+.qa-issue-item { border: 1px solid var(--name-border); border-radius: 8px; padding: .55rem .65rem; background: var(--paper); display: grid; gap: .4rem; }
+.qa-issue-ignored { opacity: .65; }
+.qa-issue-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .6rem; }
+.qa-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .4rem; }
+.qa-compare-grid > div { padding: .35rem .5rem; border-radius: 6px; background: var(--name-inset); font-size: 12.5px; line-height: 1.45; }
+.qa-compare-grid p { margin: .15rem 0 0; white-space: pre-wrap; }
+.qa-issue-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.qa-issue-actions button { min-height: 34px; font-size: 12.5px; }
+.qa-empty { font-size: 13px; }
 .name-discovery summary { cursor: pointer; padding-block: .25rem; }
+.name-discovery-copy { display: grid; gap: .4rem; margin-top: .35rem; }
+.name-discovery-copy textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: 13px/1.55 Consolas, ui-monospace, monospace;
+}
+.name-discovery-copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
 .name-discovery details details { margin-left: .85rem; }
 .name-discovery ul { margin: .25rem 0; padding-left: 1.5rem; }
 .name-discovery pre { white-space: pre-wrap; font: inherit; }

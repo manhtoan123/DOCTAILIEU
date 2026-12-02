@@ -18,21 +18,25 @@ import {AiChapterJob,AI_CHAPTER_LIMITS,EPUB_AI_CHAPTER_LIMITS,selectAiChapterBud
 import {splitAiText,runAiParts,aiQuotaFeedback,withAiRequestCapacity,AI_TEXT_REQUEST_CHARS,type AiPart,type AiPartsControl,type AiPartsProgress,type AiPartRecord,type PolishPartsResume} from './ai-parts';
 import {AiJobHandoff} from './ai-job-handoff';
 import {AiCompletedMemory,mayReuseCompletedAi,validCompletedAi} from './ai-completed-reuse';
+import type {AiPersistResult,AiTranslationFormat} from './ai-translation-store';
+import {createAiSummaryStreamFilter,extractAiSummaryTrailer,type ChapterContextSnapshot} from './ai-chapter-context';
 export type {ReadingAiSettings} from '../types/ai-settings-type';
 import type {ReadingAiSettings} from '../types/ai-settings-type';
 import {AiRunMetrics,aiMetricPartPath,aiFallbackCause} from './ai-metrics';
 export {AI_DEFAULTS,aiBookSettingsKey,queueAiSettings,readReadingAiSettings} from './ai-settings';
 export interface AiReadingSource {bookId:string;id:string;revision:number;text:string;/** Paired editorial data; text and progress offsets remain Convert. */polishPairs?:PolishPair[];polishPreserveLines?:boolean}
-export interface AiReadingRequestOptions {/** Internal parent work correlation, excluded from cache identity. */logMetrics?:AiRunMetrics;logPartPath?:string;automatic?:boolean;renewBudget?:boolean;isPrewarm?:boolean;/** Explicit user retranslate: skip reading cached chapter/parts and replace cache on completion. */bypassCache?:boolean;/** Runtime admission policy, never persisted. */immediate?:boolean;/** Runtime-only model priority order for buffer-based tiering; excluded from cache identity. */preferredModels?:string[];requestLimit?:AiRequestLimit;skipFailedPolishParts?:boolean;/** Shared live role for nested sessions; not part of cache identity. */isForeground?:()=>boolean;onLease?:(lease:AiLeaseInfo)=>void;onRelease?:(leaseIdHash:string)=>void}
+export interface AiReadingRequestOptions {/** Internal parent work correlation, excluded from cache identity. */logMetrics?:AiRunMetrics;logPartPath?:string;automatic?:boolean;renewBudget?:boolean;isPrewarm?:boolean;/** Explicit user retranslate: skip reading cached chapter/parts and replace cache on completion. */bypassCache?:boolean;/** Runtime admission policy, never persisted. */immediate?:boolean;/** Runtime-only model priority order for buffer-based tiering; excluded from cache identity. */preferredModels?:string[];requestLimit?:AiRequestLimit;skipFailedPolishParts?:boolean;/** Shared live role for nested sessions; not part of cache identity. */isForeground?:()=>boolean;onLease?:(lease:AiLeaseInfo)=>void;onRelease?:(leaseIdHash:string)=>void;/** Optional pre-snapshotted local cross-chapter context for nested sessions. */chapterContext?:ChapterContextSnapshot|null;disableChapterContext?:boolean}
 /** Wrapper used by tests/Reader: optional third argument carries safe lease evidence. */
 export type AiReadingTranslate=(input:AiTranslateClientRequest,signal:AbortSignal,onLease?:(lease:AiLeaseInfo)=>void,onText?:(text:string)=>void,immediate?:boolean,avoidKeySlot?:number,logContext?:import('../../../shared/types/ai-log').AiLogRequestContext)=>Promise<AiTranslateClientResponse>;
 export interface AiReadingCache {
-  /** Opt-in whole-chapter reuse after changing model preferences; never for parts. */
-  readCompleted?:AiReadingCache['read'];
+  /** Opt-in whole-chapter reuse after changing model/prompt/Name preferences; never for parts. */
+  readCompleted?:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],signal?:AbortSignal,options?:{format?:AiTranslationFormat})=>Promise<AiTranslateClientResponse|undefined>;
+  writeCompleted?:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],result:AiTranslateClientResponse,signal?:AbortSignal,options?:{format?:AiTranslationFormat})=>Promise<AiPersistResult>;
   read:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],signal?:AbortSignal)=>Promise<AiTranslateClientResponse|undefined>;
   write:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],result:AiTranslateClientResponse,signal?:AbortSignal)=>Promise<boolean>;
   readParts?:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],plan:string,signal?:AbortSignal,legacyIdentity?:boolean)=>Promise<AiPartRecord[]>;
   writePart?:(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],plan:string,id:string,result:AiTranslateClientResponse,signal?:AbortSignal)=>Promise<boolean>;
+  readChapterContext?:(source:AiReadingSource,signal?:AbortSignal)=>Promise<ChapterContextSnapshot|undefined>;
 }
 export function legacyAiReadingKey(source:AiReadingSource,settings:ReadingAiSettings,names:{key:string;value:string}[],includeAutoModels=false):string{
   // Fallback priority only changes retry order, so existing complete translations remain reusable.
@@ -53,6 +57,7 @@ export class AiReadingSession {
   private modelBusyUntil=new Map<string,number>();
   private tierSoftCooldown=new Map<string,number>();
   private cache=new Map<string,AiTranslateClientResponse>();
+  private cacheChapter=new Map<string,string>();
   private completed=new AiCompletedMemory<AiTranslateClientResponse>();
   private resultFacts=new AiResultFactsStore();
   private parts=new Map<string,Map<string,AiTranslateClientResponse>>();
@@ -60,23 +65,25 @@ export class AiReadingSession {
   private polishRun?:{key:string;identity:string;resume:PolishPartsResume};
   private progress=new Map<string,AiPartsProgress>();
   private listeners=new Map<string,Set<(state:AiPartsProgress)=>void>>();
-  private pending=new Map<string,{controller:AbortController;promise:Promise<AiTranslateClientResponse>;handoff:AiJobHandoff;primaryModel:string}>();
+  private pending=new Map<string,{controller:AbortController;promise:Promise<AiTranslateClientResponse>;handoff:AiJobHandoff;primaryModel:string;committing?:boolean}>();
   private capacity?:{model:string;until:number};
   private budgets=new Map<string,AiChapterBudget>();
   private hybridMemory=new Map<string,HybridMemory>();
   constructor(private translate:AiReadingTranslate=aiTranslate,private persisted?:AiReadingCache,private onQuota?:(delay:number,pause:boolean)=>void,private observeMetrics=true,sharedRecovery?:AiRecovery,private sharedControl?:AiPartsControl,private planOutput=true){if(sharedRecovery)this.recovery=sharedRecovery;}
-  retain(keys:string[]){this.resultFacts.retain(keys);const keep=new Set(keys);if(this.polishRun&&!keep.has(this.polishRun.key))this.polishRun=undefined;for(const [key,job] of this.pending)if(!keep.has(key)){this.clearPreview(key);job.handoff.close();job.controller.abort();this.pending.delete(key);}for(const map of [this.cache,this.parts,this.partPlans,this.progress,this.listeners,this.budgets,this.hybridMemory])for(const key of map.keys())if(!keep.has(key))map.delete(key);}
-  /** Cancel in-flight jobs not in `keepPendingKeys`, while retaining completed translations/facts/budgets in RAM. */
-  cancelPendingExcept(keepPendingKeys:string[],maxCompleted=16){
+  retain(keys:string[]){this.resultFacts.retain(keys);const keep=new Set(keys);if(this.polishRun&&!keep.has(this.polishRun.key))this.polishRun=undefined;for(const [key,job] of this.pending)if(!keep.has(key)){this.clearPreview(key);job.handoff.close();job.controller.abort();this.pending.delete(key);}for(const map of [this.cache,this.cacheChapter,this.parts,this.partPlans,this.progress,this.listeners,this.budgets,this.hybridMemory])for(const key of map.keys())if(!keep.has(key))map.delete(key);}
+  /** Cancel in-flight jobs not in `keepPendingKeys`, while preserving committing writes and completed translations in RAM. */
+  cancelPendingExcept(keepPendingKeys:string[],maxCompleted=32){
     const keepPending=new Set(keepPendingKeys);
+    for(const [key,job] of this.pending)if(job.committing)keepPending.add(key);
     if(this.polishRun&&!keepPending.has(this.polishRun.key)&&!this.cache.has(this.polishRun.key))this.polishRun=undefined;
     for(const [key,job] of this.pending)if(!keepPending.has(key)){this.clearPreview(key);job.handoff.close();job.controller.abort();this.pending.delete(key);this.listeners.delete(key);}
     for(const map of [this.parts,this.partPlans,this.progress,this.listeners,this.hybridMemory])for(const key of map.keys())if(!keepPending.has(key)&&!this.cache.has(key))map.delete(key);
     while(this.cache.size>maxCompleted){
       const oldest=[...this.cache.keys()].find(k=>!keepPending.has(k));
       if(!oldest)break;
-      this.cache.delete(oldest);this.budgets.delete(oldest);
+      this.cache.delete(oldest);this.cacheChapter.delete(oldest);this.budgets.delete(oldest);
     }
+    for(const key of this.cacheChapter.keys())if(!this.cache.has(key))this.cacheChapter.delete(key);
     for(const key of this.budgets.keys())if(!keepPending.has(key)&&!this.cache.has(key))this.budgets.delete(key);
     this.resultFacts.retain([...this.cache.keys(),...keepPending]);
   }
@@ -123,14 +130,18 @@ export class AiReadingSession {
     const wholeShort=this.planOutput&&!validate&&!source.polishPairs&&source.text.length<AI_WHOLE_CHAPTER_CHARS;
     if(settings.hybrid&&(!hasHybridFirstModel(settings)||!hybridTemplateValid(settings.userPromptTemplate)))return Promise.reject(new AiTranslateClientError('invalid_prompt','Dịch kết hợp cần model ưu tiên cho nửa đầu và đúng một {{text}}.'));
     const key=aiReadingKey(source,settings,names);
+    const reuseCompleted=!!this.persisted?.readCompleted&&this.planOutput&&!validate&&!source.polishPairs&&mayReuseCompletedAi(settings);
+    const chapterToken=`${source.bookId}:${source.id}`;
     if(options.bypassCache){
-      this.cancel(key);this.cache.delete(key);this.parts.delete(key);this.partPlans.delete(key);this.hybridMemory.delete(key);this.completed.delete(source,settings,names);
+      this.cancel(key);this.cache.delete(key);this.cacheChapter.delete(key);this.parts.delete(key);this.partPlans.delete(key);this.hybridMemory.delete(key);this.completed.delete(source,settings,names);
+      if(reuseCompleted){
+        for(const [cachedKey,token] of this.cacheChapter)if(token===chapterToken){this.cache.delete(cachedKey);this.cacheChapter.delete(cachedKey);}
+      }
     }
     const cached=this.cache.get(key);if(cached){validate?.(cached);return Promise.resolve(cached);}
     const polishRun=source.polishPairs&&options.skipFailedPolishParts&&!this.persisted&&this.polishRun?.key===key?this.polishRun.resume:undefined;
-    const reuseCompleted=!!this.persisted?.readCompleted&&this.planOutput&&!validate&&!source.polishPairs&&mayReuseCompletedAi(settings);
     const kept=!options.bypassCache&&reuseCompleted?this.completed.get(source,settings,names):undefined;
-    if(kept){this.cache.set(key,kept);this.resultFacts.set(key,kept);return Promise.resolve(kept);}
+    if(kept){this.cache.set(key,kept);this.cacheChapter.set(key,chapterToken);this.resultFacts.set(key,kept);return Promise.resolve(kept);}
     const baseModels=readingAiModels(settings);
     const runtimeModels=settings.modelMode==='auto'&&options.preferredModels?.length?[...new Set(options.preferredModels.filter(isAiModelId))]:[];
     const models=runtimeModels.length?runtimeModels:baseModels;
@@ -160,6 +171,12 @@ export class AiReadingSession {
     const isForeground=options.isForeground??handoff.isForeground,allowedModel=(model:string)=>isForeground()||models.length===1||model!=='gemini-3.5-flash-lite';
     let lastKeySlot:number|undefined;
     const requestLease=options.onLease;
+    let chapterContextSnapshot:ChapterContextSnapshot|undefined=options.chapterContext??undefined;
+    const needsChapterContext=options.chapterContext===undefined&&!options.disableChapterContext&&!validate&&!source.polishPairs&&!!this.persisted?.readChapterContext;
+    const resolveChapterContext=async():Promise<ChapterContextSnapshot|undefined>=>{
+      if(!needsChapterContext)return chapterContextSnapshot;
+      return optionalAiCache(controller.signal,150,undefined,signal=>this.persisted!.readChapterContext!(source,signal));
+    };
     const preview=(text:string)=>{if(controller.signal.aborted)return;const previous=this.progress.get(key);if(!previous)return;const state={...previous,previewText:text};this.progress.set(key,state);for(const listener of this.listeners.get(key)||[])listener(state);};
     const send=async(text=source.text,context?:string,checkpoint?:AiCompletionCheckpoint,onLease?:(lease:AiLeaseInfo)=>void,onRelease?:(leaseIdHash:string)=>void)=>{
       const leaseNotify=onLease??requestLease,releaseNotify=onRelease??options.onRelease;
@@ -174,12 +191,14 @@ export class AiReadingSession {
         // Full-source overload still makes one attempt per model; no split/fan-out.
         try{
           job.check();handoff.model(model);
-          const result=await translateComplete({text,...settings,model,...(settings.hybrid?.rules&&!settings.continuation?{addressingRules:settings.hybrid.rules}:{}),...(context?{context}: {}),names:filterNamesForText(settings.continuation?names.map(n=>nameSourceKey(n.key)).join('\n'):text,names)},controller.signal,
+          const result=await translateComplete({text,...settings,model,...(settings.hybrid?.rules&&!settings.continuation?{addressingRules:settings.hybrid.rules}:{}),...(context?{context}: {}),...(chapterContextSnapshot?.text?{chapterContext:chapterContextSnapshot.text}:{}),names:filterNamesForText(settings.continuation?names.map(n=>nameSourceKey(n.key)).join('\n'):text,names)},controller.signal,
             (input,partId)=>this.recovery.run(model,controller.signal,()=>withAiRequestCapacity(control,controller.signal,()=>job.send(async()=>{
-              let ownedLease:string|undefined,attemptId:number|undefined,attemptEnded=false,draft='',previewActive=true;if(wholeShort)preview('');
+              let ownedLease:string|undefined,attemptId:number|undefined,attemptEnded=false,draft='',previewActive=true;const streamFilter=wholeShort?createAiSummaryStreamFilter(input.text):undefined;if(wholeShort)preview('');
               try{
                 const logPath=options.logPartPath?(wholeShort||!partId?options.logPartPath:aiMetricPartPath(partId,options.logPartPath)):wholeShort?'0':aiMetricPartPath(partId??'0');logMetrics?.attempt(model,logPath,lastError!==undefined);attemptId=logMetrics?.beginAttempt(model,logPath);
-                const response=await this.translate(requestLimit>2?{...input,reportFreeKeys:true}:input,controller.signal,lease=>{lastKeySlot=lease.keySlot;ownedLease=lease.leaseIdHash;if(lease.keysAvailable!==undefined)leaseCapacity={model,keys:lease.keysAvailable};leaseNotify?.(lease);},wholeShort?text=>{if(!previewActive||controller.signal.aborted)return;draft+=text;if(draft.length>512000)return;const end=draft.lastIndexOf('\n');if(end>=0)preview(draft.slice(0,end).trimEnd());}:undefined,options.immediate||false,options.immediate?lastKeySlot:undefined,logMetrics?.context(logPath,models.indexOf(model),lastError?aiFallbackCause(lastError):undefined,{contextChars:input.context?.length??0,strategy:wholeShort?'whole':'split',splitDepth:logPath.split('.').length-1})).catch(error=>{logMetrics?.failure(logPath,model,error);throw error;});
+                const rawResponse=await this.translate(requestLimit>2?{...input,reportFreeKeys:true}:input,controller.signal,lease=>{lastKeySlot=lease.keySlot;ownedLease=lease.leaseIdHash;if(lease.keysAvailable!==undefined)leaseCapacity={model,keys:lease.keysAvailable};leaseNotify?.(lease);},wholeShort?chunk=>{if(!previewActive||controller.signal.aborted)return;const safe=streamFilter?streamFilter.push(chunk):chunk;if(!safe)return;draft+=safe;if(draft.length>512000)return;const end=draft.lastIndexOf('\n');if(end>=0)preview(draft.slice(0,end).trimEnd());}:undefined,options.immediate||false,options.immediate?lastKeySlot:undefined,logMetrics?.context(logPath,models.indexOf(model),lastError?aiFallbackCause(lastError):undefined,{contextChars:(input.context?.length??0)+(input.chapterContext?.length??0),strategy:wholeShort?'whole':'split',splitDepth:logPath.split('.').length-1})).catch(error=>{logMetrics?.failure(logPath,model,error);throw error;});
+                const stripped=!validate&&!source.polishPairs?extractAiSummaryTrailer(rawResponse.result,input.text):{text:rawResponse.result};
+                const response=stripped.text!==rawResponse.result?{...rawResponse,result:stripped.text}:rawResponse;
                 // Validate inside the retry boundary too: copied STOP output
                 // from adapters must retry whole, never become a child split.
                 if(wholeShort)assertAiTranslationCoverage(input,response);
@@ -196,6 +215,10 @@ export class AiReadingSession {
       throw lastError;
     };
     const planned=async()=>{
+      if(needsChapterContext&&chapterContextSnapshot===undefined){
+        chapterContextSnapshot=await resolveChapterContext();
+        job.check();
+      }
       if(settings.hybrid&&!validate&&!wholeShort&&source.text.length>1800){logMetrics?.planSplit('hybrid');
         const cut=aiRecoveryCut(source.text,names.map(n=>nameSourceKey(n.key)));if(cut<=0||cut>=source.text.length)throw Error('Không thể chia hai nửa an toàn.');
         let memory=this.hybridMemory.get(key);if(!memory)this.hybridMemory.set(key,memory=new Map());
@@ -207,16 +230,16 @@ export class AiReadingSession {
           if(progress.text.length>512000)throw Error('Bản dịch vượt giới hạn hiển thị.');
           hybridLeaves[stage]=state.leafProgress;job.metrics?.tree(hybridLeaves[0]&&hybridLeaves[1]?{done:hybridLeaves[0].done+hybridLeaves[1].done,total:hybridLeaves[0].total+hybridLeaves[1].total}:undefined);if(stage===0)firstPartCount=state.total;job.metrics?.progress(progress.done+(stage?firstPartCount:0),progress.total+(stage?firstPartCount:0),progress.text,progress.recoveryPasses);this.progress.set(key,progress);for(const listener of this.listeners.get(key)||[])listener(progress);
         };
-        try{const [first,second,hash]=await runHybridStages(source,settings,relevant,JSON.stringify(['txt',cut]),memory,this.persisted,controller.signal,source.text.slice(0,cut),async(index,selected,cache,publish)=>{
+        try{const [first,second,hash]=await runHybridStages(source,settings,relevant,JSON.stringify(['txt',cut,...(chapterContextSnapshot?.fingerprint?[chapterContextSnapshot.fingerprint]:[])]),memory,this.persisted,controller.signal,source.text.slice(0,cut),async(index,selected,cache,publish)=>{
           let latest:AiPartsProgress|undefined,promptPreview:string|undefined;const progress=(state:AiPartsProgress)=>{latest=state;publish({...state,...(promptPreview?{promptPreview}:{})});};
           const session=new AiReadingSession((input,signal,onLease,onText,_immediate,avoidKeySlot,logContext)=>{job.check();if(input.continuation){promptPreview=aiUserPromptPreview(input);if(latest)progress(latest);}return job.send(()=>this.translate(input,signal,onLease,onText,options.immediate||false,options.immediate?avoidKeySlot:undefined,logContext));},cache,this.onQuota,false,this.recovery,undefined,false);sessions.push(session);
-          return session.request({...source,text:index?source.text.slice(cut):source.text.slice(0,cut)},selected,relevant,undefined,handoff.model,progress,{isForeground,immediate:options.immediate,logMetrics,logPartPath:aiMetricPartPath(String(index),options.logPartPath)}).then(result=>latest?.division?{...result,division:result.division??latest.division}:result);
+          return session.request({...source,text:index?source.text.slice(cut):source.text.slice(0,cut)},selected,relevant,undefined,handoff.model,progress,{isForeground,immediate:options.immediate,chapterContext:chapterContextSnapshot??null,logMetrics,logPartPath:aiMetricPartPath(String(index),options.logPartPath)}).then(result=>latest?.division?{...result,division:result.division??latest.division}:result);
         },emit);const result=hybridResult(first,second,hash);if(result.result.length>512000)throw Error('Bản dịch vượt giới hạn hiển thị.');return result;}finally{controller.signal.removeEventListener('abort',abort);abort();}
       }
       const protectedKeys=names.map(n=>nameSourceKey(n.key));if(validate)return send();
       // Legacy hybrid stages retain their own two-half contract and checkpoints.
       const remembered=this.partPlans.get(key),legacyParts=!this.planOutput?splitAiText(source.text,protectedKeys,settings.splitParts?1800:AI_TEXT_REQUEST_CHARS):undefined;
-      const proposed=source.polishPairs?remembered??planPolishText(source.text,source.polishPairs,settings):wholeShort?planAiText(source.text,protectedKeys,false):remembered??(legacyParts?{parts:legacyParts,plan:JSON.stringify([settings.splitParts?'txt-parallel-1':'txt-whole-1',legacyParts.map(p=>[p.start,p.end])])}:planAiText(source.text,protectedKeys,!!settings.splitParts));let parts=proposed.parts,plan=proposed.plan;
+      const proposed=source.polishPairs?remembered??planPolishText(source.text,source.polishPairs,settings):wholeShort?planAiText(source.text,protectedKeys,false):remembered??(legacyParts?{parts:legacyParts,plan:JSON.stringify([settings.splitParts?'txt-parallel-1':'txt-whole-1',legacyParts.map(p=>[p.start,p.end])])}:planAiText(source.text,protectedKeys,!!settings.splitParts));let parts=proposed.parts,plan=chapterContextSnapshot?.fingerprint&&!remembered?JSON.stringify([proposed.plan,chapterContextSnapshot.fingerprint]):proposed.plan;
       let completed=wholeShort&&remembered?.plan!==plan?undefined:this.parts.get(key);if(!completed)this.parts.set(key,completed=new Map());
       for(const [id,result] of completed)if(!models.includes(result.model))completed.delete(id);
       const usable=(rows:AiPartRecord[],targets:AiPart[])=>rows.filter(row=>(!wholeShort||row.id==='0'&&(row.response.division?.parts??1)===1)&&/^\d{1,4}(?:\/[01])*$/.test(row.id)&&targets.some(p=>p.id===row.id.split('/')[0])&&row.response.finishReason==='STOP'&&row.response.result.trim()&&models.includes(row.response.model));
@@ -299,7 +322,7 @@ export class AiReadingSession {
     };
     let persistedHit=false;
     const promise=job.run(()=>{
-    const work=this.persisted&&!options.bypassCache?optionalAiCache(controller.signal,AI_CACHE_READ_MS,undefined,signal=>(reuseCompleted?this.persisted!.readCompleted!:this.persisted!.read)(source,settings,names,signal)).then(cached=>{job.check();const usable=cached??undefined;persistedHit=!!usable;if(usable)job.metrics?.cache();return usable??planned();}):planned();
+    const work=this.persisted&&!options.bypassCache?optionalAiCache(controller.signal,AI_CACHE_READ_MS,undefined,signal=>(reuseCompleted?this.persisted!.readCompleted!(source,settings,names,signal,{format:'txt'}):this.persisted!.read(source,settings,names,signal))).then(cached=>{job.check();const usable=cached??undefined;persistedHit=!!usable;if(usable)job.metrics?.cache();return usable??planned();}):planned();
     return work.then(async result=>{
       job.check();
       if(controller.signal.aborted||this.pending.get(key)?.controller!==controller)throw new DOMException('Cancelled','AbortError');
@@ -310,11 +333,22 @@ export class AiReadingSession {
         [...polishRun.retained.values()].some(row=>row.model===result.model);
       if(result.finishReason!=='STOP'||!result.result.trim()||!(persistedHit&&reuseCompleted?validCompletedAi(result):validReadingResult(result,settings)||(runtimeModels.length&&!result.halves&&models.includes(result.model))||retainedOnly))throw new Error('Bản dịch chưa hoàn chỉnh hoặc sai model.');
       validate?.(result);
-      if(this.persisted&&!persistedHit&&!result.polishSkipped?.length)await optionalAiCache(controller.signal,AI_CACHE_WRITE_MS,false,signal=>this.persisted!.write(source,settings,names,knownDivision?{...result,division:knownDivision}:result,signal));
+      const pendingEntry=this.pending.get(key);
+      if(pendingEntry?.controller!==controller)throw new DOMException('Cancelled','AbortError');
+      const toPersist=knownDivision?{...result,division:knownDivision}:result;
+      if(this.persisted&&!persistedHit&&!result.polishSkipped?.length){
+        if(reuseCompleted&&this.persisted.writeCompleted){
+          pendingEntry.committing=true;
+          job.beginCommit();
+          await this.persisted.writeCompleted(source,settings,names,toPersist,undefined,{format:'txt'});
+        }else{
+          await optionalAiCache(controller.signal,AI_CACHE_WRITE_MS,false,signal=>this.persisted!.write(source,settings,names,toPersist,signal));
+        }
+      }
       job.check();
       if(controller.signal.aborted||this.pending.get(key)?.controller!==controller)throw new DOMException('Cancelled','AbortError');
       if(wholeShort)logMetrics?.result(options.logPartPath??'0',result);if(wholeShort)job.metrics?.tree({done:1,total:1});
-      this.resultFacts.set(key,result,knownDivision);if(!result.polishSkipped?.length&&!polishRun?.retained.size)this.cache.set(key,result);if(reuseCompleted)this.completed.set(source,settings,names,knownDivision?{...result,division:knownDivision}:result);return result;
+      this.resultFacts.set(key,result,knownDivision);if(!result.polishSkipped?.length&&!polishRun?.retained.size){this.cache.set(key,result);this.cacheChapter.set(key,chapterToken);}if(reuseCompleted)this.completed.set(source,settings,names,toPersist);return result;
     });
     }).finally(()=>{controller.signal.removeEventListener('abort',abortPreview);handoff.close();if(this.pending.get(key)?.controller===controller){this.pending.delete(key);this.listeners.delete(key);}});
     this.pending.set(key,{controller,promise,handoff,primaryModel});return promise;

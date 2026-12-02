@@ -1,7 +1,6 @@
 /** Continuation data is separate from the saved user template. Never substitute its contents. */
-export const HYBRID_LITE_MODELS=[{id:'gemini-3.1-flash-lite',label:'Gemini 3.1 Flash-Lite'},{id:'gemini-3.5-flash-lite',label:'Gemini 3.5 Flash-Lite'}] as const;
-export type HybridLiteModel=typeof HYBRID_LITE_MODELS[number]['id'];
-export interface AiHybridSettings {version:1;liteModel:HybridLiteModel;rules:string;secondHalfPrompt?:string}
+import {HYBRID_LITE_MODELS,AI_HYBRID_SAMPLE_CHARS,AI_HYBRID_SOURCE_CHARS,AI_HYBRID_RULE_CHARS,isHybridLiteModel,readAiHybrid,type HybridLiteModel,type AiHybridSettings} from './ai-hybrid-schema';
+export {HYBRID_LITE_MODELS,AI_HYBRID_SAMPLE_CHARS,AI_HYBRID_SOURCE_CHARS,AI_HYBRID_RULE_CHARS,isHybridLiteModel,readAiHybrid,type HybridLiteModel,type AiHybridSettings};
 export type AiContinuation={version:1;sample:string;rules:string}|{version:2;sample:string;rules:string;promptTemplate:string}|{version:3;sample:string;rules:string;promptTemplate:string;firstHalfSource:string};
 export const LEGACY_SECOND_HALF_PROMPT=`{{name}}
 
@@ -60,14 +59,6 @@ const firstHalfSourceCount=(template:string)=>(template.match(/\{\{(?:firstHalfS
 export function secondHalfTemplateValid(template:string):boolean{
  const count=(regex:RegExp)=>(template.match(regex)||[]).length;
  return template.length<=8000&&count(/\{\{(?:text|text nửa sau)\}\}/g)===1&&count(/\{\{(?:firstHalfTranslation|bản dịch nửa đầu)\}\}/g)===1&&count(/\{\{name\}\}|(?<!\{)\{name\}(?!\})/g)===1&&firstHalfSourceCount(template)<=1;
-}
-export const AI_HYBRID_SAMPLE_CHARS=96000,AI_HYBRID_SOURCE_CHARS=96000,AI_HYBRID_RULE_CHARS=2000;
-export const isHybridLiteModel=(value:unknown):value is HybridLiteModel=>HYBRID_LITE_MODELS.some(m=>m.id===value);
-export function readAiHybrid(value:unknown):AiHybridSettings|undefined{
- if(!value||typeof value!=='object')return;const row=value as Partial<AiHybridSettings>;
- if(row.version!==1||!isHybridLiteModel(row.liteModel)||typeof row.rules!=='string'||row.rules.length>AI_HYBRID_RULE_CHARS)return;
- if(row.secondHalfPrompt!==undefined&&(typeof row.secondHalfPrompt!=='string'||row.secondHalfPrompt.length>8000))return;
- return {version:1,liteModel:row.liteModel,rules:row.rules,...(row.secondHalfPrompt!==undefined?{secondHalfPrompt:row.secondHalfPrompt}:{})};
 }
 export function validContinuation(value:unknown):value is AiContinuation{
  if(!value||typeof value!=='object')return false;const v=value as Partial<AiContinuation>;

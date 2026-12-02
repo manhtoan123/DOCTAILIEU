@@ -25,11 +25,11 @@ test('dark theme covers library, story, import dialog and portal without changin
 });
 
 test('legacy gray is retained until an explicit reader preset, with only three visible choices',async({page})=>{
- await seed(page,'gray');await expect(page.locator('html')).toHaveAttribute('data-ui-theme','dark');expect((await snapshot(page)).reader.theme).toBe('gray');await page.goto('/read/theme-book/theme-chapter');await expect(page.locator('.prose')).toContainText('Văn bản tổng hợp');await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();const select=page.getByLabel('Nền',{exact:true});expect(await select.evaluate((node:HTMLSelectElement)=>Array.from(node.options).filter(option=>!option.hidden).map(option=>option.textContent))).toEqual(['Trắng','Giấy','Tối']);
+ await seed(page,'gray');await expect(page.locator('html')).toHaveAttribute('data-ui-theme','dark');expect((await snapshot(page)).reader.theme).toBe('gray');await page.goto('/read/theme-book/theme-chapter');await expect(page.locator('.prose')).toContainText('Văn bản tổng hợp');await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();await page.locator('details.reader-display-advanced summary').click();const select=page.getByLabel('Nền',{exact:true});expect(await select.evaluate((node:HTMLSelectElement)=>Array.from(node.options).filter(option=>!option.hidden).map(option=>option.textContent))).toEqual(['Trắng','Giấy','Tối']);
  for(const theme of ['dark','sepia','light']){await select.selectOption(theme);await expect(page.locator('.reader')).toHaveClass(new RegExp('theme-'+theme));await expect(page.locator('html')).toHaveAttribute('data-ui-theme',theme);await expect(page.locator('.reader')).toHaveCSS('background-image',theme==='sepia'?/paper-grain\.png/:'none');await expect.poll(async()=>(await snapshot(page)).reader.theme).toBe(theme);expect((await snapshot(page)).reader).toMatchObject({font:'times',fontSize:25,voiceId:defaults.voiceId,ttsRate:1.3,background:'',textColor:''});}
  await page.reload();await expect(page.locator('.reader')).toHaveClass(/theme-light/);await expect(page.locator('html')).toHaveAttribute('data-ui-theme','light');
  await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
- await page.getByLabel('Nền',{exact:true}).selectOption('sepia');
+ await page.getByRole('button',{name:'Nền nhanh Giấy',exact:true}).click();
  const warmth=page.getByRole('slider',{name:'Độ ấm giấy'}),grain=page.getByRole('slider',{name:'Độ vân giấy'});
  await expect(warmth).toHaveValue('50');await expect(grain).toHaveValue('34');
  await warmth.fill('100');await grain.fill('0');

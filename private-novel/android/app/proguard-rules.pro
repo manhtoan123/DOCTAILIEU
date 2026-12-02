@@ -1,21 +1,30 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Capacitor plugins & plugin annotations
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class * {
+    <init>(...);
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+    @com.getcapacitor.annotation.Permission <methods>;
+    @com.getcapacitor.PluginMethod public <methods>;
+}
+-keep public class * extends com.getcapacitor.Plugin { *; }
+-keep class com.capacitorjs.plugins.** { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# App native components & custom WebView inflated from XML
+-keep class vn.thuphong.reader.MainActivity { *; }
+-keep class vn.thuphong.reader.KeepAliveWebView { *; }
+-keep class vn.thuphong.reader.BackgroundWorkService { *; }
+-keep class vn.thuphong.reader.OtaBundleManager { *; }
+-keep class com.getcapacitor.CapacitorWebView { *; }
+-keep class com.getcapacitor.Bridge { *; }
+-keep class com.getcapacitor.BridgeWebViewClient { *; }
+-keep class com.getcapacitor.MessageHandler { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# WebView JavascriptInterface & WebMessageListener reflection/JNI hooks
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class * extends android.webkit.WebViewClient {
+    public *;
+}

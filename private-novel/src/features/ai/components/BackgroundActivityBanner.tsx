@@ -1,8 +1,9 @@
 import {useState,useSyncExternalStore} from 'react';
 import {requestWebNotificationPermission,webNotificationPermission} from '../../../core/background-work';
+import {isAndroidApp} from '../../../core/runtime-origin';
 import type {ReaderRoute} from '../../reader/services/reader-route';
-import {backgroundAiManager} from '../services/background-ai-manager';
-import {offlinePreloadManager} from '../services/offline-preload-runner';
+import {backgroundAiChannel} from '../services/background-ai-channel';
+import {AndroidTaskActivity} from './AndroidTaskActivity';
 import '../styles/background-activity.css';
 
 interface Props {
@@ -24,8 +25,8 @@ export function BackgroundActivityBanner({
 }:Props){
   const [webNotif,setWebNotif]=useState(()=>webNotificationPermission());
   const snap=useSyncExternalStore(
-    listener=>backgroundAiManager.subscribe(listener),
-    ()=>backgroundAiManager.getSnapshot(),
+    listener=>backgroundAiChannel.subscribe(listener),
+    ()=>backgroundAiChannel.getSnapshot(),
   );
   const canEnableWebNotif=webNotif==='default'&&(snap.running);
   async function enableWebNotif(){
@@ -46,12 +47,23 @@ export function BackgroundActivityBanner({
   const viewingOfflineDetail=!!offline&&route.kind==='book'&&route.bookId===offline.bookId;
   const showOffline=!!offline
     &&!viewingOfflineDetail
-    &&(offline.phase==='ai'||offline.phase==='audio'||offline.phase==='done'||offline.phase==='error');
+    &&(offline.phase==='ai'||offline.phase==='done'||offline.phase==='error');
+
+  if(isAndroidApp){
+    if(floating)return null;
+    return <AndroidTaskActivity
+      chapter={viewingChapter?undefined:chapter}
+      offline={viewingOfflineDetail?undefined:offline}
+      onOpenChapter={onOpenChapter}
+      onOpenOffline={onOpenOffline}
+    />;
+  }
 
   if(!showChapter&&!showOffline)return null;
 
   return <div
     className={`bg-activity-stack${floating?' bg-activity-floating':''}`}
+    data-ptr-block="true"
     aria-label="Tiến độ chạy nền"
   >
     {showChapter&&chapter&&<div
@@ -76,8 +88,8 @@ export function BackgroundActivityBanner({
             {chapter.phase==='done'?'Đọc ngay':'Mở chương'}
           </button>
           {chapter.phase==='running'
-            ?<button type="button" onClick={()=>backgroundAiManager.cancelChapterTask(chapter.key)}>Dừng</button>
-            :<button type="button" aria-label="Đóng thông báo dịch AI" onClick={()=>backgroundAiManager.dismissChapterTask()}>×</button>}
+            ?<button type="button" onClick={()=>backgroundAiChannel.cancelChapterTask(chapter.key)}>Dừng</button>
+            :<button type="button" aria-label="Đóng thông báo dịch AI" onClick={()=>backgroundAiChannel.dismissChapterTask()}>×</button>}
         </div>
       </div>
       {chapter.phase==='running'&&<progress
@@ -96,7 +108,7 @@ export function BackgroundActivityBanner({
       <div className="bg-activity-row">
         <div className="bg-activity-info">
           <strong>
-            {offline.phase==='ai'||offline.phase==='audio'
+            {offline.phase==='ai'
               ?`Tải trước offline${offline.bookTitle?` · ${offline.bookTitle}`:''}`
               :offline.phase==='done'
                 ?`Hoàn tất tải offline${offline.bookTitle?` · ${offline.bookTitle}`:''}`
@@ -105,18 +117,18 @@ export function BackgroundActivityBanner({
           <p>{offline.message}</p>
         </div>
         <div className="bg-activity-actions">
-          <button type="button" onClick={()=>{offlinePreloadManager.requestPanelOpen(offline.bookId);onOpenOffline(offline.bookId);}}>
+          <button type="button" onClick={()=>{backgroundAiChannel.requestOfflinePanelOpen(offline.bookId);onOpenOffline(offline.bookId);}}>
             Xem
           </button>
-          {offline.phase==='ai'||offline.phase==='audio'
-            ?<button type="button" onClick={()=>offlinePreloadManager.stop(offline.bookId)}>Dừng</button>
-            :<button type="button" aria-label="Đóng thông báo tải offline" onClick={()=>backgroundAiManager.dismissOfflineTask()}>×</button>}
+          {offline.phase==='ai'
+            ?<button type="button" onClick={()=>backgroundAiChannel.stopOffline(offline.bookId)}>Dừng</button>
+            :<button type="button" aria-label="Đóng thông báo tải offline" onClick={()=>backgroundAiChannel.dismissOfflineTask()}>×</button>}
         </div>
       </div>
-      {(offline.phase==='ai'||offline.phase==='audio')&&<progress
+      {offline.phase==='ai'&&<progress
         className="bg-activity-bar"
-        value={offline.phase==='audio'?offline.audioChunksDone:offline.aiDone}
-        max={Math.max(1,offline.phase==='audio'?offline.audioChunksTotal:offline.totalChapters)}
+        value={offline.aiDone}
+        max={Math.max(1,offline.totalChapters)}
       />}
     </div>}
     {canEnableWebNotif&&<div className="bg-activity-card" role="status">

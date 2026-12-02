@@ -101,3 +101,21 @@
  .import-submit-actions{margin-left:0}.import-submit-actions>button{flex:1}
  .import-dialog .chapter-preview-section{padding:11px}.import-dialog .chapter-preview-section>details>summary{font-size:11px}
 }
+[data-surface="web"] .dialog.import-dialog>header{padding:13px 18px}
+[data-surface="web"] .dialog.import-dialog>header h2{font-size:17px}
+[data-surface="web"] .import-dialog>header>.icon-btn{width:34px;height:34px;font-size:18px}
+[data-surface="web"] .import-dialog-body{padding:14px 18px 16px}
+[data-surface="web"] .import-dialog button,
+[data-surface="web"] .import-dialog label.import-file-picker,
+[data-surface="web"] .import-dialog-body :is(input:not([type=file]),select),
+[data-surface="web"] .import-disclosure>summary,
+[data-surface="web"] .import-regex-options>summary,
+[data-surface="web"] .import-dialog .chapter-preview-section>details>summary,
+[data-surface="web"] .import-dialog .import-anthology,
+[data-surface="web"] .anthology-regex>summary,
+[data-surface="web"] .anthology-markers label{min-height:var(--ctrl-h,34px)}
+[data-surface="web"] .import-source-card{padding:16px 14px}
+[data-surface="web"] .import-source-card>strong{font-size:14px}
+[data-surface="web"] .import-dialog-body :is(input:not([type=file]),select,textarea){padding:6px 10px;font-size:13px}
+[data-surface="web"] .import-disclosure>summary{padding:8px 12px}
+[data-surface="web"] .dialog.import-dialog>footer{padding:10px 18px}

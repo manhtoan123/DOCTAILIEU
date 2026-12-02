@@ -11,7 +11,7 @@ import {nameAlbumRoot,parseAlbumNameKey} from '../../names-convert/services/albu
 import {validateAlbumNameCapacity} from '../../names-convert/services/scoped-names';
 import type {Progress} from '../../../core/domain';
 import {liveQuery} from 'dexie';
-import {queueAiSettings} from '../../ai/services/ai-reading';
+import {queueAiSettings} from '../../ai/services/ai-settings';
 import {ttsHash,mirrorTtsCursor,type TtsCursor} from '../../tts/services/tts-cursor';
 import {validateSharedRecord,validateSharedDescriptor,sharedRecordId,type SharedRecord} from './shared-state-schema';
 import {captureSharedRecords,readLocalSharedRecord,applyLocalSharedRecord,prepareSharedChapter,LocalSharedConflict,sharedJson} from './shared-state-local';
@@ -30,7 +30,50 @@ const normalized=(current:SharedRecord|undefined,d:Descriptor)=>current??{...d,v
 const immutableAppend=(r:Descriptor)=>r.kind==='chapter-append'||r.kind==='chapter-append-packet';
 const ignoredAppendKey=(id:string)=>'shared-append-ignored:'+id;
 async function ignoredAppend(id:string,hash:string,revision:number|undefined){const ignored=(await db.settings.get(ignoredAppendKey(id)))?.value as {hash?:string;revision?:number}|undefined;return ignored?.hash===hash&&ignored?.revision===revision;}
-function recordHash(record:SharedRecord){let value=record.value;if(value&&['progress','tts-cursor','name-pack','stv17-excludes'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}return ttsHash(JSON.stringify({...record,value}));}
+const MAX_RECORD_HASH_CACHE=8192,MAX_RECORD_HASH_CHARS=16384;
+const recordHashCache=new Map<string,string>();
+const PARALLEL_PUSH_KINDS=new Set<SharedRecord['kind']>(['name','album-name','convert-name','common-name','name-pack','ai-tool-settings','book-source']);
+const PULL_CONCURRENCY=6,PUSH_CONCURRENCY=6,BATCH_PUSH_MAX_ITEMS=25,BATCH_PUSH_MAX_CHARS=700_000,BATCH_PUSH_CONCURRENCY=3;
+async function runConcurrent<T>(items:readonly T[],concurrency:number,worker:(item:T)=>Promise<void>):Promise<void>{
+ if(!items.length)return;
+ if(items.length===1||concurrency<=1){for(const item of items)await worker(item);return;}
+ let next=0,firstError:unknown,hasError=false;
+ const count=Math.min(concurrency,items.length);
+ await Promise.all(Array.from({length:count},async()=>{
+  while(!hasError&&next<items.length){
+   const item=items[next++];
+   try{await worker(item);}catch(error){if(!hasError){hasError=true;firstError=error;}}
+  }
+ }));
+ if(hasError)throw firstError;
+}
+async function mapChunked<T,R>(items:readonly T[],chunkSize:number,fn:(item:T)=>Promise<R>):Promise<R[]>{
+ const out:R[]=new Array(items.length);
+ for(let i=0;i<items.length;i+=chunkSize){
+  const end=Math.min(items.length,i+chunkSize);
+  const chunk=await Promise.all(items.slice(i,end).map(fn));
+  for(let j=0;j<chunk.length;j++)out[i+j]=chunk[j];
+ }
+ return out;
+}
+async function recordHash(record:SharedRecord):Promise<string>{
+ let value=record.value;
+ if(value&&['progress','tts-cursor','name-pack','stv17-excludes'].includes(record.kind)&&!(record.kind==='progress'&&(value as Progress).reading)){const {updatedAt:_,...position}=value as Record<string,unknown>;value=position;}
+ const serialized=JSON.stringify({...record,value});
+ if(serialized.length<=MAX_RECORD_HASH_CHARS){
+  const cached=recordHashCache.get(serialized);
+  if(cached!==undefined)return cached;
+ }
+ const digest=await ttsHash(serialized);
+ if(serialized.length<=MAX_RECORD_HASH_CHARS){
+  if(recordHashCache.size>=MAX_RECORD_HASH_CACHE){
+   const oldest=recordHashCache.keys().next().value;
+   if(oldest!==undefined)recordHashCache.delete(oldest);
+  }
+  recordHashCache.set(serialized,digest);
+ }
+ return digest;
+}
 function publish(next:SharedSyncStatus){status=next;if(typeof window!=='undefined')window.dispatchEvent(new Event(SHARED_STATE_EVENT));}
 export function sharedSyncStatus(){return status;}
 interface PendingChapterState {record:SharedRecord;id:string;baseRevision:number;operationId:string;ack?:SharedStateRow}
@@ -102,7 +145,7 @@ async function request(url:string,init?:RequestInit,timeoutMs=30000){
  let data;try{data=JSON.parse(text);}catch{throw new Error('Kho đồng bộ chưa sẵn sàng.');}return {response,data};
 }
 function locked<T>(operation:()=>Promise<T>):Promise<T>{return queueAiSettings(SHARED_STATE_KEY,operation);}
-function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='ai-fallback'?'ai-fallback-settings':record.kind==='name-pack'?'name-packs:v1':record.kind==='stv17-excludes'?'stv17-excludes:v1':record.kind==='book-source'?'book-source:'+record.bookId:record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
+function recordLock<T>(record:SharedRecord,operation:()=>Promise<T>):Promise<T>{const key=record.kind==='reader'?'reader':record.kind==='reader-options'?'reader-options':record.kind==='tts-speech'?'tts-speech-profile:v1':record.kind==='ai-settings'?(record.bookId?'ai-book-settings:'+record.bookId:'ai-translate-settings'):record.kind==='ai-fallback'?'ai-fallback-settings':record.kind==='name-pack'?'name-packs:v1':record.kind==='stv17-excludes'?'stv17-excludes:v1':record.kind==='book-source'?'book-source:'+record.bookId:record.kind==='tts-cursor'?'tts-cursor-shared:'+record.bookId:undefined;return key?queueAiSettings(key,operation):operation();}
 async function collectNameAlbums(record:SharedRecord,before:SharedRecord|undefined,roots:Set<string>){
  if(record.kind==='album-name')roots.add(parseAlbumNameKey(record.key)[0]);
  if(record.kind==='name'||record.kind==='book'){
@@ -114,20 +157,23 @@ async function applied(record:SharedRecord){if(record.kind==='chapter-state'){co
 // Only distinct Names share a transaction. Other kinds retain their own lock,
 // preparation and event ordering; hashes are computed outside IndexedDB.
 async function receiveRows(rows:SharedStateRow[]){
- const snapshots:{row:SharedStateRow;before:SharedRecord|undefined;expected:string|undefined;currentHash:string;remoteHash:string;prepared:Awaited<ReturnType<typeof prepareSharedChapter>>;prepareFailed:boolean}[]=[];
- for(const row of rows){
-  const before=await readLocalSharedRecord(row.record),expected=sharedJson(before),current=normalized(before,descriptor(row.record)),currentHash=await recordHash(current),remoteHash=await recordHash(row.record);
+ const prepareRow=async(row:SharedStateRow)=>{
+  const before=await readLocalSharedRecord(row.record),expected=sharedJson(before),current=normalized(before,descriptor(row.record));
+  const [currentHash,remoteHash]=await Promise.all([recordHash(current),recordHash(row.record)]);
   let prepared:Awaited<ReturnType<typeof prepareSharedChapter>>,prepareFailed=false;
   if(currentHash!==remoteHash)try{prepared=await prepareSharedChapter(row.record);}catch{prepareFailed=true;}
-  snapshots.push({row,before,expected,currentHash,remoteHash,prepared,prepareFailed});
- }
+  return {row,before,expected,currentHash,remoteHash,prepared,prepareFailed};
+ };
+ const snapshots=rows.length===1?[await prepareRow(rows[0])]:await mapChunked(rows,16,prepareRow);
  const appliedRows:SharedRecord[]=[];
  await recordLock(rows[0].record,()=>locked(()=>db.transaction('rw',[db.settings,db.books,db.names,db.progress,db.chapters,db.dictionaries,db.sources],async()=>{
-  const replica=await readSharedReplica(),affectedAlbums=new Set<string>();let updated=false;
+  const replica=await readSharedReplica(),affectedAlbums=new Set<string>(),baselineCache=new Map<string,{book:unknown;names:Record<string,string>}|undefined>();let updated=false;
   for(const {row,before,expected,currentHash,remoteHash,prepared,prepareFailed} of snapshots){
   const base=replica.base[row.id];if(base&&row.revision<=base.revision)continue;
   const latest=await readLocalSharedRecord(row.record),changed=sharedJson(latest)!==expected;
-  const downloaded=(await db.settings.get('shared-download-baseline:'+row.record.bookId))?.value as {book:unknown;names:Record<string,string>}|undefined;const initial=row.record.kind==='book'?downloaded?.book:row.record.kind==='name'&&downloaded&&Object.hasOwn(downloaded.names,row.record.key)?downloaded.names[row.record.key]:undefined;
+  const baselineKey=row.record.bookId??'';
+  if(!baselineCache.has(baselineKey))baselineCache.set(baselineKey,(await db.settings.get('shared-download-baseline:'+row.record.bookId))?.value as {book:unknown;names:Record<string,string>}|undefined);
+  const downloaded=baselineCache.get(baselineKey);const initial=row.record.kind==='book'?downloaded?.book:row.record.kind==='name'&&downloaded&&Object.hasOwn(downloaded.names,row.record.key)?downloaded.names[row.record.key]:undefined;
   const knownInitial=initial!==undefined&&JSON.stringify(before?.value)===JSON.stringify(initial);
   const emptyStv17Seed=!base&&row.record.kind==='name-pack'&&row.record.value!==null&&!!before?.value&&typeof before.value==='object'&&!Array.isArray(before.value)&&((before.value as {id?:unknown;title?:unknown;content?:unknown}).id==='stv17'||typeof (before.value as {title?:unknown}).title==='string'&&((before.value as {title:string}).title.trim().toUpperCase()==='STV17'))&&(before.value as {content?:unknown}).content==='';
   const dirty=changed||currentHash!==remoteHash&&(base?currentHash!==base.hash:before!==undefined&&!knownInitial&&!emptyStv17Seed);
@@ -155,17 +201,30 @@ async function receivePage(rows:SharedStateRow[]){
   await receiveRows(group);
  }
 }
-async function discoverScopes(scopes:string[]):Promise<{scopes:string[];checkpoint?:number}>{
+async function discoverScopes(scopes:string[]):Promise<{scopes:string[];checkpoint?:number;batchV1?:boolean}>{
  const {response,data}=await request('/api/state?head=1');
  if(!response.ok)throw new Error('Chưa kết nối được kho đồng bộ; chỉnh sửa vẫn giữ trên máy.');
  // An older server returns the legacy global page for an unknown parameter.
  if(data.changesV1!==true)return {scopes};
+ const batchV1=data.batchV1===true,scopesV1=data.scopesV1===true;
  const head=data.revision,replica=await readSharedReplica(),before=replica.changeCursor;
  if(!Number.isSafeInteger(head)||head<0||before!==undefined&&head<before)throw new Error('Mốc đồng bộ chung không hợp lệ.');
- if(before===undefined)return {scopes,checkpoint:head};
+ if(before===undefined)return {scopes,checkpoint:head,batchV1};
  const relevant=new Set(scopes),selected=new Set(scopes.filter(scope=>replica.cursors[scope]===undefined));
  let after=before,pages=0;
  if(after<head)for(;;){
+  if(scopesV1&&head-after>200){
+   const {response,data}=await request(`/api/state?scopes=1&after=${after}&until=${head}`);
+   if(!response.ok)throw new Error('Chưa kết nối được kho đồng bộ; chỉnh sửa vẫn giữ trên máy.');
+   if(data.scopesV1!==true||data.revision!==head||!Number.isSafeInteger(data.cursor)||data.cursor<after||data.cursor>head||typeof data.more!=='boolean'||!Array.isArray(data.scopes)||data.scopes.length>500||data.more&&(data.cursor<=after||data.scopes.length!==500||data.scopes.at(-1)?.revision!==data.cursor)||!data.more&&data.cursor!==head)throw new Error('Trang thay đổi đồng bộ không hợp lệ.');
+   let previous=after;
+   for(const change of data.scopes){
+    if(!change||typeof change.scope!=='string'||change.scope.length>200||/[\u0000-\u001f]/.test(change.scope)||!Number.isSafeInteger(change.revision)||change.revision<=previous||change.revision>data.cursor)throw new Error('Trang thay đổi đồng bộ không hợp lệ.');
+    previous=change.revision;if(relevant.has(change.scope))selected.add(change.scope);
+   }
+   after=data.cursor;if(!data.more)break;if(++pages>1000)throw new Error('Kho còn cập nhật; sẽ tiếp tục đồng bộ lượt sau.');
+   continue;
+  }
   const {response,data}=await request(`/api/state?changes=1&after=${after}&until=${head}`);
   if(!response.ok)throw new Error('Chưa kết nối được kho đồng bộ; chỉnh sửa vẫn giữ trên máy.');
   if(data.changesV1!==true||data.revision!==head||!Number.isSafeInteger(data.cursor)||data.cursor<after||data.cursor>head||typeof data.more!=='boolean'||!Array.isArray(data.changes)||data.changes.length>100||data.more&&(data.cursor<=after||data.changes.length!==100||data.changes.at(-1)?.revision!==data.cursor)||!data.more&&data.cursor!==head)throw new Error('Trang thay đổi đồng bộ không hợp lệ.');
@@ -176,7 +235,7 @@ async function discoverScopes(scopes:string[]):Promise<{scopes:string[];checkpoi
   }
   after=data.cursor;if(!data.more)break;if(++pages>1000)throw new Error('Kho còn cập nhật; sẽ tiếp tục đồng bộ lượt sau.');
  }
- return {scopes:scopes.filter(scope=>selected.has(scope)),checkpoint:head};
+ return {scopes:scopes.filter(scope=>selected.has(scope)),checkpoint:head,batchV1};
 }
 const bookSyncFlights=new Map<string,Promise<boolean>>();
 const bookSyncedAt=new Map<string,number>();
@@ -218,25 +277,42 @@ async function perform(allowDictionaryWork:()=>boolean){
   const dictionariesInitialized=!allowDictionaryWork()||await initializeSharedDictionaries();await initializeSharedChapters();
   const scopes=['',...(await db.books.where('status').equals('ready').toArray()).map(b=>b.id)];
   const discovery=await discoverScopes(scopes);
-  for(const scope of discovery.scopes){let pages=0;for(;;){const replica=await readSharedReplica(),after=replica.cursors[scope]??0;const {response,data}=await request(`/api/state?${scope?`book=${encodeURIComponent(scope)}&`:''}after=${after}`);
+  const sv2Synced=!!(await db.settings.get('shared-state-sv2-synced'));const pullScopes=sv2Synced||discovery.scopes.includes('')?discovery.scopes:['',...discovery.scopes];let pulledGlobalSv2=sv2Synced;
+  const initialPullReplica=await readSharedReplica();
+  const pullOneScope=async(scope:string,forceZeroFirst:boolean)=>{
+   let pages=0,after=forceZeroFirst?0:(initialPullReplica.cursors[scope]??0);
+   for(;;){
+    const {response,data}=await request(`/api/state?${scope?`book=${encodeURIComponent(scope)}&`:''}after=${after}&sv=2`);
     if(response.status===410)break;if(!response.ok)throw new Error('Chưa kết nối được kho đồng bộ; chỉnh sửa vẫn giữ trên máy.');
     if(!Number.isSafeInteger(data.cursor)||data.cursor<after||typeof data.more!=='boolean'||!Array.isArray(data.rows)||data.rows.length>99||data.more&&data.cursor<=after)throw new Error('Trang đồng bộ không hợp lệ.');
     const rows=await Promise.all(data.rows.map((r:unknown)=>validateRow(r)));if(rows.some(r=>(r.record.bookId??'')!==scope))throw new Error('Trang đồng bộ sai truyện.');
     await receivePage(rows);
     await locked(()=>db.transaction('rw',db.settings,async()=>{const latest=await readSharedReplica();latest.cursors[scope]=Math.max(latest.cursors[scope]??0,data.cursor);await db.settings.put({key:SHARED_STATE_KEY,value:latest});}));
-    if(!data.more)break;if(++pages>1000)throw new Error('Kho còn cập nhật; sẽ tiếp tục đồng bộ lượt sau.');
-  }}
-  for(const scope of discovery.scopes)if(scope)bookSyncedAt.set(scope,Date.now());
+    after=Math.max(after,data.cursor);
+    if(!data.more){if(scope==='')pulledGlobalSv2=true;break;}if(++pages>1000)throw new Error('Kho còn cập nhật; sẽ tiếp tục đồng bộ lượt sau.');
+   }
+  };
+  if(!sv2Synced&&pullScopes[0]===''){
+   await pullOneScope('',true);
+   await runConcurrent(pullScopes.slice(1),PULL_CONCURRENCY,scope=>pullOneScope(scope,false));
+  }else{
+   await runConcurrent(pullScopes,PULL_CONCURRENCY,scope=>pullOneScope(scope,false));
+  }
+  if(!sv2Synced&&pulledGlobalSv2)await db.settings.put({key:'shared-state-sv2-synced',value:true});for(const scope of discovery.scopes)if(scope)bookSyncedAt.set(scope,Date.now());
   if(discovery.checkpoint!==undefined)await locked(()=>db.transaction('rw',db.settings,async()=>{const latest=await readSharedReplica();if((latest.changeCursor??-1)<discovery.checkpoint!){latest.changeCursor=discovery.checkpoint;await db.settings.put({key:SHARED_STATE_KEY,value:latest});}}));
   await reconcileProgressConflicts();
   for(const pending of await db.settings.where('key').startsWith(CHAPTER_STATE_PENDING).toArray())await retryChapterState(pending.key.slice(CHAPTER_STATE_PENDING.length));
-  const records=await captureSharedRecords(),replica=await readSharedReplica(),local=new Map<string,SharedRecord>();
-  for(const record of records)local.set(await sharedRecordId(record),record);
+  const [records,replica]=await Promise.all([captureSharedRecords(),readSharedReplica()]);
+  const recordIds=await mapChunked(records,64,sharedRecordId);
+  const local=new Map<string,SharedRecord>();
+  for(let i=0;i<records.length;i++)local.set(recordIds[i],records[i]);
   // Missing local keys are explicit tombstones only when this device has seen
   // their shared base. A fresh device does not delete records it never loaded.
   const readyIds=new Set(records.filter(r=>r.kind==='book').map(r=>r.bookId!));
-  for(const [id,base] of Object.entries(replica.base))if(!local.has(id)&&!immutableAppend(base.descriptor)&&base.descriptor.kind!=='chapter-state'&&(!base.descriptor.bookId||readyIds.has(base.descriptor.bookId))){
-   const existing=await readLocalSharedRecord(base.descriptor);local.set(id,normalized(existing,base.descriptor));
+  const missingEntries=Object.entries(replica.base).filter(([id,base])=>!local.has(id)&&!immutableAppend(base.descriptor)&&base.descriptor.kind!=='chapter-state'&&(!base.descriptor.bookId||readyIds.has(base.descriptor.bookId)));
+  if(missingEntries.length){
+   const resolved=await mapChunked(missingEntries,32,async([id,base])=>[id,normalized(await readLocalSharedRecord(base.descriptor),base.descriptor)] as const);
+   for(const [id,rec] of resolved)local.set(id,rec);
   }
   let waiting=dictionariesInitialized?0:1;
   const pushedBases=new Map<string,Base>();
@@ -249,27 +325,121 @@ async function perform(allowDictionaryWork:()=>boolean){
     await db.settings.put({key:SHARED_STATE_KEY,value:latest});
    }));
   };
-  try{
-  for(const [id,record] of local){const base=replica.base[id],hash=await recordHash(record);if(replica.conflicts[id]||hash===base?.hash||immutableAppend(record)&&await ignoredAppend(id,hash,base?.revision))continue;
-   if(record.bookId&&(await db.books.get(record.bookId))?.status!=='ready')continue;
-   if(record.kind==='dictionary'&&record.value!==null&&!allowDictionaryWork())continue;
+  const localEntries=[...local.entries()];
+  type DirtyPushItem={id:string;record:SharedRecord;base:Base|undefined;hash:string};
+  const candidateFlags=await mapChunked(localEntries,64,async([id,record]):Promise<DirtyPushItem|null>=>{
+   if(replica.conflicts[id])return null;
+   const base:Base|undefined=replica.base[id],hash=await recordHash(record);
+   if(hash===base?.hash)return null;
+   if(immutableAppend(record)&&await ignoredAppend(id,hash,base?.revision))return null;
+   if(record.kind==='dictionary'&&record.value!==null&&!allowDictionaryWork())return null;
+   return {id,record,base,hash};
+  });
+  const dirty=candidateFlags.filter((item):item is DirtyPushItem=>item!==null);
+  const dirtyBookIds=[...new Set(dirty.map(item=>item.record.bookId).filter((id):id is string=>!!id))];
+  const readyBookSet=new Set<string>();
+  if(dirtyBookIds.length){
+   const bookRows=await db.books.bulkGet(dirtyBookIds);
+   for(let i=0;i<dirtyBookIds.length;i++)if(bookRows[i]?.status==='ready')readyBookSet.add(dirtyBookIds[i]);
+  }
+  const publishable=dirty.filter(item=>!item.record.bookId||readyBookSet.has(item.record.bookId));
+  const pushOne=async(item:{id:string;record:SharedRecord;base:Base|undefined;hash:string},deferredConflicts?:SharedStateRow[])=>{
+   const {id,record,base,hash}=item;
    await publishSharedImages(record);if(record.kind==='dictionary')await publishSharedDictionary(record); // Verify immutable blob before publishing metadata.
    const {response,data}=await request('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,baseRevision:base?.revision??0,record})});
-   if(response.status===410||response.status===425)continue;
-   if(response.status===409&&data.row){await flushPushed();await receive(await validateRow(data.row,id));continue;}
+   if(response.status===410||response.status===425)return;
+   if(response.status===409&&data.row){
+    const conflictRow=await validateRow(data.row,id);
+    if(deferredConflicts)deferredConflicts.push(conflictRow);
+    else{await flushPushed();await receive(conflictRow);}
+    return;
+   }
    if(!response.ok)throw new Error(response.status===413?'Kho đồng bộ đạt giới hạn; thay đổi vẫn giữ trên máy.':'Chưa gửi được chỉnh sửa; bản trên máy được giữ.');
    const row=await validateRow(data.row,id);if(row.revision<=(base?.revision??0)||JSON.stringify(row.record)!==JSON.stringify(record))throw new Error('Xác nhận đồng bộ không khớp.');
    const nextBase:Base={descriptor:descriptor(record),revision:row.revision,hash};
    replica.base[id]=nextBase;delete replica.conflicts[id];pushedBases.set(id,nextBase);
    if(pushedBases.size>=25)await flushPushed();
-  }
+  };
+  let batchSupported=discovery.batchV1===true;
+  const pushBatch=async(items:DirtyPushItem[],deferredConflicts:SharedStateRow[])=>{
+   const payload={batch:items.map(({id,record,base})=>({id,baseRevision:base?.revision??0,record}))};
+   const {response,data}=await request('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   if(response.status===405){
+    batchSupported=false;
+    await runConcurrent(items,PUSH_CONCURRENCY,item=>pushOne(item,deferredConflicts));
+    return;
+   }
+   if(!response.ok)throw new Error(response.status===413?'Kho đồng bộ đạt giới hạn; thay đổi vẫn giữ trên máy.':'Chưa gửi được chỉnh sửa; bản trên máy được giữ.');
+   if(data.batchV1!==true||!Array.isArray(data.results)||data.results.length!==items.length)throw new Error('Xác nhận đồng bộ lô không hợp lệ.');
+   let limitError=false;
+   for(let k=0;k<items.length;k++){
+    const item=items[k],res=data.results[k] as {id?:string;status?:number;row?:unknown};
+    if(!res||res.id!==item.id)throw new Error('Xác nhận đồng bộ lô không khớp.');
+    if(res.status===410||res.status===425)continue;
+    if(res.status===409&&res.row){deferredConflicts.push(await validateRow(res.row,item.id));continue;}
+    if(res.status===413){limitError=true;continue;}
+    if(res.status!==200||!res.row)throw new Error('Chưa gửi được chỉnh sửa; bản trên máy được giữ.');
+    const row=await validateRow(res.row,item.id);
+    if(row.revision<=(item.base?.revision??0)||JSON.stringify(row.record)!==JSON.stringify(item.record))throw new Error('Xác nhận đồng bộ không khớp.');
+    const nextBase:Base={descriptor:descriptor(item.record),revision:row.revision,hash:item.hash};
+    replica.base[item.id]=nextBase;delete replica.conflicts[item.id];pushedBases.set(item.id,nextBase);
+   }
+   if(pushedBases.size>=25)await flushPushed();
+   if(limitError)throw new Error('Kho đồng bộ đạt giới hạn; thay đổi vẫn giữ trên máy.');
+  };
+  try{
+   for(let i=0;i<publishable.length;){
+    if(PARALLEL_PUSH_KINDS.has(publishable[i].record.kind)){
+     const start=i;
+     while(i<publishable.length&&PARALLEL_PUSH_KINDS.has(publishable[i].record.kind))i++;
+     const run=publishable.slice(start,i);
+     const deferredConflicts:SharedStateRow[]=[];
+     if(batchSupported&&run.length>=2){
+      const batches:DirtyPushItem[][]=[];
+      let current:DirtyPushItem[]=[],currentChars=0;
+      for(const item of run){
+       const est=JSON.stringify(item.record).length+128;
+       if(current.length&&(current.length>=BATCH_PUSH_MAX_ITEMS||currentChars+est>BATCH_PUSH_MAX_CHARS)){
+        batches.push(current);current=[];currentChars=0;
+       }
+       current.push(item);currentChars+=est;
+      }
+      if(current.length)batches.push(current);
+      await runConcurrent(batches,BATCH_PUSH_CONCURRENCY,async batch=>{
+       if(batchSupported&&batch.length>=2)await pushBatch(batch,deferredConflicts);
+       else await runConcurrent(batch,PUSH_CONCURRENCY,item=>pushOne(item,deferredConflicts));
+      });
+     }else{
+      await runConcurrent(run,PUSH_CONCURRENCY,item=>pushOne(item,deferredConflicts));
+     }
+     if(deferredConflicts.length){
+      await flushPushed();
+      for(const conflictRow of deferredConflicts)await receive(conflictRow);
+     }
+    }else{
+     await pushOne(publishable[i++]);
+    }
+   }
   }finally{await flushPushed();}
   if(allowDictionaryWork())await applyPendingCommonNames();
-  const latest=await readSharedReplica(),conflicts=Object.keys(latest.conflicts).length;
-  const final=await captureSharedRecords(),finalIds=new Set<string>(),finalBooks=new Set(final.filter(r=>r.kind==='book').map(r=>r.bookId!));
-  for(const record of final){const id=await sharedRecordId(record),hash=await recordHash(record);finalIds.add(id);if(!latest.conflicts[id]&&hash!==latest.base[id]?.hash&&!(immutableAppend(record)&&await ignoredAppend(id,hash,latest.base[id]?.revision)))waiting++;}
-  for(const [id,base] of Object.entries(latest.base))if(!finalIds.has(id)&&!immutableAppend(base.descriptor)&&base.descriptor.kind!=='chapter-state'&&!latest.conflicts[id]&&(!base.descriptor.bookId||finalBooks.has(base.descriptor.bookId))){const record=normalized(await readLocalSharedRecord(base.descriptor),base.descriptor);if(await recordHash(record)!==base.hash)waiting++;}
-  if(!waiting&&!conflicts)for(const bookId of finalBooks)await db.settings.delete('shared-download-baseline:'+bookId);
+  const [latest,final]=await Promise.all([readSharedReplica(),captureSharedRecords()]);
+  const conflicts=Object.keys(latest.conflicts).length;
+  const finalIds=new Set<string>(),finalBooks=new Set(final.filter(r=>r.kind==='book').map(r=>r.bookId!));
+  const finalChecks=await mapChunked(final,64,async record=>{
+   const [id,hash]=await Promise.all([sharedRecordId(record),recordHash(record)]);
+   const pending=!latest.conflicts[id]&&hash!==latest.base[id]?.hash&&!(immutableAppend(record)&&await ignoredAppend(id,hash,latest.base[id]?.revision));
+   return {id,pending};
+  });
+  for(const {id,pending} of finalChecks){finalIds.add(id);if(pending)waiting++;}
+  const missingFinal=Object.entries(latest.base).filter(([id,base])=>!finalIds.has(id)&&!immutableAppend(base.descriptor)&&base.descriptor.kind!=='chapter-state'&&!latest.conflicts[id]&&(!base.descriptor.bookId||finalBooks.has(base.descriptor.bookId)));
+  if(missingFinal.length){
+   const missingChecks=await mapChunked(missingFinal,32,async([,base])=>{
+    const record=normalized(await readLocalSharedRecord(base.descriptor),base.descriptor);
+    return (await recordHash(record))!==base.hash;
+   });
+   for(const dirtyMissing of missingChecks)if(dirtyMissing)waiting++;
+  }
+  if(!waiting&&!conflicts&&finalBooks.size)await db.settings.bulkDelete([...finalBooks].map(bookId=>'shared-download-baseline:'+bookId));
   publish({state:conflicts?'conflict':waiting?'local':'synced',message:conflicts?`${conflicts} chỉnh sửa cần chọn bản giữ.`:waiting?'Còn chỉnh sửa chờ truyện/file được lưu trên kho.':'Các chỉnh sửa đã đồng bộ.',pending:waiting+conflicts});
  }catch(error){publish({state:'local',message:error instanceof Error?error.message:'Chưa đồng bộ được; giữ chỉnh sửa trên máy.',pending:status.pending});}
 }

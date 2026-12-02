@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openNamePanel} from './_helpers/reader-panels';
 
 async function seed(page:Page,album=false,count=2){
   await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated Name fixture'}}));
@@ -74,8 +75,7 @@ test('one author pool covers series, updates Convert in sibling book and retains
   await page.goto('/read/names-b/names-b-chapter');
   await page.getByRole('button',{name:'Convert',exact:true}).click();
   await expect(page.locator('.prose')).toContainText('Cổng B. Nước A.');
-  await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
-  await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+  await openNamePanel(page);
   const readerPanel=page.getByRole('dialog',{name:'Name Album: Tác giả',exact:true});
   const editor=readerPanel.getByLabel('Nội dung Name List',{exact:true});
   await editor.fill('$水=Nước chung');

@@ -20,13 +20,42 @@ async function open(page:Page){
  await page.goto('/read/popup-book/popup-chapter');await page.getByRole('button',{name:'Convert',exact:true}).click();await expect(page.locator('.prose')).toContainText('Sơn môn.');
  await page.locator('.word-token').filter({hasText:/sơn môn/i}).first().click();const popup=page.getByRole('dialog',{name:'Chỉnh Name',exact:true});await expect(popup.getByLabel('Hán-Việt',{exact:true})).toHaveValue('sơn môn');return popup;
 }
-test('Convert opens compact STV editor; temporary edit changes only chosen occurrence',async({page})=>{
+test('Convert opens surface word editor; temporary edit changes only chosen occurrence',async({page},testInfo)=>{
  const popup=await open(page);await expect(page.getByRole('button',{name:'Convert',exact:true})).toHaveCount(1);await expect(page.getByRole('button',{name:/Sửa từ:/})).toHaveCount(0);
  await expect(page.getByRole('button',{name:/^Name \(/})).toHaveCount(0);await expect(page.locator('.unity-trigger')).toHaveCount(0);
  await popup.getByLabel('Chữ Trung',{exact:true}).fill('山门山门');await expect(popup.getByLabel('Nghĩa Vietphrase',{exact:true})).toHaveValue('sơn môn sơn môn');await popup.getByLabel('Chữ Trung',{exact:true}).fill('山门');
- await expect(popup).toHaveCSS('width','256px');await expect(popup).toHaveCSS('background-color','rgb(23, 162, 184)');
- await expect(popup.locator('.stv-word-row > label').first()).toHaveCSS('background-color','rgb(0, 128, 0)');
- await expect(popup.getByRole('button',{name:'Áp dụng Hán-Việt',exact:true})).toHaveCSS('background-color','rgb(255, 255, 255)');
+ if(testInfo.project.name==='android-layout'){
+  await expect(popup).toHaveClass(/word-bottom-sheet/);
+  await expect(popup).toHaveAttribute('data-surface','app');
+  await expect(popup).toHaveAttribute('data-ptr-block','true');
+  await expect(popup).not.toHaveCSS('background-color','rgb(23, 162, 184)');
+  const metrics=await popup.evaluate(el=>{
+   const headerButtons=Array.from(el.querySelectorAll('.stv-word-header button')).map(b=>b.getBoundingClientRect().height);
+   const rowButtons=Array.from(el.querySelectorAll('.stv-word-actions button')).map(b=>b.getBoundingClientRect().height);
+   const footerButtons=Array.from(el.querySelectorAll('.stv-word-footer button')).map(b=>b.getBoundingClientRect().height);
+   const scroll=el.querySelector('.word-bottom-sheet-scroll') as HTMLElement|null;
+   return {
+    headerButtons,
+    rowButtons,
+    footerButtons,
+    sheetHeight:el.getBoundingClientRect().height,
+    viewportHeight:window.innerHeight,
+    overflowX:el.scrollWidth>el.clientWidth+1,
+    overflowY:scroll?scroll.scrollHeight>scroll.clientHeight+2:false,
+   };
+  });
+  expect(metrics.overflowX).toBe(false);
+  expect(metrics.overflowY).toBe(false);
+  expect(metrics.sheetHeight).toBeLessThanOrEqual(metrics.viewportHeight*0.42);
+  expect(Math.min(...metrics.headerButtons)).toBeGreaterThanOrEqual(30);
+  expect(Math.min(...metrics.rowButtons)).toBeGreaterThanOrEqual(30);
+  expect(Math.min(...metrics.footerButtons)).toBeGreaterThanOrEqual(34);
+ }else{
+  await expect(popup).toHaveClass(/stv-word-popup/);
+  await expect(popup).toHaveCSS('width','256px');await expect(popup).toHaveCSS('background-color','rgb(23, 162, 184)');
+  await expect(popup.locator('.stv-word-row > label').first()).toHaveCSS('background-color','rgb(0, 128, 0)');
+  await expect(popup.getByRole('button',{name:'Áp dụng Hán-Việt',exact:true})).toHaveCSS('background-color','rgb(255, 255, 255)');
+ }
  await expect(popup.getByLabel('Hán-Việt viết hoa',{exact:true})).toHaveValue('Sơn Môn');await expect(popup.getByLabel('Chữ Trung',{exact:true})).toHaveValue('山门');
  await popup.getByLabel('Cụm từ tùy chọn',{exact:true}).fill('Cổng Tạm');await page.screenshot({path:`docs/screenshots/word-popup-${test.info().project.name}.png`});
  await popup.getByRole('button',{name:'Áp dụng cụm từ tùy chọn',exact:true}).click();await expect(popup).toHaveCount(0);await expect(page.locator('.prose')).toContainText('Cổng Tạm. Sơn môn.');

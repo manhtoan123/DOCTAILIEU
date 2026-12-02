@@ -12,20 +12,29 @@ test('Temporary translation removes mode/multiple controls, supports AI Name dis
   });
 
   await page.goto('/dich-tam',{waitUntil:'domcontentloaded'});
+  await expect(page.getByRole('heading',{name:'Dịch tạm',exact:true})).toBeVisible({timeout:15000});
   await expect(page.getByLabel('Kiểu dịch')).toHaveCount(0);
   await expect(page.getByText('VietPhrase nhiều nghĩa')).toHaveCount(0);
 
+  const isAppSurface=()=>page.evaluate(()=>document.documentElement.dataset.surface==='app');
+  const ensureAppTab=async(name:RegExp)=>{
+    if(await isAppSurface()){
+      await page.getByRole('tab',{name}).click();
+    }
+  };
+
+  await ensureAppTab(/^Đọc kết quả/);
   const discoverBtn=page.getByRole('button',{name:'Tìm và dịch Name',exact:true});
   await expect(discoverBtn).toBeDisabled();
 
+  await ensureAppTab(/^Nguồn & Name$/);
   const sourceBox=page.getByLabel('Văn bản gốc',{exact:true});
   await sourceBox.fill('让林安打开门。');
-  await expect(discoverBtn).toBeEnabled();
-
   await page.getByLabel('Danh sách Name tạm',{exact:true}).fill('$林安=Lâm An Cũ');
   await page.getByRole('button',{name:'Dịch',exact:true}).click();
   await expect(page.locator('.temporary-preview .prose')).toContainText('Lâm An Cũ');
   await expect(page.locator('.temporary-preview .prose')).not.toContainText('/');
+  await expect(discoverBtn).toBeEnabled();
 
   let releaseStop!:()=>void;
   let releaseSecond!:()=>void;
@@ -54,13 +63,14 @@ test('Temporary translation removes mode/multiple controls, supports AI Name dis
   await discovery.getByLabel('Chọn $打开').check();
   await discovery.getByRole('button',{name:'Thêm vào Name tạm',exact:true}).click();
 
+  await expect(page.locator('.temporary-preview .prose')).toContainText('Lâm An Cũ Mở Ra');
+  await ensureAppTab(/^Nguồn & Name$/);
   await expect(page.getByLabel('Danh sách Name tạm',{exact:true})).toHaveValue(/\$林安=Lâm An Cũ/);
   await expect(page.getByLabel('Danh sách Name tạm',{exact:true})).toHaveValue(/\$打开=Mở Ra/);
-  await expect(page.locator('.temporary-preview .prose')).toContainText('Lâm An Cũ Mở Ra');
 
   // Test Stop button during AI Name scan
-  await page.getByText('Văn bản và tùy chọn dịch',{exact:true}).click();
   await sourceBox.fill('门');
+  await ensureAppTab(/^Đọc kết quả/);
   await discoverBtn.click();
   const discoveryStop=page.getByRole('region',{name:'Tìm và dịch Name',exact:true});
   await discoveryStop.getByRole('button',{name:'Bắt đầu tìm Name',exact:true}).click();
@@ -71,11 +81,14 @@ test('Temporary translation removes mode/multiple controls, supports AI Name dis
   await expect(page.getByLabel('Danh sách Name tạm',{exact:true})).not.toHaveValue(/Cửa Bị Dừng/);
 
   // Start another scan, then change source mid-flight -> cancels scan and discards late response
+  await ensureAppTab(/^Nguồn & Name$/);
   await sourceBox.fill('让林安打开门。门');
+  await ensureAppTab(/^Đọc kết quả/);
   await discoverBtn.click();
   const discovery2=page.getByRole('region',{name:'Tìm và dịch Name',exact:true});
   await discovery2.getByRole('button',{name:'Bắt đầu tìm Name',exact:true}).click();
   await expect.poll(()=>typeof releaseSecond).toBe('function');
+  await ensureAppTab(/^Nguồn & Name$/);
   await sourceBox.fill('林安');
   releaseSecond();
   await expect(page.getByRole('region',{name:'Tìm và dịch Name',exact:true})).toHaveCount(0);
@@ -96,6 +109,9 @@ test('Temporary translation toolbar and themes render without horizontal overflo
       const cur=(await db.settings.get('reader'))?.value as Record<string,unknown>|undefined;
       await db.settings.put({key:'reader',value:{...cur,theme:t}});
     },theme);
+    await page.getByRole('tab',{name:'Nguồn & Name'}).click();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.getByRole('tab',{name:/Đọc kết quả/}).click();
     await expect(page.locator('.temporary-preview')).toHaveClass(new RegExp(`theme-${theme}`));
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }

@@ -58,3 +58,20 @@
 .reader-name-pack-loader select,.reader-name-pack-loader button{min-height:44px;box-sizing:border-box}
 .reader-panel-names .name-batch-textarea{min-height:200px;height:260px;max-height:45dvh;font-size:14px;line-height:1.55}
 @media(max-width:600px){.reader-panel-names .name-batch-textarea{min-height:180px;height:38dvh;max-height:44dvh;font-size:16px}}
+[data-surface="web"] .name-manager,
+[data-surface="web"] .name-batch-editor{font-size:13px}
+[data-surface="web"] .name-manager button,
+[data-surface="web"] .name-manager summary,
+[data-surface="web"] .name-manager input:not([type=file]),
+[data-surface="web"] .name-batch-actions button,
+[data-surface="web"] .name-batch-file-btn,
+[data-surface="web"] .name-packs-create input,
+[data-surface="web"] .name-packs-create button,
+[data-surface="web"] .name-pack-item,
+[data-surface="web"] .reader-name-pack-loader select,
+[data-surface="web"] .reader-name-pack-loader button{min-height:var(--ctrl-h,34px);font-size:13px}
+[data-surface="web"] .name-manager-list li{grid-template-columns:minmax(0,1fr) 34px}
+[data-surface="web"] .name-manager .name-manager-delete{width:34px;font-size:17px}
+[data-surface="web"] .name-batch-textarea,
+[data-surface="web"] .reader-panel-names .name-batch-textarea{font-size:13px}
+[data-surface="web"] .name-packs-editor h3{font-size:15px}

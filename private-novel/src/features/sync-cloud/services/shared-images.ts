@@ -1,6 +1,6 @@
 import {apiUrl} from '../../../core/runtime-origin';
 import {db} from '../../../core/db';
-import {queueAiSettings} from '../../ai/services/ai-reading';
+import {queueAiSettings} from '../../ai/services/ai-settings';
 import {hashBlob} from '../../import-export/services/backup';
 import {defaults} from '../../../core/domain';
 import {validateSharedImage,type SharedImage} from './shared-image-schema';

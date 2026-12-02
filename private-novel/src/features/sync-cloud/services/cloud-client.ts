@@ -61,7 +61,8 @@ async function readCloudCatalog(context:DeviceContext,cachedRevision?:number,for
   const books:CloudBook[]=[],seen=new Set<string>();let cursor:string|null=null;
   do{
     const query=cursor?`?cursor=${encodeURIComponent(cursor)}`:(cachedRevision!==undefined?`?rev=${cachedRevision}`:'');
-    const response=await request(`books${query}`,formatMode?{headers:{'X-Catalog-Format':formatMode}}:undefined,context);
+    const headers:Record<string,string>={'X-Catalog-Bulk':'1',...(formatMode?{'X-Catalog-Format':formatMode}:{})};
+    const response=await request(`books${query}`,{headers},context);
     publicAccess&&=response.headers.get('X-Library-Access')==='public';
     const result=await response.json();
     if(cursor===null){
@@ -72,7 +73,7 @@ async function readCloudCatalog(context:DeviceContext,cachedRevision?:number,for
         firstRevision=result.revision;
       }
     }
-    if(!Array.isArray(result.books)||result.books.length>100||!(result.cursor===null||typeof result.cursor==='string'))throw new Error('Danh sách cloud không hợp lệ.');
+    if(!Array.isArray(result.books)||result.books.length>500||!(result.cursor===null||typeof result.cursor==='string'))throw new Error('Danh sách cloud không hợp lệ.');
     for(const value of result.books){const book=cloudBook(value);if(seen.has(book.id))throw new Error('Danh sách cloud trùng truyện.');seen.add(book.id);books.push(book);}
     const next=result.cursor;if(next!==null&&(!UUID.test(next)||next===cursor||!result.books.length||books.length>100000))throw new Error('Phân trang cloud không hợp lệ.');
     cursor=next;
@@ -82,15 +83,15 @@ async function readCloudCatalog(context:DeviceContext,cachedRevision?:number,for
 export async function listCloudBooks():Promise<CloudBook[]>{
   const context={token:await getCloudDeviceToken()};
   const cached=await readCachedCatalogEntry();
-  const catalog=await readCloudCatalog(context,cached?.revision);
+  const catalog=await readCloudCatalog(context,cached?.revision,'1');
   if(catalog.unchanged&&cached){
     if(catalog.publicAccess===cached.publicAccess){
       const deleted=await db.settings.bulkGet(cached.books.map(book=>`${DELETED}${syncOrigin()}:${book.id}`));
       return cached.books.filter((_,index)=>!deleted[index]);
     }
-    return (await readCloudCatalog(context)).books;
+    return (await readCloudCatalog(context,undefined,'1')).books;
   }
-  if(catalog.publicAccess&&catalog.revision!==undefined){
+  if(catalog.publicAccess&&catalog.revision!==undefined&&!catalog.books.some(book=>book.format===undefined)){
     const encoded=new TextEncoder().encode(JSON.stringify(catalog.books)).byteLength;
     if(encoded<=8*1024*1024){
       await db.settings.put({key:catalogCacheKey(),value:{books:catalog.books,publicAccess:catalog.publicAccess,revision:catalog.revision}}).catch(()=>{});
@@ -229,7 +230,7 @@ export async function syncLocalBooksReport(
     try{
     if(!alreadyUploaded){
     onStatus(`Đang gửi truyện: ${book.title}`);
-    const {bytes,book:snapshotBook}=await createCloudSnapshotWithMetadata(book.id);await publishSharedImages({kind:'book',bookId:book.id,key:'',value:snapshotBook});const hash=await contentHash(bytes);
+    const {bytes,book:snapshotBook}=await createCloudSnapshotWithMetadata(book.id);const [,hash]=await Promise.all([publishSharedImages({kind:'book',bookId:book.id,key:'',value:snapshotBook}),contentHash(bytes)]);
     local={sha256:hash,bytes:bytes.byteLength};
     const headers:Record<string,string>={'Content-Type':'application/json','X-Book-Title':encodeURIComponent(snapshotBook.title),'X-Content-SHA256':hash};
     if(snapshotBook.displayTitle)headers['X-Book-Display-Title']=encodeURIComponent(snapshotBook.displayTitle);
@@ -272,15 +273,15 @@ export async function listDeletedCloudBooks():Promise<string[]>{
 }
 async function readDeletedCloudBooks(context:DeviceContext):Promise<Set<string>>{const ids:string[]=[],seen=new Set<string>();let cursor:string|null=null;
   do{
-    const response=await request(`deletions${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`,undefined,context);
+    const response=await request(`deletions${cursor?`?cursor=${encodeURIComponent(cursor)}`:''}`,{headers:{'X-Catalog-Bulk':'1'}},context);
     const result=await response.json();
-    if(!Array.isArray(result.ids)||result.ids.length>100||!(result.cursor===null||typeof result.cursor==='string'))throw new Error('Danh sách xóa trên kho không hợp lệ.');
+    if(!Array.isArray(result.ids)||result.ids.length>1000||!(result.cursor===null||typeof result.cursor==='string'))throw new Error('Danh sách xóa trên kho không hợp lệ.');
     for(const id of result.ids){if(typeof id!=='string'||!UUID.test(id)||seen.has(id))throw new Error('Danh sách xóa trên kho không hợp lệ.');seen.add(id);ids.push(id);}
     const next=result.cursor;
     if(next&&(!UUID.test(next)||next===cursor||!result.ids.length||ids.length>100000))throw new Error('Phân trang xóa trên kho không hợp lệ.');
     cursor=next;
   }while(cursor);
-  await db.transaction('rw',db.settings,async()=>{await checkDevice(context);for(const id of ids)await db.settings.put({key:`${DELETED}${syncOrigin()}:${id}`,value:true});});
+  await db.transaction('rw',db.settings,async()=>{await checkDevice(context);if(ids.length){const prefix=`${DELETED}${syncOrigin()}:`;await db.settings.bulkPut(ids.map(id=>({key:`${prefix}${id}`,value:true})));}});
   return seen;
 }
 

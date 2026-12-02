@@ -1,0 +1,187 @@
+.android-task-activity {
+  --task-touch: max(48px, var(--ctrl-h-lg, 48px));
+  margin-block-end: 12px;
+}
+
+:root[data-platform='android'] .android-task-activity button.android-task-trigger[data-phase] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--task-touch);
+  padding: 8px 14px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--r-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  text-align: start;
+}
+
+:root[data-platform='android'] .android-task-activity button.android-task-trigger[data-phase='error'] {
+  background: var(--ui-error);
+  color: var(--ui-error-ink);
+}
+
+.android-task-signal {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+[data-phase='error'] > .android-task-signal { background: currentColor; }
+[data-phase='stopped'] > .android-task-signal { background: var(--ui-muted); }
+
+.android-task-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+}
+
+.android-task-summary strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.android-task-summary span {
+  flex: none;
+  color: var(--ui-muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-phase='error'] .android-task-summary span { color: inherit; }
+
+.android-task-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-block-start: 2px solid currentColor;
+  border-inline-end: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.android-task-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 560px);
+  max-width: 100%;
+  max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 12px));
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-block-end: 0;
+  border-radius: var(--r-sheet);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  overflow: hidden;
+}
+
+.android-task-sheet[open] { display: flex; flex-direction: column; }
+.android-task-sheet::backdrop { background: var(--ui-scrim); }
+:root:has(.android-task-sheet[open]) { overflow: hidden; }
+
+.android-task-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+  border-block-end: 1px solid var(--ui-border-soft);
+}
+
+.android-task-header h2 {
+  margin: 0;
+  font-size: var(--fs-section);
+}
+
+.android-task-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  margin: 0;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(12px + var(--safe-b)) max(16px, env(safe-area-inset-left, 0px));
+}
+
+.android-task-list li {
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+
+.android-task-list li + li { border-block-start: 1px solid var(--ui-border-soft); }
+
+.android-task-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-block-end: 5px;
+}
+
+.android-task-heading h3 { margin: 0; font-size: var(--fs-body); }
+
+.android-task-heading span {
+  color: var(--ui-muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+[data-phase='running'] .android-task-heading span,
+[data-phase='done'] .android-task-heading span { color: var(--ui-note-ink); }
+[data-phase='error'] .android-task-heading span,
+[data-phase='error'] .android-task-detail { color: var(--ui-error-ink); }
+
+.android-task-list p {
+  margin: 3px 0;
+  color: var(--ui-muted);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+}
+
+.android-task-list .android-task-book { color: var(--ui-text); }
+.android-task-list .android-task-count { font-variant-numeric: tabular-nums; }
+.android-task-list progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-block: 10px 5px;
+  accent-color: var(--ui-accent);
+}
+
+.android-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+:root[data-platform='android'][data-surface] .android-task-activity dialog.android-task-sheet button {
+  min-height: var(--task-touch);
+  min-width: var(--task-touch);
+  font-size: var(--fs-ui);
+  white-space: normal;
+}
+
+.android-task-activity .android-task-sheet .android-task-open {
+  font-weight: 600;
+}
+
+.android-task-activity button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+
+@media (max-width: 380px) {
+  .android-task-summary { flex-direction: column; align-items: stretch; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .android-task-list progress:indeterminate { display: none; }
+}

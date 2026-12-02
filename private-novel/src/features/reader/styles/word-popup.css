@@ -1,4 +1,5 @@
-.stv-word-popup{position:fixed;z-index:85;width:256px;color:#fff;background:#17a2b8;border:1px solid #138496;border-radius:3px;padding:5px;font-family:Arial,sans-serif;font-size:16px;line-height:1.2;box-shadow:0 3px 12px #0004;box-sizing:border-box}
+/* Web Surface: classic STV WordPopup (256px, #17a2b8, #008000, #fff) */
+.stv-word-popup{position:fixed;z-index:var(--z-word-popup,85);width:256px;color:#fff;background:#17a2b8;border:1px solid #138496;border-radius:3px;padding:5px;font-family:Arial,sans-serif;font-size:16px;line-height:1.2;box-shadow:0 3px 12px #0004;box-sizing:border-box}
 .stv-word-popup .stv-word-scroll{max-height:inherit;overflow:auto;overscroll-behavior:contain}
 .reader .stv-word-popup button,.reader .stv-word-popup input,.reader .stv-word-popup select{box-sizing:border-box;font-family:Arial,sans-serif;font-size:12px;line-height:1.2;min-height:0;border:1px solid #ced4da;border-radius:3px;padding:2px 3px;margin:0;color:#212529;background:#fff;transition:none}
 .reader .stv-word-popup button{height:24px;cursor:pointer;white-space:nowrap;flex-shrink:0}
@@ -26,3 +27,203 @@
 .stv-word-popup .stv-word-footer>button[aria-label="Chạy Convert"]{width:25px;padding:2px}
 .stv-word-popup .stv-word-message{font-size:12px;padding:4px 2px;overflow-wrap:anywhere}
 .stv-word-popup .stv-word-error{background:#fff0f0;color:#9a1825;border-radius:3px;margin-top:4px}
+
+/* App Surface: Compact WordBottomSheet (<=42dvh, scroll-free, does not cover text/Chọn cụm từ) */
+.word-bottom-sheet{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  z-index:var(--z-word-popup,85);
+  display:flex;
+  flex-direction:column;
+  max-height:min(42dvh,310px);
+  background:var(--ui-surface-raised,var(--ui-surface,#fff));
+  color:var(--ui-text,#26392e);
+  border-top:1px solid var(--ui-border,#d5ded2);
+  border-radius:var(--r-sheet,16px 16px 0 0);
+  box-shadow:var(--e3);
+  box-sizing:border-box;
+  overscroll-behavior:contain;
+  font-family:var(--font-ui);
+}
+.word-bottom-sheet-handle{
+  flex:none;
+  width:32px;
+  height:3px;
+  margin:5px auto 2px;
+  border-radius:var(--r-pill,999px);
+  background:var(--ui-border,#d5ded2);
+}
+.word-bottom-sheet-scroll{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding:2px 10px calc(8px + var(--safe-b,0px));
+}
+.word-bottom-sheet .stv-word-header{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin-bottom:4px;
+}
+.word-bottom-sheet .stv-word-header>span{
+  font-size:12.5px;
+  font-weight:600;
+  color:var(--ui-muted,#526450);
+}
+.word-bottom-sheet .stv-word-header>button{
+  min-width:34px;
+  min-height:30px;
+  height:30px;
+  padding:0 8px;
+  border-radius:var(--r-sm,8px);
+  border:1px solid var(--ui-border,#d5ded2);
+  background:var(--ui-surface,#fff);
+  color:var(--ui-text,#26392e);
+  font-size:14px;
+  line-height:1;
+  touch-action:manipulation;
+}
+.word-bottom-sheet .stv-word-close{
+  margin-left:auto;
+  min-width:34px;
+  min-height:30px;
+  height:30px;
+  background:var(--ui-error,#fff0ee);
+  color:var(--ui-error-ink,#a13d39);
+  border-color:var(--ui-border,#d5ded2);
+}
+.word-bottom-sheet .stv-word-row{
+  display:flex;
+  align-items:center;
+  gap:5px;
+  margin-bottom:4px;
+  min-width:0;
+}
+.word-bottom-sheet .stv-word-row:last-of-type{
+  margin-bottom:0;
+}
+.word-bottom-sheet .stv-word-row>label{
+  flex:0 0 28px;
+  min-height:30px;
+  height:30px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  margin:0;
+  padding:0 2px;
+  border-radius:var(--r-sm,6px);
+  background:var(--ui-accent-container,#d6e8d6);
+  color:var(--ui-on-accent-container,#1d3a27);
+  border:1px solid var(--ui-border,#d5ded2);
+  font-size:11.5px;
+  font-weight:700;
+}
+.word-bottom-sheet .stv-word-row>input{
+  flex:1 1 0;
+  min-width:0;
+  min-height:30px;
+  height:30px;
+  padding:2px 8px;
+  font-size:14px;
+  line-height:1.2;
+  border-radius:var(--r-sm,6px);
+  border:1px solid var(--ui-field-border,#6e7c6b);
+  background:var(--ui-inset,#f7f9f6);
+  color:var(--ui-text,#26392e);
+}
+.word-bottom-sheet .stv-word-row>input[readonly]{
+  background:var(--ui-surface,#fff);
+  color:var(--ui-muted,#526450);
+}
+.word-bottom-sheet .stv-word-actions{
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex-shrink:0;
+}
+.word-bottom-sheet .stv-word-actions>button,
+.word-bottom-sheet .stv-word-actions>select{
+  min-width:34px;
+  min-height:30px;
+  height:30px;
+  padding:0 6px;
+  border-radius:var(--r-sm,6px);
+  border:1px solid var(--ui-border,#d5ded2);
+  background:var(--ui-surface,#fff);
+  color:var(--ui-text,#26392e);
+  font-size:14px;
+  line-height:1;
+  cursor:pointer;
+}
+.word-bottom-sheet .stv-word-actions>.stv-word-edit{
+  min-width:44px;
+  font-size:12.5px;
+  font-weight:600;
+}
+.word-bottom-sheet .stv-word-footer{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin-top:5px;
+  padding-top:5px;
+  border-top:1px solid var(--ui-border-soft,#e7ede5);
+}
+.word-bottom-sheet .stv-word-footer>button{
+  flex:1 1 auto;
+  min-height:34px;
+  height:34px;
+  padding:0 10px;
+  border-radius:var(--r-sm,8px);
+  border:1px solid var(--ui-border,#d5ded2);
+  background:var(--ui-surface,#fff);
+  color:var(--ui-text,#26392e);
+  font-size:12.5px;
+  font-weight:600;
+}
+.word-bottom-sheet .stv-word-footer>button[aria-label="Thêm Name"]{
+  background:var(--ui-accent,#396249);
+  color:var(--ui-accent-ink,#fff);
+  border-color:var(--ui-accent,#396249);
+}
+.word-bottom-sheet .stv-word-footer>button[aria-label="Chạy Convert"]{
+  flex:0 0 38px;
+  min-width:38px;
+}
+.word-bottom-sheet button:hover:not(:disabled){
+  background:var(--ui-hover,#edf3e9);
+}
+.word-bottom-sheet button:active:not(:disabled){
+  transform:scale(.96);
+  background:var(--ui-selected,#e3eee1);
+}
+.word-bottom-sheet .stv-word-footer>button[aria-label="Thêm Name"]:hover:not(:disabled){
+  filter:brightness(.94);
+  background:var(--ui-accent,#396249);
+}
+.word-bottom-sheet button:disabled{
+  opacity:.48;
+  cursor:default;
+}
+.word-bottom-sheet button:focus-visible,
+.word-bottom-sheet input:focus-visible,
+.word-bottom-sheet select:focus-visible{
+  outline:2px solid var(--ui-accent,#396249);
+  outline-offset:2px;
+}
+.word-bottom-sheet .stv-word-message{
+  font-size:12px;
+  padding:5px 8px;
+  margin-top:4px;
+  border-radius:var(--r-sm,6px);
+  background:var(--ui-note,#edf4e9);
+  color:var(--ui-note-ink,#4a6548);
+  overflow-wrap:anywhere;
+}
+.word-bottom-sheet .stv-word-error{
+  background:var(--ui-error,#fff0ee);
+  color:var(--ui-error-ink,#a13d39);
+  border:1px solid var(--ui-border,#d5ded2);
+}

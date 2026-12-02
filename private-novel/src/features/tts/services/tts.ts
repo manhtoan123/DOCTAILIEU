@@ -1,13 +1,15 @@
 import {apiUrl} from '../../../core/runtime-origin';
 import {ttsAudioCache,ttsAudioCacheKey} from './tts-audio-cache';
-import {offlinePreloadStore} from '../../ai/services/offline-preload-store';
 import {capcutVietnameseVoices} from '../../../shared/constants/capcut-voices';
 import {ContinuousTtsPlayer} from './tts-continuous';
+import {setAndroidMediaActionHandler,syncAndroidMediaState} from '../../../core/android-media-controls';
 import {TtsMediaKeepAlive} from './tts-media-keepalive';
 import {TtsVolumeBooster} from './tts-volume-boost';
 import {ttsGateway,usesCapcutTts,capcutSessionFailure} from './tts-gateway';
+import {applyTtsPronunciation} from './tts-dialogue';
+import type {TtsPronunciationEntry} from './tts-speech-profile';
 export type SpeechState='idle'|'loading'|'playing'|'paused'|'ended'|'error';
-export interface Sentence {text:string;start:number;end:number}
+export interface Sentence {text:string;start:number;end:number;spokenText?:string;voice?:TikTokVoice}
 /** Spoken punctuation only; source text and UTF16 highlight/cursor offsets stay intact. */
 export function ttsPauseText(text:string):string{
   if(!/[\r\n]/u.test(text))return text;
@@ -19,12 +21,13 @@ export function ttsPauseText(text:string):string{
   }).trimEnd();
 }
 /** Keep natural pauses/whole words within the gateway cap, with exact UTF16 offsets. */
-function boundedTtsChunks(text:string,start:number,limit:number):Sentence[]{
+function boundedTtsChunks(text:string,start:number,limit:number,transform?:(value:string)=>string):Sentence[]{
   const points=Array.from(text),chunks:Sentence[]=[];let at=0;
+  const spokenLength=(slice:string)=>Array.from(ttsPauseText(transform?transform(slice):slice)).length;
   while(at<points.length){
     let end=Math.min(at+limit,points.length);
-    // Added pauses also count toward the existing gateway character cap.
-    while(end>at+1&&Array.from(ttsPauseText(points.slice(at,end).join(''))).length>limit)end--;
+    // Added pauses and pronunciation expansions also count toward the existing gateway cap.
+    while(end>at+1&&spokenLength(points.slice(at,end).join(''))>limit)end--;
     if(end<points.length){
       let space=0,clause=0;
       for(let i=at+1;i<=end;i++){
@@ -40,33 +43,54 @@ function boundedTtsChunks(text:string,start:number,limit:number):Sentence[]{
   }
   return chunks;
 }
-export function smallerTtsChunks(sentence:Sentence):Sentence[]{
-  return boundedTtsChunks(sentence.text,sentence.start,100);
+export function smallerTtsChunks(sentence:Sentence,pronunciation?:readonly TtsPronunciationEntry[]):Sentence[]{
+  const transform=pronunciation?.length?(value:string)=>applyTtsPronunciation(value,pronunciation):undefined;
+  return boundedTtsChunks(sentence.text,sentence.start,100,transform).map(chunk=>({
+    ...chunk,
+    ...(sentence.voice?{voice:sentence.voice}:{}),
+    ...(sentence.spokenText!==undefined||transform?{spokenText:transform?transform(chunk.text):chunk.text}:{}),
+  }));
 }
-export function sentences(text:string,flex=false):Sentence[]{
+function splitSentenceUnits(text:string,baseOffset:number,transform?:(value:string)=>string):Sentence[]{
   const out:Sentence[]=[];
-  const re=/[^.!?。！？\n]+[.!?。！？\n]*|[.!?。！？\n]+/gu;
+  const re=/[^.!?。！？\n]+(?:[.!?。！？\n]+["'”’」』»）)\]}]*|[.!?。！？\n]*)|[.!?。！？\n]+/gu;
   for(const match of text.matchAll(re)){
     if(!/[\p{L}\p{N}]/u.test(match[0]))continue;
-    for(const chunk of boundedTtsChunks(match[0],match.index!,200))if(/[\p{L}\p{N}]/u.test(chunk.text))out.push(chunk);
+    for(const chunk of boundedTtsChunks(match[0],baseOffset+match.index!,200,transform))if(/[\p{L}\p{N}]/u.test(chunk.text))out.push(chunk);
   }
-  if(!flex||out.length<=1)return out;
+  return out;
+}
+function coalesceChunks(source:string,chunks:Sentence[],transform?:(value:string)=>string):Sentence[]{
+  if(chunks.length<=1)return chunks;
   const grouped:Sentence[]=[];let current:Sentence|undefined;
-  for(const next of out){
+  for(const next of chunks){
     if(!current){current={...next};continue;}
-    const gap=text.slice(current.end,next.start);
+    const sameVoice=current.voice?.id===next.voice?.id;
+    const gap=source.slice(current.end,next.start);
     const hasDoubleNewline=/\n\s*\n/.test(gap);
-    const combined=text.slice(current.start,next.end);
+    const combined=source.slice(current.start,next.end);
     const combinedLen=Array.from(combined).length;
+    const spokenCombined=transform?transform(combined):combined;
     const currentLen=Array.from(current.text).length;
-    if(combinedLen<=160&&Array.from(ttsPauseText(combined)).length<=200&&currentLen<80&&(!hasDoubleNewline||currentLen<30)){
+    if(sameVoice&&combinedLen<=160&&Array.from(ttsPauseText(spokenCombined)).length<=200&&currentLen<80&&(!hasDoubleNewline||currentLen<30)){
       current.end=next.end;current.text=combined;
+      if(current.spokenText!==undefined||transform)current.spokenText=spokenCombined;
     }else{
       grouped.push(current);current={...next};
     }
   }
   if(current)grouped.push(current);
   return grouped;
+}
+export function sentences(text:string,flex=false):Sentence[]{
+  const out=splitSentenceUnits(text,0);
+  if(!flex||out.length<=1)return out;
+  return coalesceChunks(text,out);
+}
+export function buildTtsChunks(text:string,voice:TikTokVoice,options:Pick<TtsOptions,'flex'|'pronunciation'>):Sentence[]{
+  const transform=options.pronunciation?.length?(value:string)=>applyTtsPronunciation(value,options.pronunciation):undefined;
+  const raw=splitSentenceUnits(text,0,transform).map(chunk=>({...chunk,voice,spokenText:transform?transform(chunk.text):chunk.text}));
+  return options.flex>0?coalesceChunks(text,raw,transform):raw;
 }
 /** Editor rows are sentences, not the larger batches used to fetch audio. */
 export function ttsSentenceDraft(text:string):string[]{
@@ -121,7 +145,7 @@ function canResumeTts(error:Error){
   if(status)return status==='408'||status==='429'||Number(status)>=500;
   return !/chưa được hỗ trợ|quá lớn/.test(error.message);
 }
-export interface TtsOptions {rate:number;pitch:number;flex:number}
+export interface TtsOptions {rate:number;pitch:number;flex:number;pronunciation?:readonly TtsPronunciationEntry[]}
 export interface TtsPosition {offset:number;audioTime:number;grouping?:'natural'|'sentence'}
 export interface TtsTiming {kind:'start'|'chunk'|'chapter';offset:number;waitMs:number;gatewayMs:number;prefetched:boolean;mediaMs?:number}
 export interface TtsResources {requests:number;pending:number;nextReady:boolean;activeAudio:boolean;activeUrl:boolean}
@@ -246,42 +270,49 @@ export class TikTokPlayer {
   position():TtsPosition{if(this.continuous)return this.continuous.position();return {offset:this.list[this.index]?.start??(this.list.at(-1)?.end??0),audioTime:!this.pendingSeek&&Number.isFinite(this.audio?.currentTime)?this.audio!.currentTime:this.resumeTime};}
   diagnostics(){return this.timings.map(t=>({...t}));}
   resources():TtsResources{if(this.continuous)return this.continuous.resources();const next=this.list[this.index+1]??this.nextFirst;return {requests:this.requests.size,pending:[...this.requests.values()].filter(r=>r.started&&!r.settled).length,nextReady:!!next&&this.requests.get(this.requestKey(next))?.ready===true,activeAudio:!!this.audio,activeUrl:!!this.url};}
-  prepareNext(text=''){if(this.continuous){this.continuous.prepareNext(text);return;}this.nextText=text;this.nextFirst=sentences(text,this.options.flex>0)[0];if(this.state==='playing'||this.state==='loading')this.prefetch(this.generation);}
-  setMediaTitle(title:string,artist:string){if(mediaOwner===this&&typeof MediaMetadata!=='undefined')try{navigator.mediaSession.metadata=new MediaMetadata({title,artist});}catch{/* Optional lock-screen labels. */}}
+  prepareNext(text=''){if(this.continuous){this.continuous.prepareNext(text);return;}this.nextText=text;this.nextFirst=text?buildTtsChunks(text,this.voice,this.options)[0]:undefined;if(this.state==='playing'||this.state==='loading')this.prefetch(this.generation);}
+  private mediaTitle='';
+  private mediaArtist='';
+  private profileKey(voice:TikTokVoice,options:TtsOptions){return JSON.stringify([voice.id,(options.pronunciation??[]).map(e=>[e.source,e.spoken])]);}
+  private segmentVoice(sentence:Sentence){return sentence.voice??this.voice;}
+  private segmentSpoken(sentence:Sentence){return sentence.spokenText??sentence.text;}
+  setMediaTitle(title:string,artist:string){this.mediaTitle=title;this.mediaArtist=artist;if(mediaOwner===this&&typeof MediaMetadata!=='undefined')try{navigator.mediaSession.metadata=new MediaMetadata({title,artist});}catch{/* Optional lock-screen labels. */}if(mediaOwner===this&&(this.state==='playing'||this.state==='paused'))syncAndroidMediaState(this.state,title,artist);}
   start(text:string,voice:TikTokVoice,options:TtsOptions,position?:TtsPosition){
     const element=this.continuousEnabled&&typeof MediaSource!=='undefined'&&typeof HTMLMediaElement!=='undefined'?(this.element??(this.element=new Audio())):undefined;
     if(element&&ContinuousTtsPlayer.supported(element)){
+      this.voice=voice;this.options=options;
       this.booster.attach(element);
       this.keepAlive.setEnabled(false);this.claimMedia();
-      this.continuous??=new ContinuousTtsPlayer(element,fetchTikTokAudio,sentences,smallerTtsChunks,(state,sentence,message)=>{this.state=state;if(state==='playing'||state==='paused')this.mediaState(state);else if(state==='error')this.mediaState('paused');else if(state==='ended'&&!this.continuous?.resources().activeAudio)this.mediaState('none');this.change(state,sentence,message);},()=>this.ended());
+      this.continuous??=new ContinuousTtsPlayer(element,fetchTikTokAudio,t=>buildTtsChunks(t,this.voice,this.options),s=>smallerTtsChunks(s,this.options.pronunciation),(state,sentence,message)=>{this.state=state;if(state==='playing'||state==='paused')this.mediaState(state);else if(state==='error')this.mediaState('paused');else if(state==='ended'&&!this.continuous?.resources().activeAudio)this.mediaState('none');this.change(state,sentence,message);},()=>this.ended());
       this.continuous.start(text,voice,options,position);if(this.nextText&&this.nextText!==text)this.continuous.prepareNext(this.nextText);this.nextText='';return;
     }
-    const continuing=this.transitionAt!==undefined&&this.nextText===text&&!position&&this.voice.id===voice.id;
+    const continuing=this.transitionAt!==undefined&&this.nextText===text&&!position&&this.profileKey(this.voice,this.options)===this.profileKey(voice,options);
     const transitionAt=continuing?this.transitionAt:undefined;
     this.stop(continuing);this.transitionAt=undefined;this.nextText='';this.nextFirst=undefined;if(!continuing)this.timings=[];
     this.voice=voice;this.options=options;this.legacyResumeUntil=0;
-    this.list=sentences(text,options.flex>0);this.index=position?this.list.findIndex(s=>s.end>position.offset):0;if(this.index<0)this.index=this.list.length;this.resumeTime=position&&Number.isFinite(position.audioTime)?Math.max(0,position.audioTime):0;
+    this.list=buildTtsChunks(text,voice,options);this.index=position?this.list.findIndex(s=>s.end>position.offset):0;if(this.index<0)this.index=this.list.length;this.resumeTime=position&&Number.isFinite(position.audioTime)?Math.max(0,position.audioTime):0;
     // A saved time belongs to the exact old sentence, not its newly grouped audio.
-    if(position&&position.grouping!=='natural'&&options.flex>0){const grouped=this.list[this.index],strict=sentences(text),container=strict.find(s=>s.end>position.offset),pieces=container?(container.start===position.offset?[container]:smallerTtsChunks(container)):[],old=pieces.find(s=>s.start===position.offset);if(grouped&&old&&grouped.text!==old.text){this.legacyResumeUntil=grouped.end;const tail=[...pieces.filter(s=>s.start>=old.end&&s.end<=grouped.end),...strict.filter(s=>s.start>=(container?.end??old.end)&&s.end<=grouped.end)];this.list.splice(this.index,1,old,...tail);}}
-    const resumed=this.list[this.index];if(position&&resumed&&position.offset>resumed.start){const pieces=smallerTtsChunks(resumed);if(pieces.some(piece=>piece.start===position.offset)){this.list.splice(this.index,1,...pieces);this.index=this.list.findIndex(piece=>piece.end>position.offset);}}
+    if(position&&position.grouping!=='natural'&&options.flex>0){const grouped=this.list[this.index],strict=buildTtsChunks(text,voice,{...options,flex:0}),container=strict.find(s=>s.end>position.offset),pieces=container?(container.start===position.offset?[container]:smallerTtsChunks(container,options.pronunciation)):[],old=pieces.find(s=>s.start===position.offset);if(grouped&&old&&grouped.text!==old.text){this.legacyResumeUntil=grouped.end;const tail=[...pieces.filter(s=>s.start>=old.end&&s.end<=grouped.end),...strict.filter(s=>s.start>=(container?.end??old.end)&&s.end<=grouped.end)];this.list.splice(this.index,1,old,...tail);}}
+    const resumed=this.list[this.index];if(position&&resumed&&position.offset>resumed.start){const pieces=smallerTtsChunks(resumed,options.pronunciation);if(pieces.some(piece=>piece.start===position.offset)){this.list.splice(this.index,1,...pieces);this.index=this.list.findIndex(piece=>piece.end>position.offset);}}
     if(position&&this.list[this.index]?.start!==position.offset)this.resumeTime=0;
     if(!this.list.length){this.cancelRequests();this.change('error',undefined,'Không có nội dung để đọc.');return;}
     this.claimMedia();this.keepAlive.start();void this.play(++this.generation,transitionAt??performance.now(),continuing?'chapter':'start');
   }
-  private requestKey(sentence:Sentence){return JSON.stringify([this.voice.id,this.voice.serverId,sentence.text]);}
+  private requestKey(sentence:Sentence){const voice=this.segmentVoice(sentence);return JSON.stringify([voice.id,voice.serverId,this.segmentSpoken(sentence)]);}
   private request(sentence:Sentence){
     const key=this.requestKey(sentence),existing=this.requests.get(key);if(existing)return existing.result;
     const controller=new AbortController(),generation=this.generation;
+    const voice=this.segmentVoice(sentence),spoken=this.segmentSpoken(sentence);
     let resolve!:(result:{blob:Blob;error?:never}|{error:Error;blob?:never})=>void;
     const entry:AudioRequest={controller,ready:false,settled:false,started:false,durationMs:0,start:()=>{},result:new Promise(done=>{resolve=done;})};
     const finish=(result:{blob:Blob;error?:never}|{error:Error;blob?:never})=>{if(entry.settled)return;entry.settled=true;entry.ready=!!result.blob;controller.signal.removeEventListener('abort',cancel);resolve(result);this.pumpRequests();if(generation===this.generation&&this.state==='playing')this.prefetch(generation);};
     const cancel=()=>finish({error:new DOMException('Đã dừng.','AbortError')});controller.signal.addEventListener('abort',cancel,{once:true});
     entry.start=()=>{entry.started=true;void(async()=>{
       if(TIKTOK_ENDPOINT==='/api/tts'){
-        try{entry.cacheKey=await ttsAudioCacheKey(ttsVoiceCacheScope(this.voice),ttsPauseText(sentence.text));const saved=this.badCache.has(entry.cacheKey)?undefined:(await offlinePreloadStore.getAudioByCacheKey(entry.cacheKey,controller.signal))??(await ttsAudioCache.get(entry.cacheKey,controller.signal));if(saved){entry.fromCache=true;entry.audioSeconds=saved.duration;return saved.blob;}}catch{/* Storage is optional. */}
+        try{entry.cacheKey=await ttsAudioCacheKey(ttsVoiceCacheScope(voice),ttsPauseText(spoken));const saved=this.badCache.has(entry.cacheKey)?undefined:await ttsAudioCache.get(entry.cacheKey,controller.signal);if(saved){entry.fromCache=true;entry.audioSeconds=saved.duration;return saved.blob;}}catch{/* Storage is optional. */}
       }
       if(controller.signal.aborted)throw new DOMException('Đã dừng.','AbortError');
-      const started=performance.now(),blob=await fetchTikTokAudio(sentence.text,this.voice,controller.signal);entry.durationMs=performance.now()-started;
+      const started=performance.now(),blob=await fetchTikTokAudio(spoken,voice,controller.signal);entry.durationMs=performance.now()-started;
       if(controller.signal.aborted)throw new DOMException('Đã dừng.','AbortError');
       this.gatewayMs=this.gatewayMs*.65+entry.durationMs*.35;
       if(entry.cacheKey)void ttsAudioCache.put(entry.cacheKey,blob,controller.signal).catch(()=>{});
@@ -289,7 +320,7 @@ export class TikTokPlayer {
     })().then(blob=>finish({blob}),error=>finish({error:error instanceof Error?error:new Error(String(error))}));};
     this.requests.set(key,entry);this.pumpRequests();return entry.result;
   }
-  private discardAudio(sentence:Sentence,blob:Blob){const key=this.requests.get(this.requestKey(sentence))?.cacheKey;if(!key)return;this.badCache.add(key);while(this.badCache.size>128)this.badCache.delete(this.badCache.values().next().value!);void ttsAudioCache.invalidate(key,blob).catch(()=>{});void offlinePreloadStore.invalidateAudio(key,blob).catch(()=>{});}
+  private discardAudio(sentence:Sentence,blob:Blob){const key=this.requests.get(this.requestKey(sentence))?.cacheKey;if(!key)return;this.badCache.add(key);while(this.badCache.size>128)this.badCache.delete(this.badCache.values().next().value!);void ttsAudioCache.invalidate(key,blob).catch(()=>{});}
   private pumpRequests(){
     if(this.draining)return;
     let pending=[...this.requests.values()].filter(r=>r.started&&!r.settled).length;
@@ -333,8 +364,8 @@ export class TikTokPlayer {
       const result=await current;
       if(generation!==this.generation)return;
       if('error' in result){
-        if(this.resumeTime===0&&Array.from(sentence.text).length>100&&/HTTP 50[0234]/.test(result.error!.message)){
-          this.list.splice(this.index,1,...smallerTtsChunks(sentence));this.resumeTime=0;void this.play(generation,started,kind);return;
+        if(this.resumeTime===0&&Array.from(this.segmentSpoken(sentence)).length>100&&/HTTP 50[0234]/.test(result.error!.message)){
+          this.list.splice(this.index,1,...smallerTtsChunks(sentence,this.options.pronunciation));this.resumeTime=0;void this.play(generation,started,kind);return;
         }
         throw result.error;
       }
@@ -378,11 +409,31 @@ export class TikTokPlayer {
   }
   private cleanupAudio(){if(this.audio&&!this.pendingSeek&&Number.isFinite(this.audio.currentTime))this.resumeTime=this.audio.currentTime;this.pendingSeek=false;const audio=this.audio??this.element;if(audio){audio.onended=null;audio.onerror=null;audio.onloadedmetadata=null;audio.ontimeupdate=null;audio.pause();audio.removeAttribute('src');audio.load();this.audio=undefined;}if(this.url){URL.revokeObjectURL(this.url);this.url=undefined;}}
   private claimMedia(){
-    if(typeof navigator==='undefined'||!navigator.mediaSession)return;mediaOwner=this;
+    mediaOwner=this;
+    setAndroidMediaActionHandler(action=>{
+      if(mediaOwner!==this)return;
+      if(action==='play')this.resume();
+      else if(action==='pause')this.pause();
+      else if(action==='toggle'){
+        if(this.state==='playing'||this.state==='loading')this.pause();
+        else if(this.state==='paused'||this.state==='error')this.resume();
+      }
+    });
+    if(typeof navigator==='undefined'||!navigator.mediaSession)return;
     try{navigator.mediaSession.setActionHandler('play',()=>this.resume());navigator.mediaSession.setActionHandler('pause',()=>this.pause());navigator.mediaSession.setActionHandler('stop',()=>this.mediaStop?this.mediaStop():this.stop());}catch{/* Media Session is optional. */}
   }
-  private mediaState(state:MediaSessionPlaybackState){if(mediaOwner===this)try{navigator.mediaSession.playbackState=state;}catch{/* Optional browser controls. */}}
-  private releaseMedia(){if(mediaOwner!==this)return;this.mediaState('none');mediaOwner=undefined;try{navigator.mediaSession.metadata=null;for(const action of ['play','pause','stop'] as const)navigator.mediaSession.setActionHandler(action,null);}catch{/* Optional browser controls. */}}
+  private mediaState(state:MediaSessionPlaybackState){
+    if(mediaOwner!==this)return;
+    syncAndroidMediaState(state,this.mediaTitle||undefined,this.mediaArtist||undefined);
+    try{if(typeof navigator!=='undefined'&&navigator.mediaSession)navigator.mediaSession.playbackState=state;}catch{/* Optional browser controls. */}
+  }
+  private releaseMedia(){
+    if(mediaOwner!==this)return;
+    this.mediaState('none');
+    setAndroidMediaActionHandler(null);
+    mediaOwner=undefined;
+    try{if(typeof navigator!=='undefined'&&navigator.mediaSession){navigator.mediaSession.metadata=null;for(const action of ['play','pause','stop'] as const)navigator.mediaSession.setActionHandler(action,null);}}catch{/* Optional browser controls. */}
+  }
   stop(preserveNext=false){
     this.clearRetry();this.recoveryAttempt=0;
     this.keepAlive.stop();this.booster.suspend();

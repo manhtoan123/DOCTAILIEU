@@ -4,7 +4,7 @@ async function seed(page:Page,preload=false){
  await page.route('**/api/**',async r=>{if(new URL(r.request().url()).pathname==='/api/convert/name'){if(r.request().method()==='GET')return r.fulfill({json:{version:'test-name-1',dictionaries:[{kind:'vp',sha256:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},{kind:'hanviet',sha256:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'}]}});const {text,names}=r.request().postDataJSON();const engine=new LanguageEngine();engine.add('vp','林儿=Lâm Nhi');engine.add('hanviet','林=Lâm');engine.add('hanviet','儿=Nhi');const tokens=engine.convert(text,names,{reference:true,standardizePunctuation:true,capitalize:true});return r.fulfill({json:{version:'test-name-1',tokens,lookup:engine.lookup(text),lookups:tokens.filter(t=>t.source.trim()).map(t=>({source:t.source,...engine.lookup(t.source)}))}});}return r.fulfill({json:{revision:0,rows:[],payload:null,books:[],ids:[],keys:[],dictionaries:[]}});});
  await page.goto('/');await page.evaluate(async preload=>{
   const {db}=await import('/src/core/db.ts'),{AI_DEFAULTS}=await import('/src/features/ai/services/ai-reading.ts');
-  await db.settings.put({key:'reader-options',value:{preloadAi:preload,autoNext:false}});
+  await db.settings.put({key:'reader-options',value:{preloadAi:preload,preloadAiCount:1,autoNext:false}});
   await db.settings.put({key:'ai-book-settings:name-ai',value:{...AI_DEFAULTS,model:'gemini-2.5-flash',splitParts:false}});
   await db.books.put({id:'name-ai',title:'Name AI synthetic',author:'',status:'ready',chapterCount:3,charCount:30,createdAt:1,updatedAt:1});
   for(let i=1;i<=3;i++)await db.chapters.put({id:`name-ai-${i}`,bookId:'name-ai',title:`Chương ${i}`,order:i,sourceId:'',text:'林儿打开门。',revision:1});
@@ -23,6 +23,11 @@ test('AI popup saves one book Name without translating again; next chapter uses 
  await expect(chooser.locator('textarea,input')).toHaveCount(0);
  await chooser.locator('button[data-source="林儿"]').click();
  const popup=page.getByRole('dialog',{name:'Chỉnh Name',exact:true});await expect(popup).toBeVisible();await expect(chooser).toBeVisible();
+ if(await page.locator('html').getAttribute('data-surface')==='app'){
+  const chooserBox=await chooser.boundingBox(),popupBox=await popup.boundingBox();
+  expect(chooserBox).not.toBeNull();expect(popupBox).not.toBeNull();
+  expect(chooserBox!.y+chooserBox!.height).toBeLessThanOrEqual(popupBox!.y);
+ }
  expect(await page.evaluate(()=>(window as any).__nameBlobReads)).toBe(0);
  await expect(popup.getByRole('button',{name:'Chạy Convert',exact:true})).toHaveCount(0);
  await expect(popup.getByRole('button',{name:'Áp dụng cụm từ tùy chọn',exact:true})).toHaveCount(0);
@@ -34,12 +39,15 @@ test('AI popup saves one book Name without translating again; next chapter uses 
  await chooser.locator('button[data-source="林儿"]').click();await expect(popup).toBeVisible();await page.keyboard.press('Escape');await expect(popup).toHaveCount(0);await expect(chooser).toBeVisible();await page.keyboard.press('Escape');await expect(chooser).toHaveCount(0);
  await page.getByRole('link',{name:'Chương sau →',exact:true}).first().click();await expect.poll(()=>calls.length).toBe(2);expect(calls[1].names['林儿']).toBe('Tiểu Lâm');
 });
-test('live Name changes preserve current and prewarmed AI requests',async({page})=>{
+test('live Name changes preserve current and prewarmed AI chapters; untranslated chapters use the new Name',async({page})=>{
  await seed(page,true);const calls:any[]=[];
  await page.route('**/api/ai/translate',r=>{const input=r.request().postDataJSON();calls.push(input);return r.fulfill({json:{result:'Lâm Nhi mở cánh cửa.',model:input.model,finishReason:'STOP',inputTokens:10,outputTokens:10}});});
  await page.getByRole('button',{name:'Dịch AI',exact:true}).click();await expect.poll(()=>calls.length).toBe(2);
  await page.evaluate(async()=>{const {db}=await import('/src/core/db.ts');await db.names.put({id:'live-name',bookId:'name-ai',key:'林儿',value:'Tiểu Lâm'});});
  await expect(page.locator('.prose')).toContainText('Lâm Nhi mở cánh cửa.');
+ // Navigating to already-completed prewarmed chapter 2 preserves its translation (0 extra AI calls).
+ await page.getByRole('link',{name:'Chương sau →',exact:true}).first().click();await expect(page.locator('.prose')).toContainText('Lâm Nhi mở cánh cửa.');expect(calls).toHaveLength(2);
+ // Navigating to untranslated chapter 3 sends the updated Name.
  await page.getByRole('link',{name:'Chương sau →',exact:true}).first().click();await expect.poll(()=>calls.length).toBe(3);
  expect(calls[2].names['林儿']).toBe('Tiểu Lâm');
 });

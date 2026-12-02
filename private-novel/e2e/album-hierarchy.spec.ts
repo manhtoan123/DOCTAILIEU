@@ -30,7 +30,7 @@ test('native links open Albums and reading progress in new tabs without changing
  expect(await author.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2})))).toBe(true);
  const albumTab=isMobile?await context.newPage():await (async()=>{const popup=context.waitForEvent('page',{timeout:10000});await author.click({button:'middle'});return popup;})();
  if(isMobile)await albumTab.goto((await author.getAttribute('href'))!);
- await expect(albumTab.getByRole('heading',{name:/Tác giả/}).first()).toBeVisible();expect(page.url()).toBe(original);
+ await expect(albumTab.getByRole('heading',{name:/Tác giả/}).first()).toBeVisible({timeout:15000});expect(page.url()).toBe(original);
  await albumTab.locator('.album-preview-title[href="/phong-toi?album=T%C3%A1c%20gi%E1%BA%A3%2FSeries"]').click();await albumTab.reload();
  for(const theme of ['light','sepia','dark']){
   await albumTab.evaluate(async theme=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);const row=await db.settings.get('reader');await db.settings.put({key:'reader',value:{...(row?.value as object??{}),theme}});},theme);
@@ -62,7 +62,7 @@ test('chapter links support new tabs, resume, previous/next and the reader TOC',
  expect(await page.evaluate(async()=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);return db.progress.get('series-book');})).toEqual(before);
  const tab=isMobile?await context.newPage():await (async()=>{const next=context.waitForEvent('page',{timeout:10000});await chapter.click({modifiers:['Control']});return next;})();
  if(isMobile)await tab.goto((await chapter.getAttribute('href'))!);
- await expect(tab.locator('.prose')).toContainText('Thử hai.');expect(page.url()).toBe(original);
+ await expect(tab.locator('.prose')).toContainText('Thử hai.',{timeout:15000});expect(page.url()).toBe(original);
  const top=tab.getByRole('navigation',{name:'Điều hướng chương đầu trang'});
  await expect(top.getByRole('button',{name:'Chương sau →',exact:true})).toBeDisabled();
  await expect(top.getByRole('link',{name:'← Chương trước',exact:true})).toHaveAttribute('href','/read/series-book/series-one');

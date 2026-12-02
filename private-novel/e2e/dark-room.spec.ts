@@ -48,15 +48,43 @@ test('Albums live in Phòng tối, navigation survives reload and selection stay
   await page.getByRole('link',{name:'Tác giả',exact:true}).click();
   await page.getByRole('link',{name:'Series',exact:true}).click();
   await expect(page.getByRole('checkbox',{name:'Chọn truyện Truyện ở Phòng tối',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Quản lý',exact:true})).toBeDisabled();
+  await page.route('**/api/cloud/**',route=>{
+    if(route.request().method()==='PUT')return route.fulfill({status:503,json:{error:'isolated room fixture'}});
+    return route.fulfill({json:route.request().url().includes('dictionaries')?{version:1,dictionaries:[]}:route.request().url().includes('deletions')?{ids:[],cursor:null}:{books:[],cursor:null}});
+  });
+  await page.getByRole('button',{name:'Thử lại kho',exact:true}).click();
   await page.getByRole('button',{name:'Quản lý',exact:true}).click();
   await page.getByRole('checkbox',{name:'Chọn truyện Truyện ở Phòng tối',exact:true}).check();
   await expect(page.getByRole('group',{name:'Thao tác đã chọn'}).getByRole('button',{name:'Xóa',exact:true})).toBeVisible();
   await expect(page.getByRole('checkbox',{name:'Chọn truyện Truyện ở Thư phòng',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Xong',exact:true}).click();
   await expect(page.locator('.book-card')).toContainText('Truyện ở Phòng tối');
+  // Navigating via Settings / Translate -> Tủ sách stays inside Phòng tối (never kicks out to Thư phòng).
+  await page.getByRole('button',{name:/Cài đặt/}).click();
+  await expect(page).toHaveURL(/\/settings/);
+  await page.reload();
   await page.getByRole('button',{name:/Tủ sách/}).click();
+  await expect(page).toHaveURL(/\/phong-toi\?album=/);
+  await expect(page.getByRole('heading',{name:'Series',exact:true})).toBeVisible();
+  // Tapping Tủ sách while already inside an Album returns to Phòng tối root, still staying in Phòng tối.
+  await page.getByRole('button',{name:/Tủ sách/}).click();
+  await expect(page).toHaveURL(/\/phong-toi$/);
+  await expect(page.getByRole('heading',{name:'Phòng tối',exact:true})).toBeVisible();
+  // Reopening `/` while active room is Phòng tối stays in Phòng tối.
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/phong-toi$/);
+  await expect(page.getByRole('heading',{name:'Phòng tối',exact:true})).toBeVisible();
+  // Only proactively clicking Thư phòng exits Phòng tối back to Thư phòng.
+  await page.locator('.room-footer').getByRole('link',{name:'Về Thư phòng',exact:true}).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator('.book-card')).toContainText('Truyện ở Thư phòng');
-  await page.goBack();await expect(page.getByRole('heading',{name:'Series',exact:true})).toBeVisible();
+  // Conversely, once in Thư phòng, visiting Settings -> Tủ sách and reopening `/` stays in Thư phòng.
+  await page.getByRole('button',{name:/Cài đặt/}).click();
+  await page.getByRole('button',{name:/Tủ sách/}).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('.book-card')).toContainText('Truyện ở Thư phòng');
   expect(await snapshot()).toEqual(before);
 });

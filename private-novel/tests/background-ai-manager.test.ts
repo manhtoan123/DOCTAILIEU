@@ -5,6 +5,7 @@ import type {BackgroundWorkBridge,BackgroundWorkFinishPayload,BackgroundWorkPayl
 import {backgroundAiManager} from '../src/features/ai/services/background-ai-manager';
 import {offlinePreloadManager} from '../src/features/ai/services/offline-preload-runner';
 import {offlinePreloadStore} from '../src/features/ai/services/offline-preload-store';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 import type {AiTranslateClientResponse} from '../src/features/ai/services/ai-translate';
 
 function createMockBridge(){
@@ -38,6 +39,7 @@ const makeMp3=()=>new Blob([new Uint8Array([0xff,0xf3,0xe4,0xc4,1,2,3,4,5,6])],{
 beforeEach(async()=>{
   await db.delete();
   await db.open();
+  await aiTranslationStore.deleteDatabase();
   await offlinePreloadStore.deleteDatabase();
   backgroundAiManager.resetForTests();
   offlinePreloadManager.stop();
@@ -50,6 +52,7 @@ afterEach(async()=>{
   backgroundAiManager.resetForTests();
   offlinePreloadManager.stop();
   offlinePreloadManager.dismissState();
+  await aiTranslationStore.deleteDatabase();
   await offlinePreloadStore.deleteDatabase();
 });
 
@@ -167,7 +170,7 @@ describe('backgroundAiManager & Android foreground bridge',()=>{
     }
   });
 
-  it('forwards offline preload two-phase progress to bridge and honors native Stop',async()=>{
+  it('forwards offline preload progress to bridge and honors native Stop',async()=>{
     const mock=createMockBridge();
     backgroundAiManager.setBridgeForTests(mock.bridge);
 
@@ -178,10 +181,9 @@ describe('backgroundAiManager & Android foreground bridge',()=>{
     ]);
 
     const final=await offlinePreloadManager.start(
-      {bookId:'b-off',chapterIds:['c-1','c-2'],model:'gemini-3.5-flash',includeAudio:true},
+      {bookId:'b-off',chapterIds:['c-1','c-2'],model:'gemini-3.5-flash'},
       {
         translate:async req=>({result:'Dịch xong một câu.',model:req.model||'gemini-3.5-flash',finishReason:'STOP',inputTokens:5,outputTokens:5}),
-        fetchAudio:async()=>makeMp3(),
       },
     );
 
@@ -194,7 +196,7 @@ describe('backgroundAiManager & Android foreground bridge',()=>{
     let release!:()=>void;
     const gate=new Promise<void>(r=>{release=r;});
     const runPromise=offlinePreloadManager.start(
-      {bookId:'b-off',chapterIds:['c-1','c-2'],model:'gemini-3.8-flash',includeAudio:false},
+      {bookId:'b-off',chapterIds:['c-1','c-2'],model:'gemini-3.8-flash'},
       {
         translate:async(_req,sig)=>{
           mock.triggerNativeStop('offline');
@@ -262,5 +264,219 @@ describe('backgroundAiManager & Android foreground bridge',()=>{
       expect(realSession.get(k)?.result).toBe('Đã dịch xong.');
       expect(realSession.workId(k)).toBeDefined();
     }
+  });
+
+  it('does not flash notification or foreground service for instant cached +1..+3 prewarm hits',async()=>{
+    const mock=createMockBridge();
+    backgroundAiManager.setBridgeForTests(mock.bridge);
+
+    const runId=backgroundAiManager.startPrewarmTask({
+      ownerKey:'owner-c1',bookId:'b1',chapterId:'c1',bookTitle:'Truyện Thử',totalCount:3,
+    });
+    for(let i=0;i<3;i++){
+      backgroundAiManager.updatePrewarmTarget(runId,{offset:i,readyCount:i,totalCount:3,activeKey:`k-${i+2}`,chapterTitle:`Chương ${i+2}`});
+      backgroundAiManager.updatePrewarmReady(runId,{readyCount:i+1,totalCount:3,nextOffset:i+1<3?i+1:undefined});
+    }
+    backgroundAiManager.finishPrewarmTask(runId,'done',undefined,3);
+
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+    expect(mock.updates).toHaveLength(0);
+    expect(mock.finishes).toHaveLength(0);
+    expect(mock.stops).toHaveLength(0);
+  });
+
+  it('promotes live +1..+3 prewarm to Android FGS, tracks progress/retry, and notifies completion',async()=>{
+    const mock=createMockBridge();
+    backgroundAiManager.setBridgeForTests(mock.bridge);
+
+    const runId=backgroundAiManager.startPrewarmTask({
+      ownerKey:'owner-c1',bookId:'b1',chapterId:'c1',bookTitle:'Phàm Nhân',totalCount:3,
+    });
+    backgroundAiManager.updatePrewarmTarget(runId,{offset:0,readyCount:0,totalCount:3,activeKey:'k-2',chapterTitle:'Chương 2'});
+    expect(mock.updates).toHaveLength(0);
+
+    // Network AI starts on +1 -> promotes immediately with taskKind='prewarm'.
+    backgroundAiManager.updatePrewarmModel(runId,{offset:0,readyCount:0,totalCount:3,activeKey:'k-2',chapterTitle:'Chương 2',model:'gemini-3.5-flash'});
+    expect(mock.ensureNotificationPermission).toHaveBeenCalledTimes(1);
+    expect(backgroundAiManager.getSnapshot().running).toBe(true);
+    expect(mock.updates.at(-1)).toMatchObject({
+      title:'Đang dịch sẵn AI · Phàm Nhân',
+      taskKind:'prewarm',
+      progress:0,
+      max:3,
+      indeterminate:false,
+    });
+
+    backgroundAiManager.updatePrewarmProgress(runId,{
+      offset:0,readyCount:0,totalCount:3,activeKey:'k-2',chapterTitle:'Chương 2',
+      progress:{done:1,total:2,active:[2],text:'',parallel:1,leafProgress:{done:1,total:2}},
+    });
+    expect(backgroundAiManager.getSnapshot().prewarm).toMatchObject({doneParts:1,totalParts:2});
+
+    backgroundAiManager.updatePrewarmRetry(runId,{offset:0,readyCount:0,totalCount:3,activeKey:'k-2',chapterTitle:'Chương 2'});
+    expect(backgroundAiManager.getSnapshot().running).toBe(true);
+    expect(backgroundAiManager.getSnapshot().prewarm?.retrying).toBe(true);
+    expect(backgroundAiManager.getSnapshot().prewarm?.detail).toContain('Chờ thử lại');
+
+    backgroundAiManager.updatePrewarmReady(runId,{readyCount:1,totalCount:3,nextOffset:1});
+    backgroundAiManager.updatePrewarmTarget(runId,{offset:1,readyCount:1,totalCount:3,activeKey:'k-3',chapterTitle:'Chương 3'});
+    backgroundAiManager.updatePrewarmReady(runId,{readyCount:2,totalCount:3,nextOffset:2});
+    backgroundAiManager.updatePrewarmReady(runId,{readyCount:3,totalCount:3});
+    backgroundAiManager.finishPrewarmTask(runId,'done',undefined,3);
+
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+    expect(backgroundAiManager.getSnapshot().prewarm?.phase).toBe('done');
+    expect(mock.finishes).toHaveLength(1);
+    expect(mock.finishes[0]).toMatchObject({
+      title:'Đã dịch sẵn AI · Phàm Nhân',
+      body:'Đã dịch sẵn 3/3 chương kế tiếp',
+      notifyIfBackground:true,
+    });
+    expect(mock.stops).toHaveLength(0);
+  });
+
+  it('keeps FGS alive across chapter -> prewarm zero-gap handoff and finishes cleanly when +1..+3 complete or hit cache',async()=>{
+    const mock=createMockBridge();
+    backgroundAiManager.setBridgeForTests(mock.bridge);
+
+    let resolveCh1!:(v:AiTranslateClientResponse)=>void;
+    const ch1Promise=new Promise<AiTranslateClientResponse>(r=>{resolveCh1=r;});
+    backgroundAiManager.trackChapterTask({
+      key:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Truyện Liên Tục',chapterTitle:'Chương 1',model:'gemma-4-26b-a4b-it',
+      promise:ch1Promise,
+      expectPrewarm:()=>true,
+    });
+    backgroundAiManager.updateChapterModel('k-c1','gemma-4-26b-a4b-it');
+    expect(mock.updates.at(-1)?.taskKind).toBe('chapter');
+
+    // Chapter 1 completes with expected prewarm -> NO bridge.finish() or bridge.stop() yet!
+    resolveCh1({result:'Xong chương 1.',model:'gemma-4-26b-a4b-it',finishReason:'STOP',inputTokens:5,outputTokens:5});
+    await vi.waitFor(()=>expect(backgroundAiManager.getSnapshot().chapter?.phase).toBe('done'));
+    expect(mock.finishes).toHaveLength(0);
+    expect(mock.stops).toHaveLength(0);
+
+    // Prewarm starts seamlessly -> inherits running FGS via context.startService (bridge.update).
+    const run1=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Truyện Liên Tục',totalCount:2,
+    });
+    backgroundAiManager.updatePrewarmModel(run1,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2',chapterTitle:'Chương 2',model:'gemma-4-31b-it'});
+    expect(mock.updates.at(-1)?.taskKind).toBe('prewarm');
+    expect(mock.finishes).toHaveLength(0);
+    expect(mock.stops).toHaveLength(0);
+
+    backgroundAiManager.finishPrewarmTask(run1,'done',undefined,2);
+    expect(mock.finishes).toHaveLength(1);
+    expect(mock.finishes[0].title).toBe('Đã dịch sẵn AI · Truyện Liên Tục');
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+
+    // Now verify all-cached handoff: Chapter 1 finishes -> prewarm items are all cached -> emits Chapter 1 finish once.
+    let resolveCh1b!:(v:AiTranslateClientResponse)=>void;
+    const ch1bPromise=new Promise<AiTranslateClientResponse>(r=>{resolveCh1b=r;});
+    backgroundAiManager.trackChapterTask({
+      key:'k-c1b',bookId:'b2',chapterId:'c1b',bookTitle:'Sách Cache',chapterTitle:'Chương 1B',model:'gemma-4-26b-a4b-it',
+      promise:ch1bPromise,
+      expectPrewarm:()=>true,
+    });
+    backgroundAiManager.updateChapterModel('k-c1b','gemma-4-26b-a4b-it');
+    resolveCh1b({result:'Xong 1B.',model:'gemma-4-26b-a4b-it',finishReason:'STOP',inputTokens:5,outputTokens:5});
+    await vi.waitFor(()=>expect(backgroundAiManager.getSnapshot().chapter?.phase).toBe('done'));
+    expect(mock.finishes).toHaveLength(1);
+
+    const run2=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1b',bookId:'b2',chapterId:'c1b',bookTitle:'Sách Cache',totalCount:2,
+    });
+    backgroundAiManager.updatePrewarmTarget(run2,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2b',chapterTitle:'Chương 2B'});
+    backgroundAiManager.updatePrewarmReady(run2,{readyCount:2,totalCount:2});
+    backgroundAiManager.finishPrewarmTask(run2,'done',undefined,2);
+
+    expect(mock.finishes).toHaveLength(2);
+    expect(mock.finishes[1].title).toBe('Đã dịch xong · Sách Cache');
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+  });
+
+  it('supports native Android Stop, Reader leave cleanup, retry handoff, and combined prewarm + offline',async()=>{
+    vi.useFakeTimers();
+    const mock=createMockBridge();
+    backgroundAiManager.setBridgeForTests(mock.bridge);
+
+    // 1. Retry handoff keeps FGS alive across deferPrewarmCleanup -> new startPrewarmTask.
+    const onStop1=vi.fn();
+    const run1=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Thử Retry',totalCount:2,onStop:onStop1,
+    });
+    backgroundAiManager.updatePrewarmModel(run1,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2',chapterTitle:'Chương 2',model:'gemini-3.5-flash'});
+    backgroundAiManager.updatePrewarmRetry(run1,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2',chapterTitle:'Chương 2'});
+    backgroundAiManager.deferPrewarmCleanup(run1);
+    expect(mock.stops).toHaveLength(0);
+    expect(mock.finishes).toHaveLength(0);
+
+    const onStop2=vi.fn();
+    const run2=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Thử Retry',totalCount:2,onStop:onStop2,
+    });
+    backgroundAiManager.updatePrewarmModel(run2,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2',chapterTitle:'Chương 2',model:'gemini-3.7-flash'});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mock.stops).toHaveLength(0);
+    expect(backgroundAiManager.getSnapshot().running).toBe(true);
+
+    // Un-replaced deferPrewarmCleanup stops FGS cleanly after handoff timeout.
+    const stopsBeforeDefer=mock.stops.length;
+    backgroundAiManager.deferPrewarmCleanup(run2);
+    expect(mock.stops).toHaveLength(stopsBeforeDefer);
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(mock.stops.length).toBe(stopsBeforeDefer+1);
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+
+    // 2. Native Android Stop ('prewarm') invokes onStop and stops FGS cleanly.
+    const onStop2b=vi.fn();
+    const run2b=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Thử Stop',totalCount:2,onStop:onStop2b,
+    });
+    backgroundAiManager.updatePrewarmModel(run2b,{offset:0,readyCount:0,totalCount:2,activeKey:'k-c2',chapterTitle:'Chương 2',model:'gemini-3.7-flash'});
+    mock.triggerNativeStop('prewarm');
+    expect(onStop2b).toHaveBeenCalledTimes(1);
+    expect(backgroundAiManager.getSnapshot().prewarm?.phase).toBe('stopped');
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+    expect(mock.stops.length).toBeGreaterThanOrEqual(1);
+
+    // 3. onReaderLeave cancels running prewarm (unlike foreground chapter) and stops FGS if nothing else runs.
+    const onStop3=vi.fn();
+    const run3=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-c1',bookId:'b1',chapterId:'c1',bookTitle:'Thử Rời',totalCount:1,onStop:onStop3,
+    });
+    backgroundAiManager.updatePrewarmModel(run3,{offset:0,readyCount:0,totalCount:1,activeKey:'k-c2',chapterTitle:'Chương 2',model:'gemini-3.5-flash'});
+    expect(backgroundAiManager.getSnapshot().running).toBe(true);
+    backgroundAiManager.onReaderLeave();
+    expect(onStop3).toHaveBeenCalledTimes(1);
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
+
+    // Restore real timers before async Dexie/fake-indexeddb calls below.
+    vi.useRealTimers();
+
+    // 4. Combined prewarm + offline uses taskKind='both', and stopping prewarm keeps offline running.
+    await db.books.put({id:'b-combo',title:'Truyện Kép',author:'',createdAt:1,updatedAt:1,status:'ready',charCount:30,chapterCount:1});
+    await db.chapters.put({id:'c-combo',bookId:'b-combo',order:0,title:'Chương 1',text:'韩立。',revision:1,sourceId:'s'});
+    let releaseOffline!:()=>void;
+    const offlineGate=new Promise<void>(r=>{releaseOffline=r;});
+    let offlineStarted!:()=>void;
+    const offlineStartPromise=new Promise<void>(r=>{offlineStarted=r;});
+    const offlinePromise=offlinePreloadManager.start(
+      {bookId:'b-combo',chapterIds:['c-combo'],model:'gemini-3.5-flash'},
+      {translate:async()=>{offlineStarted();await offlineGate;return {result:'Xong.',model:'gemini-3.5-flash',finishReason:'STOP',inputTokens:1,outputTokens:1};}},
+    );
+    await offlineStartPromise;
+    const run4=backgroundAiManager.startPrewarmTask({
+      ownerKey:'k-other',bookId:'b1',chapterId:'c1',bookTitle:'Truyện Prewarm',totalCount:1,
+    });
+    backgroundAiManager.updatePrewarmModel(run4,{offset:0,readyCount:0,totalCount:1,activeKey:'k-other-2',chapterTitle:'Chương 2',model:'gemini-3.5-flash'});
+    expect(backgroundAiManager.getSnapshot().notification?.taskKind).toBe('both');
+
+    backgroundAiManager.cancelPrewarmTask('k-other');
+    expect(backgroundAiManager.getSnapshot().running).toBe(true);
+    expect(backgroundAiManager.getSnapshot().notification?.taskKind).toBe('offline');
+
+    releaseOffline();
+    await offlinePromise;
+    expect(backgroundAiManager.getSnapshot().running).toBe(false);
   });
 });

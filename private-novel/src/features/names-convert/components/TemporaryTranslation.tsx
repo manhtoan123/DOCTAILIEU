@@ -1,11 +1,13 @@
 import {LibrarySearchSelect} from '../../library/components/LibrarySearchSelect';
-import {useCallback,useEffect,useMemo,useRef,useState,type ClipboardEvent,type CSSProperties,type MouseEvent} from 'react';
+import {memo,useCallback,useEffect,useMemo,useRef,useState,type ClipboardEvent,type CSSProperties,type MouseEvent} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
+import {BACK_PRIORITY,useBackHandler} from '../../../core/back-stack';
 import {defaults,paragraphRanges,type NameEntry,type ReaderSettings} from '../../../core/domain';
 import {db} from '../../../core/db';
 import {apiUrl} from '../../../core/runtime-origin';
 import {errorText} from '../../../shared/components/common';
 import {NavigationLink} from '../../../shared/components/NavigationLink';
+import {useSurface} from '../../../shared/surface/SurfaceContext';
 import {download} from '../../import-export/services/backup';
 import {
   DEFAULT_PIXIV_ALBUM,
@@ -66,6 +68,8 @@ import '../styles/temporary-translation.css';
 
 const maxText=1_000_000;
 const maxNames=256_000;
+const EMPTY_IMAGE_MATCHES:never[]=[];
+const numFmt=new Intl.NumberFormat('vi-VN');
 
 function temporaryNames(draft:string){
   const names=new Map<string,string>();
@@ -99,6 +103,84 @@ function setTemporaryName(draft:string,key:string,value?:string){
 
 const exportText=(value:string,name:string)=>download(new Blob([value],{type:'text/plain;charset=utf-8'}),name);
 
+interface PreviewCanvasProps {
+  settings:ReaderSettings;
+  heading:string;
+  images:TemporaryImage[];
+  tokens:Token[]|undefined;
+  previewChunks:ReturnType<typeof buildTemporaryPreviewChunks>;
+  selected:Token|undefined;
+  waitingForConvert:boolean;
+  isApp:boolean;
+  onClickWord:(event:MouseEvent<HTMLParagraphElement>,start:number,pieces:Parameters<typeof readerClickedWord>[1])=>void;
+}
+
+/**
+ * Isolated memoized reading canvas so typing in URL, Name draft, or Save metadata
+ * never re-renders hundreds/thousands of converted paragraph token spans.
+ */
+const TemporaryPreviewCanvas=memo(function TemporaryPreviewCanvas({
+  settings,
+  heading,
+  images,
+  tokens,
+  previewChunks,
+  selected,
+  waitingForConvert,
+  isApp,
+  onClickWord,
+}:PreviewCanvasProps){
+  return (
+    <ReaderProse settings={settings}>
+      <h1>{heading}</h1>
+      {previewChunks.leadingCovers.map(img=><figure key={img.id} className="temporary-inline-image temporary-cover-image">
+        <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh bìa'} loading="lazy" referrerPolicy="no-referrer"/>
+      </figure>)}
+      {tokens?(
+        <>
+          {previewChunks.chunks.map((chunk,chunkIdx)=>chunk.kind==='image'?(
+            <figure key={chunk.key} className="temporary-inline-image">
+              <img src={resolveTemporaryImageSrc(chunk.image)} alt={chunk.image.alt||'Ảnh minh họa'} loading="lazy" referrerPolicy="no-referrer"/>
+            </figure>
+          ):(
+            <ReaderParagraphs
+              key={`chunk-${chunkIdx}-${chunk.startIndex}`}
+              paragraphs={chunk.paragraphs}
+              blocks={chunk.blocks}
+              chapterKey={`temporary-${chunk.startIndex}`}
+              mode="convert"
+              readerClick={onClickWord}
+              selected={selected}
+              waitingForConvert={waitingForConvert}
+              imageMatches={EMPTY_IMAGE_MATCHES}
+              highlightColor={settings.highlightColor}
+            />
+          ))}
+        </>
+      ):(
+        <>
+          {images.filter(img=>img.kind!=='cover').map(img=><figure key={img.id} className="temporary-inline-image">
+            <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
+          </figure>)}
+          {!waitingForConvert&&(
+            <div className="temporary-empty-state">
+              <p>Dán văn bản tiếng Trung và bấm Dịch để đọc thử.</p>
+              <p className="temporary-empty-hint">
+                {isApp
+                  ?'Chuyển sang tab Nguồn & Name để dán chữ, lấy link Pixiv hoặc chỉnh Name; bấm vào từ bất kỳ trong bản dịch để tra nghĩa nhanh.'
+                  :'Dán chữ hoặc link ở cột bên trái. Sau khi dịch, bấm vào từ bất kỳ để tra nghĩa, sửa Name tạm hoặc lưu vào tập STV17.'}
+              </p>
+            </div>
+          )}
+        </>
+      )}
+      {tokens&&previewChunks.trailingImages.map(img=><figure key={img.id} className="temporary-inline-image">
+        <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
+      </figure>)}
+    </ReaderProse>
+  );
+});
+
 export default function TemporaryTranslation({
   onDictionary,
   onAbout,
@@ -112,6 +194,10 @@ export default function TemporaryTranslation({
   onOpenAlbum?:(album:string)=>void;
   onBookSaved?:()=>void;
 }){
+  const {surface,isApp}=useSurface();
+  const [appTab,setAppTab]=useState<'input'|'result'>('input');
+  const isAppRef=useRef(isApp);
+  isAppRef.current=isApp;
   const backend=useConvertBackend();
   const books=useLiveQuery(()=>db.books.toArray());
   const packs=useLiveQuery(()=>readNamePacks(),[]);
@@ -145,6 +231,17 @@ export default function TemporaryTranslation({
     return map;
   },[books]);
 
+  const libraryBookOptions=useMemo(()=>[
+    {value:'',label:'(Không nạp Name riêng)',always:true},
+    ...[...albumGroups.values()]
+      .sort((a,b)=>a.label.localeCompare(b.label,'vi'))
+      .map(g=>({
+        value:g.id,
+        label:g.label+(g.isAlbum?` · ${g.count} truyện`:''),
+        keywords:g.keywords.join(' '),
+      })),
+  ],[albumGroups]);
+
   const stv17Pack=useMemo(()=>findStv17NamePack(packs),[packs]);
   const activePack=useMemo(()=>{
     if(selectedPackId==='')return undefined;
@@ -161,6 +258,17 @@ export default function TemporaryTranslation({
     });
   },[packs]);
 
+  /** Pre-parse pack counts once per packs update instead of on every keystroke. */
+  const packEntryCounts=useMemo(()=>{
+    const map=new Map<string,number>();
+    for(const pack of sortedPacks){
+      map.set(pack.id,parsePackEntries(pack.content).length);
+    }
+    return map;
+  },[sortedPacks]);
+
+  const activePackCount=activePack?(packEntryCounts.get(activePack.id)??0):0;
+
   const [source,setSource]=useState(''),[nameDraft,setNameDraft]=useState('');
   const [tokens,setTokens]=useState<Token[]>(),[edits,setEdits]=useState<ReaderWordEdit[]>([]);
   const [selected,setSelected]=useState<Token>(),[selectedSource,setSelectedSource]=useState(''),[meaning,setMeaning]=useState('');
@@ -168,6 +276,7 @@ export default function TemporaryTranslation({
   const [busy,setBusy]=useState<'convert'|'file'|'fetch'|'save'>(),[status,setStatus]=useState(''),[error,setError]=useState('');
   const [discoveryOpen,setDiscoveryOpen]=useState(false),[sourceVersion,setSourceVersion]=useState(0);
   const [discoveryBaseline,setDiscoveryBaseline]=useState<NameEntry[]>([]);
+  useBackHandler(discoveryOpen,BACK_PRIORITY.PANEL,()=>{setDiscoveryOpen(false);return true;});
   const lookupRun=useRef(0),nameMap=useMemo(()=>temporaryNameMap(nameDraft),[nameDraft]);
   const packNameMap=useMemo(()=>{
     const map=new Map<string,string>();
@@ -187,10 +296,13 @@ export default function TemporaryTranslation({
   const aiControl=useRef<AiPartsControl>({throttled:false,waitUntil:0});
   const alive=useRef(true),sourceVersionRef=useRef(0),fetchAbortRef=useRef<AbortController|undefined>(undefined);
   const imagesRef=useRef<TemporaryImage[]>(images);
+  const packsRef=useRef<NamePack[]|undefined>(packs);
   const sourceTextareaRef=useRef<HTMLTextAreaElement>(null);
+  const namesTextareaRef=useRef<HTMLTextAreaElement>(null);
   const sourceRef=useRef(source),nameDraftRef=useRef(nameDraft),selectedPackIdRef=useRef(selectedPackId),selectedBookIdRef=useRef(selectedBookId);
   const pendingImportTranslateRef=useRef<string|null>(null),handledImportIds=useRef(new Set<string>());
   imagesRef.current=images;
+  packsRef.current=packs;
   sourceVersionRef.current=sourceVersion;
   sourceRef.current=source;
   nameDraftRef.current=nameDraft;
@@ -213,8 +325,16 @@ export default function TemporaryTranslation({
   const savedWordLookup=useLiveQuery(()=>db.settings.get(WORD_LOOKUP_SETTINGS_KEY));
   const wordLookupSettings=useMemo(()=>normalizeWordLookupSettings(savedWordLookup?.value),[savedWordLookup]);
   const defaultAiModel=useMemo(()=>automaticAiSettings(savedAiSettings?.value).model||DEFAULT_AI_MODEL,[savedAiSettings]);
-  const settings={...defaults,...savedSettings?.value as Partial<ReaderSettings>};
-  const inputs=useRef<HTMLDetailsElement>(null), preview=useRef<HTMLElement>(null);
+  const settings=useMemo<ReaderSettings>(
+    ()=>({...defaults,...savedSettings?.value as Partial<ReaderSettings>}),
+    [savedSettings?.value],
+  );
+  const previewStyle=useMemo<CSSProperties>(()=>({
+    ...(settings.background?{'--paper':settings.background}:{}),
+    ...(settings.textColor?{'--ink':settings.textColor}:{}),
+  } as CSSProperties),[settings.background,settings.textColor]);
+
+  const preview=useRef<HTMLElement>(null);
   const [editor,setEditor]=useState(false);
   const [anchor,setAnchor]=useState({left:20,top:20,right:20,bottom:20});
   const wordElement=useRef<HTMLButtonElement>(null);
@@ -224,6 +344,7 @@ export default function TemporaryTranslation({
   const paragraphs=useMemo(()=>paragraphRanges(output),[output]);
   const blocks=useMemo(()=>readerTokenBlocks(display??[]),[display]);
   const previewChunks=useMemo(()=>buildTemporaryPreviewChunks(paragraphs,blocks,images),[paragraphs,blocks,images]);
+  const inferredTitle=useMemo(()=>source.trim()?inferTemporaryBookTitle(source.slice(0,2000)):'',[source]);
 
   useEffect(()=>{
     alive.current=true;
@@ -436,8 +557,9 @@ export default function TemporaryTranslation({
       if(!alive.current||sourceVersionRef.current!==versionAtStart)return;
       setTokens(result);setEdits([]);setSelected(undefined);
       setStatus(customStatus??'Đã Convert.');
-      if(scroll){
-        if(inputs.current)inputs.current.open=false;
+      if(isAppRef.current){
+        setAppTab('result');
+      }else if(scroll){
         requestAnimationFrame(()=>preview.current?.scrollIntoView({block:'start'}));
       }
     }catch(err){
@@ -456,10 +578,10 @@ export default function TemporaryTranslation({
     if(backend!=='unset'&&pendingImportTranslateRef.current){
       const statusMsg=pendingImportTranslateRef.current;
       pendingImportTranslateRef.current=null;
-      const stv=findStv17NamePack(packs);
+      const stv=findStv17NamePack(packsRef.current);
       void runConvert(sourceRef.current,nameDraftRef.current,true,stv,stv?.id??STV17_NAME_PACK_ID,statusMsg);
     }
-  },[backend,packs,runConvert]);
+  },[backend,runConvert]);
 
   useEffect(()=>{
     const unsub=subscribeStv17Incoming({
@@ -476,13 +598,14 @@ export default function TemporaryTranslation({
         if(payload.sourceUrl)setFetchUrl(payload.sourceUrl);
         setSaveTitle(payload.title||'');
         setSaveAuthor(payload.authorName||'');
-        const stv=findStv17NamePack(packs);
+        const stv=findStv17NamePack(packsRef.current);
         const targetPackId=stv?.id??STV17_NAME_PACK_ID;
         setSelectedPackId(targetPackId);
         const imgNote=incomingImages.length>0?` · ${incomingImages.length} ảnh`:'';
         const label=payload.title?`Đã nhận từ STV17: ${payload.title}${imgNote}`:`Đã nhận nội dung từ STV17${imgNote}`;
         if(payload.autoTranslate===false||!clipped.trim()){
           setStatus(label);
+          if(isAppRef.current&&incomingImages.length>0)setAppTab('result');
           return;
         }
         if(backend==='unset'){
@@ -498,7 +621,7 @@ export default function TemporaryTranslation({
     });
     announceDichTamReady();
     return unsub;
-  },[backend,packs,runConvert,replaceImages]);
+  },[backend,runConvert,replaceImages]);
 
   async function fetchUrlAndTranslate(){
     if(busy)return;
@@ -606,7 +729,7 @@ export default function TemporaryTranslation({
     try{
       const result=await saveTemporaryBookToAlbum({
         text:source,
-        title:saveTitle.trim()||inferTemporaryBookTitle(source),
+        title:saveTitle.trim()||inferredTitle||inferTemporaryBookTitle(source),
         author:saveAuthor,
         album:saveAlbum.trim()||DEFAULT_PIXIV_ALBUM,
         sourceUrl,
@@ -657,6 +780,11 @@ export default function TemporaryTranslation({
     setAnchor(word.getBoundingClientRect());
     openNameEditor(picked?{...token,sourceStart:picked.start,sourceEnd:picked.end,source:source.slice(picked.start,picked.end)}:token);
   }
+  const clickWordRef=useRef(clickWord);
+  clickWordRef.current=clickWord;
+  const stableClickWord=useCallback((event:MouseEvent<HTMLParagraphElement>,start:number,pieces:Parameters<typeof readerClickedWord>[1])=>{
+    clickWordRef.current(event,start,pieces);
+  },[]);
 
   function expandSelected(direction:'left'|'right',count:number){
     if(!selected||!tokens)return;
@@ -866,12 +994,21 @@ export default function TemporaryTranslation({
 
   const savePackButtonTitle=activePack?.title??STV17_NAME_PACK_TITLE;
   const targetAlbumLabel=saveAlbum.trim()||DEFAULT_PIXIV_ALBUM;
+  const activePackLabel=activePack?.title??(selectedPackId===''?'Không dùng':STV17_NAME_PACK_TITLE);
+  const hasContent=Boolean(source.trim()||images.length>0);
+  const statusText=busy==='convert'?'Đang Convert…':busy==='fetch'?'Đang tải văn bản từ link…':busy==='file'?'Đang đọc tệp…':status;
 
-  return <section className="temporary-translation" aria-labelledby="temporary-title">
-    <div className="temporary-header">
-      <h1 id="temporary-title">Dịch tạm</h1>
+  return <section className="temporary-translation" data-surface={surface} aria-labelledby="temporary-title">
+    <header className="temporary-header">
+      <div className="temporary-header-title">
+        <h1 id="temporary-title">Dịch tạm</h1>
+        <span className="temporary-pack-badge" title="Tập Name đang áp dụng">
+          Tập: {activePackLabel}
+        </span>
+      </div>
       <NavigationLink
         className="temporary-stv17-pill"
+        data-connected={extInfo.installed?true:undefined}
         href="/settings/about"
         onNavigate={()=>{
           if(onAbout){onAbout();return;}
@@ -881,179 +1018,236 @@ export default function TemporaryTranslation({
       >
         {extInfo.installed?`STV17 v${extInfo.version||'?'} · Đã nối`:'Tải / Cập nhật STV17'}
       </NavigationLink>
-    </div>
-    <p className="muted">Văn bản và Name tạm được giữ trong trang đến khi bạn rời trang hoặc tải lại. Tập Name mặc định: <strong>{activePack?.title??(selectedPackId===''?'Không dùng':STV17_NAME_PACK_TITLE)}</strong>.</p>
-    {backend==='unset'&&<p className="ui-note">Hãy chọn đích Convert trong <NavigationLink href="/settings/dictionary" onNavigate={onDictionary}>Cài đặt → Từ điển</NavigationLink>.</p>}
-    <form onSubmit={event=>{event.preventDefault();void translate(nameDraft,true);}}>
-      <details className="temporary-inputs" ref={inputs} open>
-        <summary>Văn bản và tùy chọn dịch</summary>
-      <div className="temporary-url-bar">
-        <input
-          type="url"
-          aria-label="Link văn bản cần tải"
-          value={fetchUrl}
-          disabled={!!busy}
-          placeholder="Dán link Pixiv hoặc trang web tiếng Trung…"
-          onChange={event=>setFetchUrl(event.target.value)}
-          onKeyDown={event=>{
-            if(event.key==='Enter'){
-              event.preventDefault();
-              void fetchUrlAndTranslate();
-            }
-          }}
-        />
-        {busy==='fetch'?(
-          <button type="button" onClick={()=>fetchAbortRef.current?.abort()}>Hủy tải link</button>
-        ):(
-          <button type="button" disabled={!!busy||!fetchUrl.trim()} onClick={()=>void fetchUrlAndTranslate()}>Lấy text &amp; Dịch</button>
-        )}
+    </header>
+    {backend==='unset'&&<p className="ui-note temporary-backend-note">Hãy chọn đích Convert trong <NavigationLink href="/settings/dictionary" onNavigate={onDictionary}>Cài đặt → Từ điển</NavigationLink>.</p>}
+    {isApp&&(
+      <div className="temporary-tabs segmented" role="tablist" aria-label="Chế độ xem Dịch tạm" data-ptr-block="true">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={appTab==='input'}
+          className={appTab==='input'?'active':''}
+          onClick={()=>setAppTab('input')}
+        >
+          Nguồn &amp; Name
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={appTab==='result'}
+          className={appTab==='result'?'active':''}
+          onClick={()=>setAppTab('result')}
+        >
+          Đọc kết quả{tokens&&<span className="temporary-tab-dot" aria-hidden="true"/>}
+        </button>
       </div>
-      <div className="temporary-options">
-        <div className="temporary-pack-option">
-          <label>
-            Tập Name:
-            <select
-              aria-label="Tập Name"
-              value={activePack?.id??(selectedPackId===''?'':STV17_NAME_PACK_ID)}
-              disabled={!!busy}
-              onChange={event=>setSelectedPackId(event.target.value)}
-            >
-              <option value="">(Không dùng Tập Name)</option>
-              {!sortedPacks.some(isStv17NamePack)&&<option value={STV17_NAME_PACK_ID}>STV17 (mặc định)</option>}
-              {sortedPacks.map(pack=>{
-                const count=parsePackEntries(pack.content).length;
-                return <option key={pack.id} value={pack.id}>
-                  {pack.title}{isStv17NamePack(pack)?' (mặc định':''}{isStv17NamePack(pack)?` · ${count} mục)`:` (${count} mục)`}
-                </option>;
-              })}
-            </select>
-          </label>
-          {activePack&&parsePackEntries(activePack.content).length>0&&(
-            <button type="button" disabled={!!busy} onClick={()=>void loadPackIntoDraft()}>Nạp vào ô Name tạm</button>
+    )}
+    <div className="temporary-split">
+    <form className="temporary-workspace" hidden={isApp&&appTab!=='input'} onSubmit={event=>{event.preventDefault();void translate(nameDraft,true);}}>
+      {isApp&&appTab==='input'&&statusText&&<p className="temporary-inline-status" role="status">{statusText}</p>}
+      {isApp&&appTab==='input'&&error&&!selected&&<p className="notice error" role="alert">{error}</p>}
+
+      {/* 1. Primary Source Card: Link fetch + Paste text + Primary Dịch CTA */}
+      <div className="panel temporary-card temporary-source-card">
+        <div className="temporary-url-bar">
+          <input
+            type="url"
+            aria-label="Link văn bản cần tải"
+            value={fetchUrl}
+            disabled={!!busy}
+            placeholder="Dán link Pixiv hoặc trang web tiếng Trung…"
+            onChange={event=>setFetchUrl(event.target.value)}
+            onKeyDown={event=>{
+              if(event.key==='Enter'){
+                event.preventDefault();
+                void fetchUrlAndTranslate();
+              }
+            }}
+          />
+          {busy==='fetch'?(
+            <button type="button" onClick={()=>fetchAbortRef.current?.abort()}>Hủy tải link</button>
+          ):(
+            <button type="button" disabled={!!busy||!fetchUrl.trim()} onClick={()=>void fetchUrlAndTranslate()}>Lấy text &amp; Dịch</button>
           )}
         </div>
-        {books&&books.length>0&&<div className="temporary-book-option">
-          <LibrarySearchSelect label="Áp dụng Name riêng:" value={selectedBookId} disabled={!!busy} onChange={setSelectedBookId}
-            options={[{value:'',label:'(Không nạp Name riêng)',always:true},
-              ...[...albumGroups.values()].sort((a,b)=>a.label.localeCompare(b.label,'vi')).map(g=>({
-                value:g.id,label:g.label+(g.isAlbum?` · ${g.count} truyện`:''),keywords:g.keywords.join(' '),
-              }))]}/>
-          {selectedBookId&&<button type="button" disabled={!!busy} onClick={()=>void loadBookNamesIntoDraft()}>Nạp vào ô Name tạm</button>}
-        </div>}
-      </div>
-      <div className="temporary-save-meta">
-        <label>
-          Tiêu đề lưu
-          <input
-            type="text"
-            aria-label="Tiêu đề lưu vào Phòng tối"
-            maxLength={300}
-            value={saveTitle}
-            disabled={!!busy}
-            placeholder={source.trim()?inferTemporaryBookTitle(source):'Tự lấy theo tên truyện'}
-            onChange={event=>{setSaveTitle(event.target.value);setSavedResult(null);}}
-          />
-        </label>
-        <label>
-          Tác giả
-          <input
-            type="text"
-            aria-label="Tác giả lưu vào Phòng tối"
-            maxLength={200}
-            value={saveAuthor}
-            disabled={!!busy}
-            placeholder="Tùy chọn"
-            onChange={event=>{setSaveAuthor(event.target.value);setSavedResult(null);}}
-          />
-        </label>
-        <label>
-          Album (Phòng tối)
-          <input
-            type="text"
-            aria-label="Album lưu trong Phòng tối"
-            list="temporary-album-options"
-            maxLength={120}
-            value={saveAlbum}
-            disabled={!!busy}
-            placeholder={DEFAULT_PIXIV_ALBUM}
-            onChange={event=>{setSaveAlbum(event.target.value);setSavedResult(null);}}
-          />
-          <datalist id="temporary-album-options">
-            {albumSuggestions.map(item=><option key={item} value={item}/>)}
-          </datalist>
-        </label>
-      </div>
-      <div className="temporary-columns">
-        <div className="panel temporary-panel">
+
+        <div className="temporary-section-head">
           <label htmlFor="temporary-source">Văn bản gốc</label>
-          <textarea
-            id="temporary-source"
-            ref={sourceTextareaRef}
-            value={source}
-            maxLength={maxText}
-            disabled={!!busy}
-            onChange={event=>changeSource(event.target.value)}
-            onPaste={handleSourcePaste}
-            placeholder="Dán văn bản tiếng Trung (hoặc dán ảnh kèm chữ)"
-          />
-          {images.length>0&&<div className="temporary-image-tray" aria-label="Ảnh đính kèm trong Dịch tạm">
-            <div className="temporary-image-tray-head">
-              <span>Đã đính kèm {images.length} ảnh</span>
-              <button type="button" disabled={!!busy} onClick={()=>{
-                const nextLines=source.split('\n').filter(line=>!images.some(img=>line.trim().toLowerCase()===`[[img:${img.id.toLowerCase()}]]`));
-                changeSource(nextLines.join('\n'),{keepImages:false});
-              }}>Xóa hết ảnh</button>
-            </div>
-            <div className="temporary-image-thumbs">
-              {images.map((img,idx)=><div key={img.id} className="temporary-image-chip">
-                <img src={resolveTemporaryImageSrc(img)} alt={img.alt||`Ảnh ${idx+1}`} loading="lazy" referrerPolicy="no-referrer"/>
-                <button type="button" aria-label={`Bỏ ảnh ${idx+1}`} disabled={!!busy} onClick={()=>removeTemporaryImage(img.id)}>×</button>
-              </div>)}
-            </div>
-          </div>}
-          <div className="temporary-actions">
-            <button type="submit" className="primary" disabled={!!busy||backend==='unset'||!source.trim()}>Dịch</button>
+          {source.length>0&&<span className="temporary-counter">{numFmt.format(source.length)} ký tự</span>}
+        </div>
+        <textarea
+          id="temporary-source"
+          className="temporary-source-input"
+          ref={sourceTextareaRef}
+          value={source}
+          maxLength={maxText}
+          disabled={!!busy}
+          onChange={event=>changeSource(event.target.value)}
+          onPaste={handleSourcePaste}
+          placeholder="Dán văn bản tiếng Trung (hoặc dán ảnh kèm chữ)"
+        />
+        {images.length>0&&<div className="temporary-image-tray" aria-label="Ảnh đính kèm trong Dịch tạm">
+          <div className="temporary-image-tray-head">
+            <span>Đã đính kèm {images.length} ảnh</span>
+            <button type="button" disabled={!!busy} onClick={()=>{
+              const nextLines=source.split('\n').filter(line=>!images.some(img=>line.trim().toLowerCase()===`[[img:${img.id.toLowerCase()}]]`));
+              changeSource(nextLines.join('\n'),{keepImages:false});
+            }}>Xóa hết ảnh</button>
+          </div>
+          <div className="temporary-image-thumbs">
+            {images.map((img,idx)=><div key={img.id} className="temporary-image-chip">
+              <img src={resolveTemporaryImageSrc(img)} alt={img.alt||`Ảnh ${idx+1}`} loading="lazy" referrerPolicy="no-referrer"/>
+              <button type="button" aria-label={`Bỏ ảnh ${idx+1}`} disabled={!!busy} onClick={()=>removeTemporaryImage(img.id)}>×</button>
+            </div>)}
+          </div>
+        </div>}
+
+        <div className="temporary-actions temporary-source-actions">
+          <button type="submit" className="primary temporary-submit-btn" disabled={!!busy||backend==='unset'||!source.trim()}>
+            {busy==='convert'?'Đang dịch…':'Dịch'}
+          </button>
+          <div className="temporary-secondary-group">
             {fileInput('source','Mở TXT')}
             <label className="temporary-file">Thêm ảnh<input aria-label="Thêm ảnh" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={!!busy} onChange={event=>{
               if(event.target.files?.length)addImageFiles(event.target.files);
               event.target.value='';
             }}/></label>
-            <button type="button" disabled={!!busy||(!source&&!images.length)} onClick={clearAllSource}>Xóa văn bản</button>
+            <button type="button" className="temporary-ghost-btn" disabled={!!busy||!hasContent} onClick={clearAllSource}>Xóa văn bản</button>
           </div>
         </div>
-        <section className="panel temporary-panel temporary-names" aria-labelledby="temporary-names-title">
-          <h2 id="temporary-names-title">Name tạm</h2>
-          <textarea aria-label="Danh sách Name tạm" value={nameDraft} maxLength={maxNames} disabled={!!busy} placeholder="$张三=Trương Tam" onChange={event=>setNameDraft(event.target.value)}/>
-          <div className="temporary-actions">
-            <button type="button" className="primary" disabled={!source.trim()||!!busy||backend==='unset'} onClick={()=>void translate()}>Áp dụng Name</button>
-            <button type="button" disabled={!nameDraft.trim()||!!busy} onClick={()=>void saveDraftToTargetPack()}>Lưu vào tập {savePackButtonTitle}</button>
-            {fileInput('names','Mở file Name')}
-            <button type="button" disabled={!nameDraft||!!busy} onClick={()=>exportText(nameDraft,'name-tam.txt')}>Tải file Name</button>
-            <button type="button" disabled={!nameDraft||!!busy} onClick={()=>setNameDraft('')}>Xóa Name tạm</button>
-          </div>
-        </section>
       </div>
+
+      {/* 2. Unified Names Card: Tập Name + Name riêng + Name tạm */}
+      <section className="panel temporary-card temporary-names" aria-labelledby="temporary-names-title">
+        <div className="temporary-section-head">
+          <h2 id="temporary-names-title">Name tạm</h2>
+          {nameMap.size>0&&<span className="temporary-counter">{numFmt.format(nameMap.size)} mục</span>}
+        </div>
+
+        <div className="temporary-name-sources">
+          <div className="temporary-source-row">
+            <label className="temporary-inline-field">
+              <span>Tập Name</span>
+              <select
+                aria-label="Tập Name"
+                value={activePack?.id??(selectedPackId===''?'':STV17_NAME_PACK_ID)}
+                disabled={!!busy}
+                onChange={event=>setSelectedPackId(event.target.value)}
+              >
+                <option value="">(Không dùng Tập Name)</option>
+                {!sortedPacks.some(isStv17NamePack)&&<option value={STV17_NAME_PACK_ID}>STV17 (mặc định)</option>}
+                {sortedPacks.map(pack=>{
+                  const count=packEntryCounts.get(pack.id)??0;
+                  return <option key={pack.id} value={pack.id}>
+                    {pack.title}{isStv17NamePack(pack)?` (mặc định · ${count} mục)`:` (${count} mục)`}
+                  </option>;
+                })}
+              </select>
+            </label>
+            {activePack&&activePackCount>0&&(
+              <button type="button" className="temporary-compact-btn" disabled={!!busy} onClick={()=>void loadPackIntoDraft()}>Nạp vào ô Name tạm</button>
+            )}
+          </div>
+
+          {books&&books.length>0&&<div className="temporary-source-row temporary-book-row">
+            <LibrarySearchSelect label="Áp dụng Name riêng:" value={selectedBookId} disabled={!!busy} onChange={setSelectedBookId} options={libraryBookOptions}/>
+            {selectedBookId&&<button type="button" className="temporary-compact-btn" disabled={!!busy} onClick={()=>void loadBookNamesIntoDraft()}>Nạp vào ô Name tạm</button>}
+          </div>}
+        </div>
+
+        <textarea
+          ref={namesTextareaRef}
+          className="temporary-names-input"
+          aria-label="Danh sách Name tạm"
+          value={nameDraft}
+          maxLength={maxNames}
+          disabled={!!busy}
+          placeholder="$张三=Trương Tam"
+          onChange={event=>setNameDraft(event.target.value)}
+        />
+
+        <div className="temporary-actions">
+          <button type="button" className="temporary-accent-btn" disabled={!source.trim()||!!busy||backend==='unset'} onClick={()=>void translate()}>Áp dụng Name</button>
+          <button type="button" disabled={!nameDraft.trim()||!!busy} onClick={()=>void saveDraftToTargetPack()}>Lưu vào tập {savePackButtonTitle}</button>
+          <div className="temporary-secondary-group">
+            {fileInput('names','Mở file Name')}
+            <button type="button" className="temporary-ghost-btn" disabled={!nameDraft||!!busy} onClick={()=>exportText(nameDraft,'name-tam.txt')}>Tải file Name</button>
+            <button type="button" className="temporary-ghost-btn" disabled={!nameDraft||!!busy} onClick={()=>setNameDraft('')}>Xóa Name tạm</button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Progressive Disclosure: Save-to-Album Metadata (collapsed by default) */}
+      <details className="panel temporary-save-details">
+        <summary className="temporary-save-summary">
+          <span>Thông tin lưu vào Phòng tối</span>
+          <span className="temporary-save-summary-meta">
+            {saveTitle.trim()?`${saveTitle.trim()} · `:''}Album: {targetAlbumLabel}
+          </span>
+        </summary>
+        <div className="temporary-save-meta">
+          <label>
+            Tiêu đề lưu
+            <input
+              type="text"
+              aria-label="Tiêu đề lưu vào Phòng tối"
+              maxLength={300}
+              value={saveTitle}
+              disabled={!!busy}
+              placeholder={inferredTitle||'Tự lấy theo tên truyện'}
+              onChange={event=>{setSaveTitle(event.target.value);setSavedResult(null);}}
+            />
+          </label>
+          <label>
+            Tác giả
+            <input
+              type="text"
+              aria-label="Tác giả lưu vào Phòng tối"
+              maxLength={200}
+              value={saveAuthor}
+              disabled={!!busy}
+              placeholder="Tùy chọn"
+              onChange={event=>{setSaveAuthor(event.target.value);setSavedResult(null);}}
+            />
+          </label>
+          <label>
+            Album (Phòng tối)
+            <input
+              type="text"
+              aria-label="Album lưu trong Phòng tối"
+              list="temporary-album-options"
+              maxLength={120}
+              value={saveAlbum}
+              disabled={!!busy}
+              placeholder={DEFAULT_PIXIV_ALBUM}
+              onChange={event=>{setSaveAlbum(event.target.value);setSavedResult(null);}}
+            />
+            <datalist id="temporary-album-options">
+              {albumSuggestions.map(item=><option key={item} value={item}/>)}
+            </datalist>
+          </label>
+        </div>
       </details>
     </form>
-    <section ref={preview} className={`reader theme-${settings.theme} temporary-preview`} aria-label="Đọc thử" style={{
-      ...(settings.background?{'--paper':settings.background}:{}),
-      ...(settings.textColor?{'--ink':settings.textColor}:{})
-    } as CSSProperties}>
+
+    <section ref={preview} hidden={isApp&&appTab!=='result'} className={`reader theme-${settings.theme} temporary-preview`} aria-label="Đọc thử" style={previewStyle}>
       <div className="temporary-preview-tools">
-        <div className="temporary-actions temporary-preview-actions">
-          <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>void copy()}>Sao chép</button>
-          <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>exportText(cleanOutput,'ban-convert.txt')}>Tải bản Convert TXT</button>
+        <div className="temporary-preview-bar">
+          <div className="temporary-preview-group">
+            <button type="button" className="temporary-discover-btn" disabled={!source.trim()||busy==='file'||busy==='fetch'||busy==='save'} onClick={()=>void openNameDiscovery()}>Tìm và dịch Name</button>
+            <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>void copy()}>Sao chép</button>
+            <button type="button" disabled={!cleanOutput||!!busy} onClick={()=>exportText(cleanOutput,'ban-convert.txt')}>Tải bản Convert TXT</button>
+          </div>
           <button
             type="button"
-            className="primary temporary-save-album-btn"
-            disabled={(!source.trim()&&!images.length)||!!busy}
+            className={hasContent?'primary temporary-save-album-btn':'temporary-save-album-btn'}
+            disabled={!hasContent||!!busy}
             onClick={()=>void saveToAlbum()}
           >
             {busy==='save'?'Đang lưu…':`Lưu vào album "${targetAlbumLabel}"`}
           </button>
-          <button type="button" className="temporary-discover-btn" disabled={!source.trim()||busy==='file'||busy==='fetch'||busy==='save'} onClick={()=>void openNameDiscovery()}>Tìm và dịch Name</button>
         </div>
-        {(busy||status)&&<p role="status">{busy==='convert'?'Đang Convert…':busy==='fetch'?'Đang tải văn bản từ link…':busy==='file'?'Đang đọc tệp…':status}</p>}
+        {statusText&&<p className="temporary-preview-status" role="status">{statusText}</p>}
         {savedResult&&<div className="temporary-saved-banner">
           <button type="button" className="primary" onClick={()=>{
             if(onOpenBook){onOpenBook(savedResult.bookId);return;}
@@ -1066,7 +1260,7 @@ export default function TemporaryTranslation({
             window.dispatchEvent(new PopStateEvent('popstate'));
           }}>Mở Album {savedResult.album}</button>
         </div>}
-        {error&&!selected&&<p role="alert">{error}</p>}
+        {error&&!selected&&<p className="temporary-preview-error" role="alert">{error}</p>}
       </div>
       {discoveryOpen&&source.trim()&&<NameDiscoveryPanel
         key={sourceVersion}
@@ -1079,50 +1273,23 @@ export default function TemporaryTranslation({
         onApplySelected={applyDiscoveredToTemporary}
         onClose={()=>setDiscoveryOpen(false)}
       />}
-      <ReaderProse settings={settings}>
-        <h1>{saveTitle.trim()||'Chương đọc thử'}</h1>
-        {previewChunks.leadingCovers.map(img=><figure key={img.id} className="temporary-inline-image temporary-cover-image">
-          <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh bìa'} loading="lazy" referrerPolicy="no-referrer"/>
-        </figure>)}
-        {tokens?(
-          <>
-            {previewChunks.chunks.map((chunk,chunkIdx)=>chunk.kind==='image'?(
-              <figure key={chunk.key} className="temporary-inline-image">
-                <img src={resolveTemporaryImageSrc(chunk.image)} alt={chunk.image.alt||'Ảnh minh họa'} loading="lazy" referrerPolicy="no-referrer"/>
-              </figure>
-            ):(
-              <ReaderParagraphs
-                key={`chunk-${chunkIdx}-${chunk.startIndex}`}
-                paragraphs={chunk.paragraphs}
-                blocks={chunk.blocks}
-                chapterKey={`temporary-${chunk.startIndex}`}
-                mode="convert"
-                readerClick={clickWord}
-                selected={selected}
-                waitingForConvert={!!busy}
-                imageMatches={[]}
-                highlightColor={settings.highlightColor}
-              />
-            ))}
-          </>
-        ):(
-          <>
-            {images.filter(img=>img.kind!=='cover').map(img=><figure key={img.id} className="temporary-inline-image">
-              <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
-            </figure>)}
-            {!busy&&<p>Dán văn bản tiếng Trung và bấm Dịch để đọc thử.</p>}
-          </>
-        )}
-        {tokens&&previewChunks.trailingImages.map(img=><figure key={img.id} className="temporary-inline-image">
-          <img src={resolveTemporaryImageSrc(img)} alt={img.alt||'Ảnh đính kèm'} loading="lazy" referrerPolicy="no-referrer"/>
-        </figure>)}
-      </ReaderProse>
+      <TemporaryPreviewCanvas
+        settings={settings}
+        heading={saveTitle.trim()||'Chương đọc thử'}
+        images={images}
+        tokens={tokens}
+        previewChunks={previewChunks}
+        selected={selected}
+        waitingForConvert={!!busy}
+        isApp={isApp}
+        onClickWord={stableClickWord}
+      />
       {selected&&!editor&&<WordPopup source={selectedSource} hanviet={wordLookup.hanviet} meanings={wordLookup.meanings}
         translated={selected.targetText.trim()} custom={meaning} loading={lookupBusy} busy={!!busy} error={lookupError||error}
         anchor={anchor} canExpandLeft={selected.sourceStart>0} canExpandRight={selected.sourceEnd<source.length} canSelectRange
         onSourceChange={setSelectedSource} onCustomChange={setMeaning} onExpand={expandSelected}
         onApply={(value,persistent)=>void applyMeaning(persistent?'temporary':'inplace',value)}
-        onClose={closeWord} onManage={()=>{closeWord();if(inputs.current){inputs.current.open=true;inputs.current.querySelector('textarea[aria-label="Danh sách Name tạm"]')?.scrollIntoView({block:'center'});}}}
+        onClose={closeWord} onManage={()=>{closeWord();setAppTab('input');requestAnimationFrame(()=>{namesTextareaRef.current?.scrollIntoView({block:'center'});namesTextareaRef.current?.focus();});}}
         onRun={()=>{closeWord();void translate();}} onAddName={()=>setEditor(true)} onEditMeaning={()=>setEditor(true)}
         onCopy={()=>void navigator.clipboard.writeText(selectedSource).catch(err=>setLookupError(errorText(err)))}
         onTranslate={()=>window.open(googleTranslationUrl(selectedSource),'_blank','noopener,noreferrer')}
@@ -1157,5 +1324,6 @@ export default function TemporaryTranslation({
           {label:'Lưu vào Name chung 2',onApply:value=>void applyMeaning('names2',value)}
         ]}/>}
     </section>
+    </div>
   </section>;
 }

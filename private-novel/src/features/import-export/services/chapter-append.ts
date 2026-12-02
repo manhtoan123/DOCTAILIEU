@@ -2,7 +2,7 @@ import {syncOrigin} from '../../../core/runtime-origin';
 import {db,deleteBook,readyChapters,refreshChapterCounts} from '../../../core/db';
 import {uid,type Book,type Chapter,type SourceFile} from '../../../core/domain';
 import {hashBlob} from './backup';
-import {importFiles,type ImportStatus} from './importer';
+import type {ImportStatus} from './importer';
 import {ttsHash} from '../../tts/services/tts-cursor';
 import {validateSharedRecord,SHARED_STATE_MAX_ROW_BYTES,type SharedRecord} from '../../sync-cloud/services/shared-state-schema';
 import {APPEND_PREFIX,APPEND_PACKET_PREFIX,type AppendManifest,type AppendPacket} from './chapter-append-schema';
@@ -68,6 +68,7 @@ export async function prepareTxtAppend(bookId:string,file:File,encoding:string,m
  const book=await db.books.get(bookId);if(book?.status!=='ready'||book.epub)throw Error('Chỉ cập nhật truyện TXT đang có trên thiết bị.');
  const before=await readyChapters(bookId);check(signal);let stageId:string|undefined;
  try{
+  const {importFiles}=await import('./importer');
   const staged=await importFiles([file],book.title,encoding,pattern,true,onProgress,signal,{dedupe:'none',maxChars});stageId=staged.id;check(signal);
   const fresh=await readyChapters(stageId),sources=await db.sources.where('bookId').equals(stageId).toArray();if(sources.length!==1||sources[0].blob.size!==file.size)throw Error('Nguồn cập nhật chưa đầy đủ.');
   const match=mode==='new-only'?{start:await findNewOnlyStart(before,fresh,signal),match:'exact' as const}:await resolveAppendMatch(before,fresh,signal);check(signal);return {book,before,stageId,staged:fresh,source:sources[0],...match,...(staged.inferredHeadings?{inferredHeadings:staged.inferredHeadings}:{})};

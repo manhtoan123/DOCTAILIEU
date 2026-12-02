@@ -1,6 +1,7 @@
 import {parseEntry,type DictKind} from '../../../core/domain';
 import {referenceConvert,normalizeKey,buildStaticNamesCache,buildCompiledRules,type StaticNamesCache,type CompiledRule} from './reference-convert';
-import {nameSourceKey,parseNameValue,NAME_IMAGE_LIMIT,type NameImage} from './name-images';
+import {meanings,nameSourceKey,parseNameValue,NAME_IMAGE_LIMIT,type NameImage} from './name-images';
+export {meanings};
 import {PackedIndex,type PackedKind} from './packed-index';
 export interface Token {sourceStart:number;sourceEnd:number;source:string;targetText:string;type:string;meanings:string[];hanviet:string;nameImage?:NameImage}
 export interface ConvertOptions {mode?:'vietphrase'|'hanviet';multipleMeanings?:boolean;standardizePunctuation?:boolean;capitalize?:boolean;reference?:boolean}
@@ -15,6 +16,7 @@ export const punctuationMap=new Map<string,string>([
 export class Index {
   values=new Map<string,string>(); max=new Map<string,number>();
   private normalizedOverrides=new Map<string,string>();
+  get isEmpty():boolean{return this.values.size===0;}
   add(k:string,v:string) {if(k.length>256)return;this.values.set(k,v);this.max.set(k[0],Math.max(this.max.get(k[0])||0,k.length));const normalized=normalizeKey(k);if(normalized!==k||this.normalizedOverrides.has(normalized))this.normalizedOverrides.set(normalized,v);this.max.set(normalized[0],Math.max(this.max.get(normalized[0])||0,normalized.length));}
   get(key:string,normalized=false){return normalized?(this.normalizedOverrides.get(key)??this.values.get(key)):this.values.get(key);}
   match(text:string,at:number,normalized=false,minLength=1):[string,string]|undefined {
@@ -22,7 +24,6 @@ export class Index {
     for(let length=start;length>=minLength;length--){const k=text.slice(at,at+length);const v=this.get(k,normalized);if(v!==undefined)return[k,v];}
   }
 }
-export const meanings=(value:string)=>parseNameValue(value).label.split(/[\/;]/).map(s=>s.trim()).filter(Boolean);
 export function boundedSuggestions(sets:string[][],limit=100):string[] {
   if(!sets.length || sets.length>7)return[];let result=[''];
   for(const set of sets) {const next:string[]=[];outer:for(const prefix of result)for(const item of set){next.push(`${prefix} ${item}`.trim());if(next.length>=limit)break outer;}result=next;}
@@ -69,7 +70,10 @@ export class LanguageEngine {
   }
   add(kind:DictKind,line:string):boolean {
     const entry=kind==='blacklist'?[line.trim().split('=')[0],'']:parseEntry(line);if(!entry||!entry[0]||entry[0].startsWith('#'))return false;const[k,v]=entry;
-    if(k.length>256||v.length>65536)return false;
+    return this.addEntry(kind,k,v);
+  }
+  addEntry(kind:DictKind,k:string,v:string):boolean {
+    if(!k||k.startsWith('#')||k.length>256||v.length>65536)return false;
     if(kind==='rules') {
       if(!k.includes('{0}'))return false;
       const parts=k.split('{0}');if(parts.length!==2 || (!parts[0] && !parts[1]))return false;

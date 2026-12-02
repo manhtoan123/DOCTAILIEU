@@ -1,8 +1,11 @@
 import {test,expect,type Page} from '@playwright/test';
 
 async function openSample(page:Page){
+  await page.route('**/api/**',r=>r.fulfill({status:503,json:{error:'isolated'}}));
+  await page.route('**/api/cloud/**',r=>r.fulfill({json:r.request().url().includes('dictionaries')?{version:1,dictionaries:[]}:r.request().url().includes('deletions')?{ids:[],cursor:null}:{books:[],cursor:null}}));
+  await page.goto('/');
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
-  await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');
+  await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ',{timeout:15000});
 }
 async function expectNoOverflow(page:Page){
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
@@ -12,7 +15,7 @@ async function savedSettings(page:Page){
 }
 
 test('fresh display preset fits 320px and advanced settings support keyboard and Escape',async({page})=>{
-  await page.setViewportSize({width:320,height:524});await page.goto('/');await openSample(page);
+  await page.setViewportSize({width:320,height:524});await openSample(page);
   const prose=page.locator('.prose');
   await expect(prose).toHaveCSS('font-size','19px');await expect(prose).toHaveCSS('max-width','760px');
   expect(await prose.evaluate(element=>parseFloat(getComputedStyle(element).lineHeight))).toBeCloseTo(31.35,1);
@@ -25,11 +28,12 @@ test('fresh display preset fits 320px and advanced settings support keyboard and
   expect(await page.getByLabel('Giãn dòng',{exact:true}).evaluate(element=>(element as HTMLInputElement).validity.valid)).toBe(true);
   await page.getByRole('button',{name:'Tăng giãn dòng',exact:true}).click();await expect(page.getByLabel('Giãn dòng',{exact:true})).toHaveValue('1.75');
   await page.getByRole('button',{name:'Giảm giãn dòng',exact:true}).click();await expect(page.getByLabel('Giãn dòng',{exact:true})).toHaveValue('1.65');
-  await expect(page.getByLabel('Font',{exact:true})).toBeVisible();await expect(page.getByLabel('Nền',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('Font',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Nền nhanh Giấy',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Mặc định mở chương')).toHaveCount(0);
   await expect(page.getByLabel('Màu nền tùy chọn')).toBeHidden();await expect(page.getByLabel('Bóng chữ nhẹ')).toBeHidden();
   const advanced=panel.locator('summary').filter({hasText:'Hiển thị nâng cao'});
   await advanced.focus();await page.keyboard.press('Enter');
-  await expect(page.getByLabel('Màu nền tùy chọn')).toBeVisible();await expect(page.getByLabel('Bóng chữ nhẹ')).toBeVisible();
+  await expect(page.getByLabel('Nền',{exact:true})).toBeVisible();await expect(page.getByLabel('Màu nền tùy chọn')).toBeVisible();await expect(page.getByLabel('Bóng chữ nhẹ')).toBeVisible();
   await expectNoOverflow(page);await page.keyboard.press('Escape');await expect(panel).toBeHidden();await expect(settingsButton).toBeFocused();
   await settingsButton.press('Enter');await expect(page.getByLabel('Màu nền tùy chọn')).toBeHidden();
   await expectNoOverflow(page);
@@ -49,10 +53,10 @@ for(const fontSize of [22,40]){
     await expect.poll(()=>savedSettings(page)).toEqual(settings);
     await page.getByRole('button',{name:'Mặc định hiển thị',exact:true}).click();
     await expect(page.locator('.prose')).toHaveCSS('font-size','19px');await expect(page.locator('.prose')).toHaveCSS('max-width','760px');
-    await expect(page.getByLabel('Giãn dòng',{exact:true})).toHaveValue('1.65');await expect(page.getByLabel('Font',{exact:true})).toHaveValue('arial');
-    await expect.poll(()=>savedSettings(page)).toMatchObject({...speech,theme:'sepia',font:'arial',fontSize:19,lineHeight:1.65,width:760,background:'',textColor:'',align:'left',textShadow:false});
+    await expect(page.getByLabel('Giãn dòng',{exact:true})).toHaveValue('1.65');await expect(page.getByLabel('Font',{exact:true})).toHaveValue('literata');
+    await expect.poll(()=>savedSettings(page)).toMatchObject({...speech,theme:'sepia',font:'literata',fontSize:19,lineHeight:1.65,width:760,background:'',textColor:'',align:'left',textShadow:false});
     await expectNoOverflow(page);await page.keyboard.press('Escape');await page.getByRole('link',{name:'← Tủ sách'}).click();await page.reload();
-    await page.getByRole('link',{name:'Mở sách →'}).click();await expect(page.locator('.prose')).toHaveCSS('font-size','19px');
+    await page.getByRole('link',{name:'Mở sách →'}).click();await expect(page.locator('.prose')).toHaveCSS('font-size','19px',{timeout:15000});
     await expect.poll(()=>savedSettings(page)).toMatchObject({...speech,fontSize:19,lineHeight:1.65,width:760});
   });
 }

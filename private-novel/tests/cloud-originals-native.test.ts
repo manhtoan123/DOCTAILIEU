@@ -79,6 +79,7 @@ describe('candidate originals actual workerd R2 and D1',()=>{
     expect((await remove(owner)).status).toBe(200);
     expect((await runtime.dispatchFetch(url(owner)+'/data')).status).toBe(410);
     expect(await bucket.head(objectKey)).not.toBeNull();
+    expect(await budget()).toBe(before!+512);
     expect((await send(2)).status).toBe(200);
     expect((await remove(follower)).status).toBe(200);
     const read=await runtime.dispatchFetch(url(2)+'/data');
@@ -86,7 +87,7 @@ describe('candidate originals actual workerd R2 and D1',()=>{
     expect(createHash('sha256').update(Buffer.from(await read.arrayBuffer())).digest('hex')).toBe(values[2].sha256);
     expect((await remove(2)).status).toBe(200);
     expect(await bucket.head(objectKey)).toBeNull();
-    expect(await budget()).toBe(before!+512);
+    expect(await budget()).toBe(before!);
   },30_000);
   it('publishes an exact approved replacement over HTTP while keeping the same route',async()=>{
     const id=source(992),url=`https://synthetic.test/api/cloud/books/${id}`;

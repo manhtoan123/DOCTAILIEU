@@ -7,6 +7,7 @@ import type {D1Database, R2Bucket} from '@cloudflare/workers-types';
 import {handleCloudLibrary, type CloudLibraryEnv} from '../server/cloud-library';
 import {db} from '../src/core/db';
 import {
+  listCloudBooks,
   refreshCloudCatalog,
   readCachedCloudCatalog,
   clearCachedCloudCatalog,
@@ -574,5 +575,119 @@ describe('Client refreshCloudCatalog with catalog revision cache', () => {
     expect(preservedCache).toBeDefined();
     expect(preservedCache.revision).toBe(15);
     expect(preservedCache.books).toEqual([cachedBook]);
+  });
+
+  it('listCloudBooks requests format metadata so refreshCloudCatalog hits unchanged without a second full scan', async () => {
+    const formattedBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Formatted Book',
+      sha256: 'a'.repeat(64),
+      bytes: 120,
+      updatedAt: 1000,
+      format: 'txt',
+    };
+
+    const seen: {path: string; formatHeader: string | null}[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      const formatHeader = new Headers(init?.headers).get('X-Catalog-Format');
+      seen.push({path, formatHeader});
+      if (path.startsWith('/api/cloud/books')) {
+        const url = new URL(path, 'https://example.test');
+        if (url.searchParams.get('rev') === '9' && formatHeader !== 'refresh') {
+          return new Response(JSON.stringify({unchanged: true, revision: 9}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+          });
+        }
+        return new Response(JSON.stringify({books: [formattedBook], cursor: null, revision: 9}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+        });
+      }
+      return Response.json({error: 'not_found'}, {status: 404});
+    }));
+
+    expect(await listCloudBooks()).toEqual([formattedBook]);
+    expect(seen).toEqual([{path: '/api/cloud/books', formatHeader: '1'}]);
+
+    seen.length = 0;
+    const refreshed = await refreshCloudCatalog();
+    expect(refreshed).toEqual({books: [formattedBook], publicAccess: true});
+    expect(seen).toEqual([{path: '/api/cloud/books?rev=9', formatHeader: '1'}]);
+  });
+
+  it('listCloudBooks does not overwrite formatted cache when a legacy response omits format', async () => {
+    const cachedBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000001',
+      title: 'Cached Formatted',
+      sha256: 'a'.repeat(64),
+      bytes: 120,
+      updatedAt: 1000,
+      format: 'epub',
+    };
+    const legacyBook: CloudBook = {
+      id: '00000000-0000-4000-8000-000000000002',
+      title: 'Legacy Unformatted',
+      sha256: 'b'.repeat(64),
+      bytes: 140,
+      updatedAt: 2000,
+    };
+
+    await db.settings.put({
+      key: 'cloud-public-catalog:v1:https://example.test',
+      value: {books: [cachedBook], publicAccess: true, revision: 4},
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({books: [legacyBook], cursor: null, revision: 5}), {
+      status: 200,
+      headers: {'Content-Type': 'application/json', 'X-Library-Access': 'public'},
+    })));
+
+    expect(await listCloudBooks()).toEqual([legacyBook]);
+    const preserved = (await db.settings.get('cloud-public-catalog:v1:https://example.test'))?.value as {
+      books: CloudBook[];
+      revision: number;
+    };
+    expect(preserved.revision).toBe(4);
+    expect(preserved.books).toEqual([cachedBook]);
+  });
+});
+
+describe('Server single-pass catalog format precedence', () => {
+  it('resolves epub ref, epub original, txt original, pending/unknown to expected formats', async () => {
+    const s = setupServer();
+    const ids = [1, 2, 3, 4, 5].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+    for (const [index, bookId] of ids.entries()) {
+      s.sqlite.prepare(`
+        INSERT INTO cloud_books (id, title, sha256, bytes, state, object_key, updated_at, album)
+        VALUES (?, ?, ?, 100, 'ready', ?, 1000, '')
+      `).run(bookId, `Book ${index + 1}`, 'a'.repeat(64), `books/v1/${bookId}.json`);
+    }
+    // Book 1: both txt and epub ready -> epub wins
+    s.sqlite.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+      VALUES(?,?,?,?,1,?,'ready',1)`).run(ids[0], 'src-1', JSON.stringify({encoding: 'utf-8'}), 'a'.repeat(64), 'orig-1a');
+    s.sqlite.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+      VALUES(?,?,?,?,1,?,'ready',1)`).run(ids[0], 'src-2', JSON.stringify({encoding: 'epub'}), 'b'.repeat(64), 'orig-1b');
+    // Book 2: txt ready only -> txt
+    s.sqlite.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+      VALUES(?,?,?,?,1,?,'ready',1)`).run(ids[1], 'src-1', JSON.stringify({encoding: 'gb18030'}), 'c'.repeat(64), 'orig-2');
+    // Book 3: shared epub reference -> epub
+    s.sqlite.prepare(`INSERT INTO cloud_epub_original_refs(book_id,source_id,owner_book_id,owner_source_id,descriptor_json,updated_at)
+      VALUES(?,?,?,?,?,1)`).run(ids[2], 'ref-1', ids[0], 'src-2', JSON.stringify({encoding: 'epub', sharedEpub: true}));
+    // Book 4: pending txt only -> null
+    s.sqlite.prepare(`INSERT INTO cloud_originals(book_id,source_id,descriptor_json,sha256,bytes,object_key,state,updated_at)
+      VALUES(?,?,?,?,1,?,'pending',1)`).run(ids[3], 'src-1', JSON.stringify({encoding: 'utf-8'}), 'd'.repeat(64), 'orig-4');
+    // Book 5: no originals -> null
+
+    const res = await s.run(s.request('/api/cloud/books', {headers: {'X-Catalog-Format': '1'}}));
+    expect(res.status).toBe(200);
+    const body = await res.json() as {books: {id: string; format: 'txt' | 'epub' | null}[]};
+    expect(body.books.map(b => [b.id, b.format])).toEqual([
+      [ids[0], 'epub'],
+      [ids[1], 'txt'],
+      [ids[2], 'epub'],
+      [ids[3], null],
+      [ids[4], null],
+    ]);
   });
 });

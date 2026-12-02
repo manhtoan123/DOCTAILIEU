@@ -31,7 +31,7 @@ export function LibraryManagement({books,cloudBooks,bookIds,albumPaths,action,sh
   else return;
   onChanged();onClose();
  }catch(error){setMessage(errorText(error));}finally{setBusy(false);}}
- return <Modal title={action==='delete'?'Xác nhận xóa':albumPaths.length?'Sửa tên Album':'Thông tin truyện'} wide onClose={()=>{if(!busy)onClose();}} dismissOnBackdrop={false} keyboardEnabled={!busy} className="library-management">
+ return <Modal title={action==='delete'?'Xác nhận xóa':albumPaths.length?'Sửa tên Album':'Thông tin truyện'} wide onClose={()=>{if(!busy)onClose();}} dismissOnBackdrop={false} keyboardEnabled={!busy} backEnabled={true} className="library-management">
   {message&&<p role="alert" className="notice">{message}</p>}
   {!ready&&!message&&<p role="status">Đang lấy danh sách đã chọn…</p>}
   {ready&&(action==='delete'?<>

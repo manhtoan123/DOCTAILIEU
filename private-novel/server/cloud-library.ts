@@ -4,6 +4,8 @@ import {streamR2Body} from './r2-stream';
 import {handleCloudDeviceAuth, type CloudDeviceEnv} from './cloud-device-auth';
 import {routeCloudOriginals,cleanupCloudOriginals} from './cloud-originals';
 import {multipartInstalled} from './cloud-original-multipart';
+import {recordBookBudgetReclaim} from './cloud-budget-reclaim';
+import {isPendingFenced,matchesDbError,maybeSchedulePendingSweep,reactivatePendingReservation,sweepStalePendingReservations} from './cloud-pending-gc';
 
 export interface CloudLibraryEnv extends CloudDeviceEnv { LIBRARY_BUCKET?: R2Bucket;SHARED_STATE_ENABLED?:string;ORIGINAL_MULTIPART_ENABLED?:string }
 export const MAX_CLOUD_SNAPSHOT_BYTES = 64 * 1024 * 1024;
@@ -17,10 +19,17 @@ interface CatalogRow {
 }
 const catalogFormatSql=`, CASE
   WHEN EXISTS (SELECT 1 FROM cloud_epub_original_refs ref WHERE ref.book_id=b.id)
-    OR EXISTS (SELECT 1 FROM cloud_originals src WHERE src.book_id=b.id AND src.state='ready' AND json_extract(src.descriptor_json,'$.encoding')='epub')
     THEN 'epub'
-  WHEN EXISTS (SELECT 1 FROM cloud_originals src WHERE src.book_id=b.id AND src.state='ready' AND json_extract(src.descriptor_json,'$.encoding') IN ('utf-8','utf-16le','utf-16be','gb18030'))
-    THEN 'txt'
+  ELSE (
+    SELECT CASE MAX(CASE
+      WHEN json_extract(src.descriptor_json,'$.encoding')='epub' THEN 2
+      WHEN json_extract(src.descriptor_json,'$.encoding') IN ('utf-8','utf-16le','utf-16be','gb18030') THEN 1
+    END)
+      WHEN 2 THEN 'epub'
+      WHEN 1 THEN 'txt'
+    END
+    FROM cloud_originals src WHERE src.book_id=b.id AND src.state='ready'
+  )
   END AS format`;
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
 const error = (status: number, code: string) => Response.json({error: code}, {status});
@@ -64,12 +73,21 @@ async function isDeleted(env: CloudLibraryEnv, id: string): Promise<boolean> {
 
 async function cleanupDeletedObject(env: CloudLibraryEnv, row: CatalogRow): Promise<void> {
   // Never trust an arbitrary stored path for deletion. This exact immutable key
-  // belongs to this UUID/hash only, and its reservation is retained even on success.
+  // belongs to this UUID/hash only. Budget is reclaimed only after R2 delete succeeds.
   if (!uuid.test(row.id) || !hashPattern.test(row.sha256)
     || row.object_key !== `books/v1/${row.id}/${row.sha256}.json`) return;
   // Tombstone is already committed. R2 failure must not undo logical deletion;
-  // repeating DELETE retries cleanup. A crashed late PUT can still leave an orphan.
-  await env.LIBRARY_BUCKET!.delete(row.object_key).catch(() => undefined);
+  // repeating DELETE retries cleanup and then records the idempotent reclaim receipt.
+  let removed = false;
+  try {
+    await env.LIBRARY_BUCKET!.delete(row.object_key);
+    removed = true;
+  } catch {
+    removed = false;
+  }
+  if (removed) {
+    await recordBookBudgetReclaim(env, row.id, row.bytes).catch(() => undefined);
+  }
 }
 
 async function replacementTableExists(env:CloudLibraryEnv):Promise<boolean>{
@@ -128,9 +146,11 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
   }
   if (request.method === 'GET' && !id) {
     const cursor = url.searchParams.get('cursor') ?? '';
-    const rawLimit = url.searchParams.get('limit') ?? '100';
+    const explicitLimit = url.searchParams.get('limit');
+    const bulkMode = explicitLimit === null && request.headers.get('X-Catalog-Bulk') === '1';
+    const rawLimit = explicitLimit ?? '100';
     if ((cursor && !uuid.test(cursor)) || !/^\d{1,3}$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 100) return error(400, 'invalid_pagination');
-    const limit = Number(rawLimit);
+    const limit = bulkMode ? (deletions ? 1000 : 500) : Number(rawLimit);
     if (deletions) {
       const result = await env.DB.prepare('SELECT id FROM cloud_book_deletions WHERE id > ? ORDER BY id LIMIT ?')
         .bind(cursor, limit + 1).all<{id: string}>();
@@ -151,8 +171,16 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
     }
     const formatSql=formatMode==='1'||formatMode==='refresh'?catalogFormatSql:'';
     const page=env.SHARED_STATE_ENABLED==='1'?"SELECT b.id,COALESCE(json_extract(s.record,'$.value.title'),b.title) title,json_extract(s.record,'$.value.displayTitle') displayTitle,json_extract(s.record,'$.value.cover') cover,COALESCE(json_extract(s.record,'$.value.author'),'') author,CASE WHEN s.id IS NULL THEN b.album ELSE COALESCE(json_extract(s.record,'$.value.album'),'') END album,b.sha256,b.bytes,b.updated_at FROM cloud_books b LEFT JOIN shared_state s ON s.scope=b.id AND s.kind='book' AND s.deleted=0 WHERE b.state='ready' AND b.id>? AND NOT EXISTS(SELECT 1 FROM cloud_book_deletions WHERE id=b.id) ORDER BY b.id LIMIT ?":"SELECT id, title, album, sha256, bytes, updated_at FROM cloud_books WHERE state='ready' AND id > ? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) ORDER BY id LIMIT ?";
-    const result = await env.DB.prepare(formatSql?`WITH page AS (${page}) SELECT b.*${formatSql} FROM page b ORDER BY b.id`:page)
-      .bind(cursor, limit + 1).all<CatalogRow>();
+    let includeFormat=!!formatSql;
+    let result:{results:CatalogRow[]};
+    try{
+      result=await env.DB.prepare(formatSql?`WITH page AS (${page}) SELECT b.*${formatSql} FROM page b ORDER BY b.id`:page)
+        .bind(cursor, limit + 1).all<CatalogRow>();
+    }catch(cause){
+      if(!formatSql||!/no such table/i.test(String(cause)))throw cause;
+      includeFormat=false;
+      result=await env.DB.prepare(page).bind(cursor, limit + 1).all<CatalogRow>();
+    }
     const rows = result.results.slice(0, limit);
     let features: {originalsV1:boolean;originalsMultipart?:true}|undefined;
     if(url.searchParams.get('features')==='1'){
@@ -161,7 +189,7 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
       features={originalsV1};
       if(originalsV1&&env.ORIGINAL_MULTIPART_ENABLED==='1'&&await multipartInstalled(env))features.originalsMultipart=true;
     }
-    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}),...(formatSql?{format:row.format??null}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{}),...(!cursor&&catalogRevision!==undefined?{revision:catalogRevision}:{})});
+    return Response.json({books: rows.map(row => ({id: row.id, title: row.title, ...(row.displayTitle?{displayTitle:row.displayTitle}:{}), ...(row.album?{album:row.album}:{}),...(row.author?{author:row.author}:{}),...(row.cover?{cover:JSON.parse(row.cover)}:{}),...(includeFormat?{format:row.format??null}:{}), sha256: row.sha256, bytes: row.bytes, updatedAt: row.updated_at})), cursor: result.results.length > limit ? rows[rows.length - 1].id : null,...(features?{features}:{}),...(!cursor&&catalogRevision!==undefined?{revision:catalogRevision}:{})});
   }
   if (!id) return error(404, 'not_found');
   if (request.method === 'DELETE') {
@@ -247,20 +275,59 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
   // Opaque version-1 snapshot: client validates its JSON schema before import. Do not
   // parse text here (large Unicode/JSON copies multiply the bounded Worker memory).
   const objectKey = `books/v1/${id}/${sha256}.json`;
+  maybeSchedulePendingSweep(env, waitUntil);
   // One SQLite statement serializes both the budget check and reservation. Pending
-  // entries count forever; a failure can be retried but never silently frees space.
-  try{await env.DB.prepare(`INSERT INTO cloud_books (id, title, album, sha256, bytes, state, object_key, updated_at)
+  // entries count until reclaimed by bounded GC; retries reactivate cleanly.
+  const tryInsertBook = () => env.DB.prepare(`INSERT INTO cloud_books (id, title, album, sha256, bytes, state, object_key, updated_at)
     SELECT ?, ?, ?, ?, ?, 'pending', ?, ?
     WHERE (SELECT used_bytes FROM cloud_storage_budget WHERE id=1) + ? <= ?
       AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=?)
     ON CONFLICT(id) DO NOTHING`)
     .bind(id, title, album, sha256, bytes.byteLength, objectKey, Date.now(), bytes.byteLength, CLOUD_STORAGE_BUDGET_BYTES, id).run();
-  }catch(e){if(String(e).includes('cloud_storage_budget_exceeded'))return error(507,'cloud_storage_budget_exceeded');if(String(e).includes('immutable_storage_bytes'))return replaceApprovedSnapshot(env,id,sha256,bytes,objectKey);throw e;}
-  const row = await env.DB.prepare('SELECT * FROM cloud_books WHERE id=?').bind(id).first<CatalogRow>();
+  const reserveBook = async (): Promise<Response | null> => {
+    try {
+      await tryInsertBook();
+      return null;
+    } catch (e) {
+      if (matchesDbError(e, 'immutable_storage_bytes')) return replaceApprovedSnapshot(env, id, sha256, bytes, objectKey);
+      if (matchesDbError(e, 'cloud_storage_budget_exceeded')) {
+        const swept = await sweepStalePendingReservations(env, {targetBytes: bytes.byteLength, maxItems: 8});
+        if (swept.reclaimedBytes <= 0) return error(507, 'cloud_storage_budget_exceeded');
+        try {
+          await tryInsertBook();
+          return null;
+        } catch (retryError) {
+          if (matchesDbError(retryError, 'cloud_storage_budget_exceeded')) return error(507, 'cloud_storage_budget_exceeded');
+          if (matchesDbError(retryError, 'immutable_storage_bytes')) return replaceApprovedSnapshot(env, id, sha256, bytes, objectKey);
+          throw retryError;
+        }
+      }
+      throw e;
+    }
+  };
+  const reserveConflict = await reserveBook();
+  if (reserveConflict) return reserveConflict;
+  let row = await env.DB.prepare('SELECT * FROM cloud_books WHERE id=?').bind(id).first<CatalogRow>();
   if (await isDeleted(env, id)) return error(410, 'book_deleted');
-  if (!row) return error(507, 'cloud_storage_budget_exceeded');
+  if (!row) {
+    const swept = await sweepStalePendingReservations(env, {targetBytes: bytes.byteLength, maxItems: 8});
+    if (swept.reclaimedBytes > 0) {
+      const retryConflict = await reserveBook();
+      if (retryConflict) return retryConflict;
+      if (await isDeleted(env, id)) return error(410, 'book_deleted');
+      row = await env.DB.prepare('SELECT * FROM cloud_books WHERE id=?').bind(id).first<CatalogRow>();
+    }
+    if (!row) return error(507, 'cloud_storage_budget_exceeded');
+  }
   if (row.sha256 !== sha256 || row.bytes !== bytes.byteLength || row.object_key !== objectKey) return replaceApprovedSnapshot(env,id,sha256,bytes,objectKey);
   if (row.state === 'ready') return Response.json({id, sha256});
+  const reactivated = await reactivatePendingReservation(env, 'book', id, '', row.bytes);
+  if (!reactivated.ok) {
+    return error(
+      reactivated.reason === 'budget_exceeded' ? 507 : 503,
+      reactivated.reason === 'budget_exceeded' ? 'cloud_storage_budget_exceeded' : 'snapshot_unavailable',
+    );
+  }
   // Conditional create prevents retry/concurrent writes from replacing an object.
   const written = await env.LIBRARY_BUCKET.put(objectKey, bytes, {
     onlyIf: {etagDoesNotMatch: '*'}, sha256,
@@ -272,12 +339,24 @@ async function route(request: Request, env: CloudLibraryEnv, waitUntil:(promise:
     return error(410, 'book_deleted');
   }
   if (!matchingObject(stored, row)) return error(503, 'snapshot_unavailable');
-  const published = await env.DB.prepare("UPDATE cloud_books SET state='ready' WHERE id=? AND sha256=? AND bytes=? AND object_key=? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) RETURNING id")
-    .bind(id, sha256, bytes.byteLength, objectKey).first<{id: string}>();
+  let published: {id: string} | null = null;
+  try {
+    published = await env.DB.prepare("UPDATE cloud_books SET state='ready' WHERE id=? AND sha256=? AND bytes=? AND object_key=? AND NOT EXISTS (SELECT 1 FROM cloud_book_deletions WHERE id=cloud_books.id) RETURNING id")
+      .bind(id, sha256, bytes.byteLength, objectKey).first<{id: string}>();
+  } catch (cause) {
+    if (matchesDbError(cause, 'pending_reservation_fenced')) {
+      await env.LIBRARY_BUCKET.delete(row.object_key).catch(() => undefined);
+      return error(503, 'snapshot_publish_failed');
+    }
+    throw cause;
+  }
   if (!published) {
     if (await isDeleted(env, id)) {
       await cleanupDeletedObject(env, row);
       return error(410, 'book_deleted');
+    }
+    if (await isPendingFenced(env, 'book', id)) {
+      await env.LIBRARY_BUCKET.delete(row.object_key).catch(() => undefined);
     }
     return error(503, 'snapshot_publish_failed');
   }

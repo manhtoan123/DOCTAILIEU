@@ -15,6 +15,31 @@ export function albumContains(parent:string,album?:string):boolean{
   return album===parent||Boolean(album?.split('/').every(Boolean)&&parent.split('/').every(Boolean)&&album.startsWith(`${parent}/`));
 }
 
+/** Groups books under each valid album prefix path in a single pass, matching albumContains(). */
+export function groupBooksByAlbum<T extends Pick<Book,'album'>>(books:readonly T[]):Map<string,T[]>{
+  const grouped=new Map<string,T[]>();
+  const push=(path:string,book:T)=>{
+    let list=grouped.get(path);
+    if(!list){list=[];grouped.set(path,list);}
+    list.push(book);
+  };
+  for(const book of books){
+    const album=book.album;
+    if(!album)continue;
+    const segments=album.split('/');
+    if(segments.every(Boolean)){
+      let prefix='';
+      for(const segment of segments){
+        prefix=prefix?`${prefix}/${segment}`:segment;
+        push(prefix,book);
+      }
+    }else{
+      push(album,book);
+    }
+  }
+  return grouped;
+}
+
 export function buildAlbumTree(albums:string[],books:(Pick<Book,'album'>&{format?:'txt'|'epub'|null})[]){
   const nodes=new Map<string,AlbumNode>();
   const roots:AlbumNode[]=[];

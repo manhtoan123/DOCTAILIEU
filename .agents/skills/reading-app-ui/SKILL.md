@@ -19,24 +19,24 @@ Use this domain skill together with `impeccable`, `capacitor-best-practices`, `c
 
 ## Core Layout Patterns (Mobile App First + Responsive Desktop)
 
-1. **Responsive App Shell**
-   - **Mobile (`<= 768px`) / Android APK:** Compact top context header + fixed Bottom Navigation Bar (`env(safe-area-inset-bottom)`) or concise 3–4 primary destinations (`Tủ sách`, `Dịch tạm`, `Cài đặt`), keeping thumb reach effortless. Avoid multi-row scrolling top tabs on phones.
-   - **Desktop (`> 768px`):** Clean top navigation bar or navigation rail within comfortable max container width (`1140px`), preserving keyboard focus and native link semantics (`NavigationLink`).
+1. **Responsive App Shell (`data-surface` + `@container`)**
+   - **App Surface (`data-surface="app"`: Android APK, `<= 899px`, or `(pointer: coarse) and (max-width: 1024px)`):** Compact top context header + fixed Bottom Navigation Bar (`62px + env(safe-area-inset-bottom)`) for the 3 primary destinations (`Tủ sách`, `Dịch tạm`, `Cài đặt`), automatically hidden on `StoryDetail`, `Reader`, and when IME is open (`html[data-ime-open="true"]`).
+   - **Web Surface (`data-surface="web"`):** Left vertical Navigation Rail (`204px`, collapsible to `64px` icon-only) with max content width `1200px`, preserving keyboard focus and native link semantics (`NavigationLink`).
 
 2. **Bookshelf & Album Hierarchy (Bắt buộc giữ nguyên phân cấp)**
    - Preserve **Tác giả (Album) → Series (Album con) → Truyện → Chương** — NEVER flatten sub-albums into sibling cards.
-   - Feature a high-priority **"Đọc tiếp" (`RecentReadCard`)** strip/banner when reading progress exists, showing book cover, converted title, current chapter, and subtle progress percentage/bar.
-   - Keep book cards crisp in Grid / List / Compact views with cover ratio consistency, max 2-line title clamp + original Hanzi subtitle, unread/chapter count, and one-tap resume or `⋯` action sheet.
+   - Feature a high-priority **"Đọc tiếp" (`RecentReadsShelf`)** — pinned left column on Web (`@container (min-width: 48rem)`), collapsed 1-line header by default on App — showing book cover, converted title, current chapter, and progress bar without mixing `/phong-toi`.
+   - Keep book cards distinct across Grid / List / Compact at every width: on narrow containers (`@container (max-width: 619px)`), Grid MUST remain 2–3 portrait cover columns (`aspect-ratio: 3/4`) distinct from 1-column horizontal List.
 
 3. **Story Detail (`StoryDetail`)**
-   - Header: clean cover thumbnail, primary title + original title, author/album breadcrumb, reading stats badge, and compact collapsible description/facts.
-   - Primary CTA: On mobile/Android, provide an immediately reachable **"Đọc tiếp" / "Đọc từ đầu"** action (pinned/sticky bottom bar or prominent header CTA) alongside chapter TOC search + ascending/descending chapter sort + offline preload drawer.
+   - Web: 2-column layout (`minmax(300px, 336px) 1fr` sticky aside + 2-column TOC, collapsing at `<= 1160px` / `<= 980px`).
+   - App: 1-column vertical layout with fixed bottom **"Đọc tiếp" / "Đọc từ đầu"** action bar (hidden on `data-ime-open="true"`), TOC search, ascending/descending sort, and AI offline preload panel.
 
 4. **Immersive Reader (`Reader`)**
-   - **Tap-to-Toggle Chrome:** Tapping center reading area smoothly toggles top header (`← Quay lại`, title, chapter title) and compact bottom bar (`‹ Trước`, `Mục lục`, `Nghe Audio`, `Cài đặt Aa`, `AI`, `Sau ›`). Bars overlay without reflowing text height (preserve scroll offset!).
-   - **Legacy STV cleanup:** Replace harsh `#337ab7`, `3px` boxy borders, `Arial` defaults, and cramped floating desktop boxes with cohesive tokenized surfaces, `var(--ui-accent)` / rounded sheets, and `ReaderFloatingTools` streamlined into the Reader chrome / compact FAB when collapsed.
-   - **Bottom Sheets on Mobile (`<= 768px`):** Chapter TOC, Display Settings (`Aa`), TTS Player (`TtsBottomSheet`), AI Controls, and Word/Name Lookup open as rounded Bottom Sheets (`border-radius: 20px 20px 0 0`, drag/close handle, backdrop tap-to-close, `max-height: 75dvh`, `padding-bottom: env(safe-area-inset-bottom)`), switching gracefully to crisp floating popovers/drawers on Desktop.
-   - **Reading Canvas & Typography:** Dedicated reader themes (Trắng, Giấy ngà/Sepia, Xanh dịu/Sage, Tối, Đen OLED), live sample/immediate canvas updates, comfortable measure (`max-width: 38em–44em`), `line-height: 1.65–1.9`, Vietnamese-ready serif/sans stacks + `Bookerly` / `Literata` / `Palatino` / `Inter` options.
+   - **One-Bar Rule (Single Unified Bar):** Both Web (`.web-reader-topbar`, `44px`, no redundant `a.web-back-link`) and App (`.app-top-bar`, `52px`, NO second `.app-bottom-bar`) use **one single bar** configurable at Top or Bottom (`webBarPosition`), plus an optional bottom-right one-hand floating 3-button stack (`⚙ AI` `62×40`, `🎧` `52×52`, gear SVG `48×48`, `webQuickToolsPosition = 'right'`) that dims/retracts while scrolling. Preserve the `.reader-layout > .reader-canvas` anti-unmount contract.
+   - **Legacy STV cleanup:** Replace harsh `#337ab7`, `3px` boxy borders, `Arial` defaults, and cramped floating boxes with cohesive tokenized surfaces (`tokens.css`), `var(--ui-accent)` / rounded sheets, and `SettingsTriggerSvg` (gear icon instead of `Aa`).
+   - **Bottom Sheets (App) vs Docked Panes (Web):** On App, TOC, Display Settings, TTS Player, AI Controls, and Word/Name Lookup open as rounded Bottom Sheets (`border-radius: 20px 20px 0 0`, `nonModal` for Display & TTS so prose remains visible, core face `overflowY = 0`, `padding-bottom: env(safe-area-inset-bottom)`). On Web, tools open as pinnable/resizable (`280–720px`) left/right Docked Panes with a unified 5-tab right dock.
+   - **Reading Canvas & Typography:** Dedicated reader themes (Trắng, Giấy ngà/Sepia, Xanh dịu/Sage, Tối dịu, Đen OLED — zero harsh `#ffff00` TTS highlight via `color-mix`), comfortable measure, `line-height: 1.65–1.9`, Vietnamese-ready OFL fonts (`Be Vietnam Pro`, `Literata`, `Lora`) + standard system stacks (never bundle copyrighted `Bookerly.ttf`).
 
 5. **Non-Negotiable Feature Preservation**
    - Keep all **Chế độ đọc (`Gốc / Convert / AI`)** + tap-to-edit **Name** (`WordPopup`) + Name packs sync.
@@ -45,6 +45,8 @@ Use this domain skill together with `impeccable`, `capacitor-best-practices`, `c
 ## Quality & Verification Checklist
 
 - Every theme change MUST be checked across all 3 app themes (**Trắng**, **Giấy**, **Tối**) and all states (**hover**, **active/selected**, **aria-pressed**, **focus-visible**, **disabled**).
-- Minimum interactive target size on mobile: **48×48 px** (`min-height: 44px` absolute floor on dense desktop controls, `48px` preferred on Android bottom bar/FAB/sheet items).
+- **Surface-specific typography & control density (`tokens.css`):**
+  - **`data-surface="app"` (Mobile / Android APK):** Keep touch-friendly targets (`>= 44–48px` buttons/rows, `50px` TOC rows, `18px` card titles, `16px` inputs to prevent WebView zoom).
+  - **`data-surface="web"` (Desktop Web):** Use compact pointer-first density and compensate for `Be Vietnam Pro` / `Lora` large x-height — `13.5px` body, `15px` card titles, `16.5px` section H2, `22px` page/detail H1, `34px` standard buttons/inputs (`30px` compact pills/tabs, `38px` primary CTAs & TOC rows, `44px` Reader topbar with `34×34px` quick tools). Keep `:root` font-size fixed (`15px`) so `rem`/`@container` metrics stay stable, and keep `.prose` font-size decoupled under user control.
 - Respect `prefers-reduced-motion: reduce`, `overscroll-behavior: contain` inside sheets/drawers (especially so `AndroidPullToRefresh` never misfires), and `env(safe-area-inset-*)` on Android/PWA cutouts.
-- Consult [Mobile Reading App UI References](./references/mobile-reading-apps.md) before designing or refactoring screens.
+- Consult [Web vs App UX Guide](../../../private-novel/docs/WEB-VS-APP-UX-GUIDE.md) (empirical user preferences, single-bar Reader rule, zero-obstruction canvas, component pattern matrix, and 12-point future upgrade checklist) and [Mobile Reading App UI References](./references/mobile-reading-apps.md) before designing or refactoring screens.

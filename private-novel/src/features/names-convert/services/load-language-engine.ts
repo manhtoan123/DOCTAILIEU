@@ -8,12 +8,10 @@ export interface EngineDictionary {kind:DictKind;blob:Blob;name:string;sha256?:s
 
 export async function compilePackedDictionary(file:EngineDictionary,normalizeKey:(key:string)=>string,callbacks:{onEntry?:(kind:DictKind)=>void;onProgress?:(name:string,percent:number)=>void}={}){
   const builder=new PackedBuilder(normalizeKey);
-  const report=await readDictionary(file.kind,file.blob,file.name,line=>{
+  const report=await readDictionary(file.kind,file.blob,file.name,undefined,percent=>callbacks.onProgress?.(file.name,percent),(key,value)=>{
     callbacks.onEntry?.(file.kind);
-    const entry=line.trim().replace(/^\uFEFF/,'');
-    const separator=entry.indexOf('=');
-    if(separator>0)builder.add(entry.slice(0,separator).trim(),entry.slice(separator+1).trim());
-  },percent=>callbacks.onProgress?.(file.name,percent));
+    builder.add(key,value);
+  });
   const data=await builder.build(percent=>callbacks.onProgress?.(file.name,percent));
   return {stats:report,data};
 }
@@ -37,12 +35,12 @@ export async function loadLanguageEngine(
     if(packed?.enabled&&(PACKED_KINDS as readonly string[]).includes(kind)&&file.sha256&&file.updatedAt!==undefined){
       const signature=packedSignature({sha256:file.sha256,updatedAt:file.updatedAt});
       const hit=await packed.prebuilt?.(file)??await readPackedCache(kind as PackedKind,signature,packed.idb);
-      if(hit){engine.setPacked(kind as PackedKind,new PackedIndex(hit.data,packed.normalizeKey));stats.push(hit.stats);onProgress?.(file.name,100);onDictionary?.(hit.stats);continue;}
+      if(hit){engine.setPacked(kind as PackedKind,new PackedIndex(hit.data,packed.normalizeKey));stats.push(hit.stats);onDictionary?.(hit.stats);continue;}
       const {stats:report,data}=await compilePackedDictionary({...file,kind},packed.normalizeKey,{onEntry,onProgress});
       stats.push(report);onDictionary?.(report);await writePackedCache({kind:kind as PackedKind,signature,stats:report,data},packed.idb);engine.setPacked(kind as PackedKind,new PackedIndex(data,packed.normalizeKey));continue;
     }
-    const report=await readDictionary(kind,file.blob,file.name,line=>{onEntry?.(kind);engine.add(kind,line);},
-      onProgress?percent=>onProgress(file.name,percent):undefined);
+    const report=await readDictionary(kind,file.blob,file.name,undefined,
+      onProgress?percent=>onProgress(file.name,percent):undefined,(key,value)=>{onEntry?.(kind);engine.addEntry(kind,key,value);});
     onDictionary?.(report);
     stats.push(report);
   }

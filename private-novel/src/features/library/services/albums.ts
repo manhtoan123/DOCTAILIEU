@@ -1,5 +1,5 @@
 import {db,commitImport} from '../../../core/db';
-import {commitBatchImports} from '../../import-export/services/batch-import';
+import {commitBatchImports} from '../../import-export/services/commit-batch-imports';
 
 export interface AlbumImportAssignment {id:string;album:string}
 

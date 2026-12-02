@@ -1,7 +1,7 @@
 // SHA-256 compression and padding from FIPS 180-4, sections 5 and 6.2.
 // Checkpoints always fall on full 64-byte blocks, so only the chaining words persist.
-const initial = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-const round = new Uint32Array([
+const initial = [0x6a09e667|0,0xbb67ae85|0,0x3c6ef372|0,0xa54ff53a|0,0x510e527f|0,0x9b05688c|0,0x1f83d9ab|0,0x5be0cd19|0];
+const round = new Int32Array([
   0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
   0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
   0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
@@ -11,46 +11,63 @@ const round = new Uint32Array([
   0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
 ]);
-const rotate=(value:number,bits:number)=>(value>>>bits)|(value<<(32-bits));
+const schedule = new Int32Array(64);
+const hexWord=(word:number)=>(word>>>0).toString(16).padStart(8,'0');
 
 export function hashSha256Range(bytes:Uint8Array,offset:number,total:number,saved:string|null):string {
   const end=offset+bytes.length;
   if(offset%64||end>total||end<total&&bytes.length%64||offset!==0&&(!saved||!/^[a-f0-9]{64}$/.test(saved)))throw Error('invalid_integrity_checkpoint');
-  const state=new Uint32Array(offset===0?initial:saved!.match(/.{8}/g)!.map(word=>Number.parseInt(word,16)));
-  const schedule=new Uint32Array(64);
-  function blocks(view:DataView,length:number){
+  let h0:number,h1:number,h2:number,h3:number,h4:number,h5:number,h6:number,h7:number;
+  if(offset===0){
+    h0=initial[0];h1=initial[1];h2=initial[2];h3=initial[3];
+    h4=initial[4];h5=initial[5];h6=initial[6];h7=initial[7];
+  }else{
+    h0=Number.parseInt(saved!.slice(0,8),16)|0;h1=Number.parseInt(saved!.slice(8,16),16)|0;
+    h2=Number.parseInt(saved!.slice(16,24),16)|0;h3=Number.parseInt(saved!.slice(24,32),16)|0;
+    h4=Number.parseInt(saved!.slice(32,40),16)|0;h5=Number.parseInt(saved!.slice(40,48),16)|0;
+    h6=Number.parseInt(saved!.slice(48,56),16)|0;h7=Number.parseInt(saved!.slice(56,64),16)|0;
+  }
+  const w=schedule,k=round;
+  function compress(src:Uint8Array,length:number){
     for(let start=0;start<length;start+=64){
-      for(let i=0;i<16;i++)schedule[i]=view.getUint32(start+i*4);
+      for(let i=0,p=start;i<16;i++,p+=4){
+        w[i]=(src[p]<<24)|(src[p+1]<<16)|(src[p+2]<<8)|src[p+3];
+      }
       for(let i=16;i<64;i++){
-        const x=schedule[i-15],y=schedule[i-2];
-        const small0=rotate(x,7)^rotate(x,18)^(x>>>3);
-        const small1=rotate(y,17)^rotate(y,19)^(y>>>10);
-        schedule[i]=schedule[i-16]+small0+schedule[i-7]+small1;
+        const x=w[i-15],y=w[i-2];
+        const s0=((x>>>7)|(x<<25))^((x>>>18)|(x<<14))^(x>>>3);
+        const s1=((y>>>17)|(y<<15))^((y>>>19)|(y<<13))^(y>>>10);
+        w[i]=(w[i-16]+s0+w[i-7]+s1)|0;
       }
-      let a=state[0],b=state[1],c=state[2],d=state[3];
-      let e=state[4],f=state[5],g=state[6],h=state[7];
+      let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
       for(let i=0;i<64;i++){
-        const choose=(e&f)^(~e&g),majority=(a&b)^(a&c)^(b&c);
-        const large0=rotate(a,2)^rotate(a,13)^rotate(a,22);
-        const large1=rotate(e,6)^rotate(e,11)^rotate(e,25);
-        const first=(h+large1+choose+round[i]+schedule[i])|0;
-        const second=(large0+majority)|0;
-        h=g;g=f;f=e;e=(d+first)|0;d=c;c=b;b=a;a=(first+second)|0;
+        const S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));
+        const ch=(e&f)^(~e&g);
+        const t1=(h+S1+ch+k[i]+w[i])|0;
+        const S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));
+        const maj=(a&b)^(a&c)^(b&c);
+        const t2=(S0+maj)|0;
+        h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
       }
-      state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;
-      state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
+      h0=(h0+a)|0;h1=(h1+b)|0;h2=(h2+c)|0;h3=(h3+d)|0;
+      h4=(h4+e)|0;h5=(h5+f)|0;h6=(h6+g)|0;h7=(h7+h)|0;
     }
   }
   const full=bytes.length-(bytes.length%64);
-  blocks(new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),full);
+  if(full>0)compress(bytes,full);
   if(end===total){
     const remaining=bytes.length-full;
-    const padding=new Uint8Array(remaining<56?64:128);
-    padding.set(bytes.subarray(full));
+    const padLen=remaining<56?64:128;
+    const padding=new Uint8Array(padLen);
+    if(remaining>0)padding.set(bytes.subarray(full));
     padding[remaining]=0x80;
-    const view=new DataView(padding.buffer);
-    view.setBigUint64(padding.length-8,BigInt(total)*8n);
-    blocks(view,padding.length);
+    const bitsHi=Math.floor(total/0x20000000);
+    const bitsLo=(total*8)>>>0;
+    padding[padLen-8]=(bitsHi>>>24)&0xff;padding[padLen-7]=(bitsHi>>>16)&0xff;
+    padding[padLen-6]=(bitsHi>>>8)&0xff;padding[padLen-5]=bitsHi&0xff;
+    padding[padLen-4]=(bitsLo>>>24)&0xff;padding[padLen-3]=(bitsLo>>>16)&0xff;
+    padding[padLen-2]=(bitsLo>>>8)&0xff;padding[padLen-1]=bitsLo&0xff;
+    compress(padding,padLen);
   }
-  return Array.from(state,word=>word.toString(16).padStart(8,'0')).join('');
+  return hexWord(h0)+hexWord(h1)+hexWord(h2)+hexWord(h3)+hexWord(h4)+hexWord(h5)+hexWord(h6)+hexWord(h7);
 }

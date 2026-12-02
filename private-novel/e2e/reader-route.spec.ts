@@ -1,9 +1,13 @@
 import {test,expect} from '@playwright/test';
-test('chapter URLs survive reload, browser back and forward without changing source',async({page})=>{
+async function isolateEmptyCloud(page:import('@playwright/test').Page){
   await page.route('**/api/**',route=>route.fulfill({status:503,body:'{}'}));
+  await page.route('**/api/cloud/**',route=>route.fulfill({json:route.request().url().includes('dictionaries')?{version:1,dictionaries:[]}:route.request().url().includes('deletions')?{ids:[],cursor:null}:{books:[],cursor:null}}));
+}
+test('chapter URLs survive reload, browser back and forward without changing source',async({page})=>{
+  await isolateEmptyCloud(page);
   await page.goto('/');
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
-  await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}\/[A-Za-z0-9_-]{22}$/);
+  await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}\/[A-Za-z0-9_-]{22}$/,{timeout:15000});
   const first=page.url();
   const source=await page.evaluate(async()=>{const path='/src/core/db.ts';const {db}=await import(/* @vite-ignore */path);return db.chapters.toArray();});
   await page.getByRole('link',{name:'Chương sau →'}).first().click();
@@ -17,12 +21,19 @@ test('chapter URLs survive reload, browser back and forward without changing sou
   await page.getByRole('link',{name:'Thông tin Một khoảng bình yên',exact:true}).click();await expect(page).toHaveURL(/\/book\//);
   await page.reload();await expect(page.getByRole('region',{name:'Thông tin truyện',exact:true})).toBeVisible();
   await page.getByRole('link',{name:'← Tủ sách',exact:true}).click();
-  await page.getByRole('button',{name:'⚙ Cài đặt',exact:true}).click();await expect(page).toHaveURL(/\/settings\/dictionary$/);
-  await page.getByLabel('Nhóm cài đặt',{exact:true}).selectOption('about');await page.reload();
-  await expect(page.getByLabel('Nhóm cài đặt',{exact:true})).toHaveValue('about');
+  await page.getByRole('button',{name:'Cài đặt',exact:true}).click();
+  const isApp=await page.evaluate(()=>document.documentElement.dataset.surface==='app');
+  await expect(page).toHaveURL(isApp?/\/settings$/:/\/settings\/dictionary$/);
+  await page.getByRole('navigation',{name:'Nhóm cài đặt',exact:true}).getByRole('button',{name:'Thông tin',exact:true}).click();
+  await expect(page).toHaveURL(/\/settings\/about$/);
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Thông tin',exact:true})).toBeVisible();
+  if(!isApp){
+    await expect(page.getByRole('navigation',{name:'Nhóm cài đặt',exact:true}).getByRole('button',{name:'Thông tin',exact:true})).toHaveAttribute('aria-current','page');
+  }
 });
 test('malformed deep link leaves the library usable',async({page})=>{
-  await page.route('**/api/**',route=>route.fulfill({status:503,body:'{}'}));
+  await isolateEmptyCloud(page);
   await page.goto('/');await page.evaluate(()=>{history.pushState(null,'','/read/%E0%A4%A/chapter');window.dispatchEvent(new PopStateEvent('popstate'));});await expect(page.getByRole('heading',{name:'Tủ sách',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');
 });
@@ -54,13 +65,19 @@ test('cloud-only chapter deep link restores the selected book through checked sn
 });
 
 test('direct chapter entry returns to original entry after internal next and browser back',async({page})=>{
- await page.route('**/api/**',r=>r.fulfill({status:503,body:'{}'}));await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}\/[A-Za-z0-9_-]{22}$/);const first=page.url();await page.goto(first);await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');await page.keyboard.press('ArrowRight');await expect(page.locator('.prose')).toContainText('Lối mòn trong vườn');await page.goBack();await expect(page).toHaveURL(first);await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');
+ await isolateEmptyCloud(page);await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}\/[A-Za-z0-9_-]{22}$/);const first=page.url();await page.goto(first);await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');
+ if(await page.evaluate(()=>document.documentElement.dataset.surface==='app')){
+  await page.getByRole('link',{name:'Chương sau →'}).first().click();
+ }else{
+  await page.keyboard.press('ArrowRight');
+ }
+ await expect(page.locator('.prose')).toContainText('Lối mòn trong vườn');await page.goBack();await expect(page).toHaveURL(first);await expect(page.locator('.prose')).toContainText('Một chỗ ngồi bên cửa sổ');
 });
 
 
 
 test('legacy UUID link becomes short without inserting a history entry or following a different bookmark',async({page})=>{
- await page.route('**/api/**',r=>r.fulfill({status:503,body:'{}'}));
+ await isolateEmptyCloud(page);
  await page.goto('/');await page.getByRole('button',{name:'Đọc truyện mẫu →'}).click();
  await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}\/[A-Za-z0-9_-]{22}$/);
  const first=page.url();

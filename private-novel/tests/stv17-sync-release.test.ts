@@ -219,6 +219,41 @@ describe('STV17 Sync & Release API + Local Shared State', () => {
       excludeDomains: ['pixiv.net', 'example.com'],
     });
 
+    // Accidental empty replaceNames / replaceExcludes without allowClear must not wipe non-empty cloud data.
+    const emptyNameReplace = await handleStv17Sync(
+      new Request('https://thu-phong-private.pages.dev/api/stv17/sync', {
+        method: 'POST',
+        headers: {Origin: extOrigin, 'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          action: 'replaceNames',
+          namedata: '',
+          baseNameRevision: mergedJson.nameRevision,
+        }),
+      }),
+      env,
+    );
+    expect(emptyNameReplace.status).toBe(200);
+    const preservedNames = await emptyNameReplace.json() as {namedata: string};
+    expect(preservedNames.namedata).toContain('$张三=Trương Tam');
+    expect(preservedNames.namedata).toContain('$王五=Vương Ngũ');
+
+    const emptyExcludesReplace = await handleStv17Sync(
+      new Request('https://thu-phong-private.pages.dev/api/stv17/sync', {
+        method: 'POST',
+        headers: {Origin: extOrigin, 'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          action: 'replaceExcludes',
+          domains: [],
+        }),
+      }),
+      env,
+    );
+    expect(emptyExcludesReplace.status).toBe(200);
+    expect(await emptyExcludesReplace.json()).toMatchObject({
+      ok: true,
+      excludeDomains: ['pixiv.net', 'example.com'],
+    });
+
     const disabled = await handleStv17Sync(
       new Request('https://thu-phong-private.pages.dev/api/stv17/sync'),
       {...env, SHARED_STATE_ENABLED: 'false'},

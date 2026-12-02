@@ -4,7 +4,9 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.webkit.WebView;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -65,6 +67,45 @@ public class BackgroundWorkPlugin extends Plugin {
         plugin.notifyListeners("stopRequested", payload, true);
     }
 
+    static void syncWebViewKeepAlive(boolean active) {
+        BackgroundWorkPlugin plugin = activeInstance.get();
+        if (plugin == null) return;
+        Bridge bridge = plugin.getBridge();
+        if (bridge == null) return;
+        WebView webView = bridge.getWebView();
+        if (webView == null) return;
+        webView.post(() -> {
+            if (webView instanceof KeepAliveWebView) {
+                ((KeepAliveWebView) webView).setBackgroundKeepAlive(active);
+            } else if (active) {
+                webView.onResume();
+                webView.resumeTimers();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true);
+            }
+        });
+    }
+
+    static void pulseWebViewKeepAlive() {
+        BackgroundWorkPlugin plugin = activeInstance.get();
+        if (plugin == null) return;
+        Bridge bridge = plugin.getBridge();
+        if (bridge == null) return;
+        WebView webView = bridge.getWebView();
+        if (webView == null) return;
+        webView.post(() -> {
+            if (webView instanceof KeepAliveWebView) {
+                ((KeepAliveWebView) webView).pulseBackgroundKeepAlive();
+            } else {
+                webView.onResume();
+                webView.resumeTimers();
+            }
+        });
+    }
+
     @PluginMethod
     public void ensureNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -108,6 +149,8 @@ public class BackgroundWorkPlugin extends Plugin {
         intent.putExtra(BackgroundWorkService.EXTRA_INDETERMINATE, indeterminate);
         intent.putExtra(BackgroundWorkService.EXTRA_TASK_KIND, taskKind);
 
+        BackgroundWorkService.setKeepAliveRequested(true);
+        syncWebViewKeepAlive(true);
         try {
             if (BackgroundWorkService.isRunning()) {
                 context.startService(intent);
@@ -116,6 +159,10 @@ public class BackgroundWorkPlugin extends Plugin {
             }
         } catch (RuntimeException ignored) {
             // Avoid crashing if OS disallows FGS launch while already backgrounded.
+            if (!BackgroundWorkService.isRunning()) {
+                BackgroundWorkService.setKeepAliveRequested(false);
+                syncWebViewKeepAlive(false);
+            }
         }
         call.resolve();
     }
@@ -128,6 +175,8 @@ public class BackgroundWorkPlugin extends Plugin {
         boolean notifyIfBackground = Boolean.TRUE.equals(call.getBoolean("notifyIfBackground", true));
         boolean shouldNotify = notifyIfBackground && !inForeground && title != null && !title.isEmpty();
 
+        BackgroundWorkService.setKeepAliveRequested(false);
+        syncWebViewKeepAlive(false);
         if (BackgroundWorkService.isRunning()) {
             Intent intent = new Intent(context, BackgroundWorkService.class);
             intent.setAction(BackgroundWorkService.ACTION_FINISH);
@@ -148,6 +197,8 @@ public class BackgroundWorkPlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         Context context = getContext();
+        BackgroundWorkService.setKeepAliveRequested(false);
+        syncWebViewKeepAlive(false);
         if (BackgroundWorkService.isRunning()) {
             Intent intent = new Intent(context, BackgroundWorkService.class);
             intent.setAction(BackgroundWorkService.ACTION_STOP);

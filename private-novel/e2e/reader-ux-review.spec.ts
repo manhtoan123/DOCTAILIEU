@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openNamePanel} from './_helpers/reader-panels';
 
 // Independent review fixtures: real IndexedDB, Reader and language Worker.
 // Only Audio/network and deliberately pending storage reads are controlled.
@@ -19,8 +20,7 @@ async function seed(page:Page){
   await expect.poll(()=>page.evaluate(()=>scrollY)).toBeGreaterThan(600);
 }
 async function openNames(page:Page){
-  await page.getByRole('button',{name:'Cài đặt đọc truyện',exact:true}).click();
-  await page.getByRole('button',{name:'✎ Name',exact:true}).click();
+  await openNamePanel(page);
   return page.getByRole('dialog',{name:'Name riêng của truyện',exact:true});
 }
 

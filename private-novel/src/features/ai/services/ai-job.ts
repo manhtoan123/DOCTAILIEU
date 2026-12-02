@@ -12,6 +12,8 @@ const requestAttempts=new WeakMap<AiChapterBudget,AiRequestAttempts>();
 export function resumeAiChapterBudget(budget:AiChapterBudget){requestAttempts.delete(budget);}
 
 export const AI_RECOVERY_ROUND_WAIT_MS=60_000;
+const SUSPEND_OVERSHOOT_MS=15_000;
+const MAX_SUSPEND_CREDIT_MS=30*60_000;
 /** Renewal is allowed only for exhausted budgets, after a cooling interval. */
 export function selectAiChapterBudget(previous:AiChapterBudget|undefined,limits=AI_CHAPTER_LIMITS,options:{automatic?:boolean;renewBudget?:boolean}={}):AiChapterBudget{
   if(!options.automatic||!previous)return createAiChapterBudget(limits);
@@ -26,8 +28,40 @@ export class AiChapterJob {
   readonly controller=new AbortController();
   readonly budget:AiChapterBudget;
   private failure?:AiTranslateClientError;
+  private committing=false;
+  private deadlineTimer?:ReturnType<typeof setTimeout>;
+  private suspendCreditMs=0;
   constructor(private limits=AI_CHAPTER_LIMITS,readonly metrics?:AiRunMetrics,budget?:AiChapterBudget,private immediate=false){this.budget=budget??createAiChapterBudget(limits);}
+  private extendForSuspension(overshootMs:number):boolean{
+    if(this.committing||this.failure||this.controller.signal.aborted||this.budget.sends>=this.limits.sends)return false;
+    const remainingCredit=MAX_SUSPEND_CREDIT_MS-this.suspendCreditMs;
+    if(remainingCredit<=0)return false;
+    const addMs=Math.min(remainingCredit,Math.max(60_000,Math.max(0,overshootMs)+60_000));
+    this.suspendCreditMs+=addMs;
+    const now=Date.now();
+    this.budget.deadline=Math.max(this.budget.deadline+addMs,now+Math.min(this.limits.durationMs,addMs));
+    this.scheduleDeadlineTimer();
+    return true;
+  }
+  private scheduleDeadlineTimer(){
+    clearTimeout(this.deadlineTimer);
+    const targetAt=this.budget.deadline;
+    const delay=Math.max(0,targetAt-Date.now());
+    this.deadlineTimer=setTimeout(()=>{
+      this.deadlineTimer=undefined;
+      const overshootMs=Math.max(0,Date.now()-targetAt);
+      if(overshootMs>=SUSPEND_OVERSHOOT_MS&&this.extendForSuspension(overshootMs))return;
+      this.exhaust('chapter_deadline');
+    },delay);
+  }
+  /** Once network output passed validation and local IDB commit started, do not let budget timeout abort persistence. */
+  beginCommit(){
+    this.committing=true;
+    clearTimeout(this.deadlineTimer);
+    this.deadlineTimer=undefined;
+  }
   private exhaust(reason:'chapter_deadline'|'send_limit'){
+    if(this.committing)return this.failure??new AiTranslateClientError('ai_recovery_exhausted','',undefined,reason);
     this.budget.recoveryAt??=Date.now()+AI_RECOVERY_ROUND_WAIT_MS;
     this.failure??=new AiTranslateClientError('ai_recovery_exhausted',this.immediate?'Đợt dịch đã hết lượt hoặc thời gian thực hiện. Đã giữ tiến độ; bạn có thể tiếp tục ngay.':reason==='chapter_deadline'
       ?'Đợt dịch vượt thời gian chờ; đang giữ tiến độ để tự phục hồi.'
@@ -35,6 +69,10 @@ export class AiChapterJob {
     this.controller.abort();return this.failure;
   }
   check(){
+    if(this.committing){
+      if(this.controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
+      return;
+    }
     if(this.failure)throw this.failure;
     if(this.controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
     if(Date.now()>=this.budget.deadline)throw this.exhaust('chapter_deadline');
@@ -42,19 +80,26 @@ export class AiChapterJob {
   send<T>(operation:()=>Promise<T>,identity?:string):Promise<T>{
     if(identity!==undefined){let attempts=requestAttempts.get(this.budget);if(!attempts)requestAttempts.set(this.budget,attempts=new AiRequestAttempts());return attempts.send(identity,()=>this.send(operation));}
     this.check();if(this.budget.sends>=this.limits.sends)throw this.exhaust('send_limit');
-    this.budget.sends++;return this.metrics?this.metrics.send(operation):operation();
+    this.budget.sends++;
+    const pending=this.metrics?this.metrics.send(operation):operation();
+    return pending.catch(error=>{
+      if(error instanceof AiTranslateClientError&&error.reason==='background_suspended'){
+        this.extendForSuspension(error.suspendedMs??60_000);
+      }
+      throw error;
+    });
   }
   run<T>(operation:()=>Promise<T>):Promise<T>{
-    let timer:ReturnType<typeof setTimeout>|undefined,abort!:()=>void;
+    let abort!:()=>void;
     const stopped=new Promise<never>((_,reject)=>{
       abort=()=>reject(this.failure??new DOMException('Cancelled','AbortError'));
       this.controller.signal.addEventListener('abort',abort,{once:true});
-      timer=setTimeout(()=>this.exhaust('chapter_deadline'),Math.max(0,this.budget.deadline-Date.now()));
+      this.scheduleDeadlineTimer();
       if(this.controller.signal.aborted)abort();
     });
     let work:Promise<T>;
     try{this.check();work=operation();}catch(error){work=Promise.reject(error);}
-    return Promise.race([work,stopped]).then(value=>{this.metrics?.finish();return value;},error=>{this.metrics?.finish(error);throw error;}).finally(()=>{clearTimeout(timer);this.controller.signal.removeEventListener('abort',abort);});
+    return Promise.race([work,stopped]).then(value=>{this.metrics?.finish();return value;},error=>{this.metrics?.finish(error);throw error;}).finally(()=>{clearTimeout(this.deadlineTimer);this.deadlineTimer=undefined;this.controller.signal.removeEventListener('abort',abort);});
   }
 }
 

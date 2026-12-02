@@ -13,7 +13,7 @@ const INCLUDED_FILES = ['manifest.json'];
 
 function parseArgs(argv) {
   const opts = {
-    source: resolve(ROOT, '..', 'stv17'),
+    source: resolve(ROOT, '..', '..', 'stv17'),
     upload: false,
     notes: '',
     buildId: '',

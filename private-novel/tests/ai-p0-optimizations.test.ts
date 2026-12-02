@@ -4,6 +4,7 @@ import {db} from '../src/core/db';
 import {AI_DEFAULTS,AiReadingSession,type AiReadingSource} from '../src/features/ai/services/ai-reading';
 import {aiQuotaFeedback,withAiRequestCapacity,type AiPartsControl} from '../src/features/ai/services/ai-scheduler';
 import {readAiParts,readCompletedAiReadingCache,writeAiPart,writeAiReadingCache} from '../src/features/ai/services/ai-reading-cache';
+import {aiTranslationStore} from '../src/features/ai/services/ai-translation-store';
 import {handleAiTranslate,resetAiKeyState} from '../server/ai-translate';
 
 const source:AiReadingSource={bookId:'p0-book',id:'p0-ch',revision:1,text:'林儿来到山门前。'};
@@ -13,6 +14,7 @@ beforeEach(async()=>{
   resetAiKeyState();
   await db.delete();
   await db.open();
+  await aiTranslationStore.deleteDatabase();
   await db.books.put({id:source.bookId,title:'P0',author:'',createdAt:1,updatedAt:1,status:'ready',charCount:source.text.length,chapterCount:1});
   await db.chapters.put({...source,order:0,title:'Ch 1',sourceId:'orig'});
 });

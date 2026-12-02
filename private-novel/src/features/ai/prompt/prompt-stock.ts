@@ -2,7 +2,8 @@ import {fail,object,text} from './prompt-schema';
 import {DEFAULT_SECOND_HALF_PROMPT} from '../services/ai-hybrid-prompt';
 import {promptStockChanged} from './prompt-sync';
 import { db } from '../../../core/db';
-import { AI_DEFAULTS, aiBookSettingsKey, queueAiSettings, type ReadingAiSettings } from '../services/ai-reading';
+import { AI_DEFAULTS, aiBookSettingsKey, queueAiSettings } from '../services/ai-settings';
+import type { ReadingAiSettings } from '../types/ai-settings-type';
 
 
 export {PROMPT_STOCK_KEY,DEFAULT_PROMPT_PROFILE_ID,validatePromptSettings} from './prompt-schema';

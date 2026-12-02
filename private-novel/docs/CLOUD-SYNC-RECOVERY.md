@@ -55,3 +55,14 @@ downloadCloudBook báo % theo byte từ stream tới App khi mở truyện chỉ
 ## Thanh tiến độ chung thay cho phần trăm từng truyện
 
 Một thanh tiến độ chung. Chiều lên tính số truyện đã xử lý trên tổng hàng đợi, gồm tệp gốc và lần thử lại, hiển thị lỗi riêng; chiều xuống dùng thanh chờ cho lượt cập nhật danh mục vì API phân trang chưa có tổng. Bỏ % theo từng truyện và XHR của lượt trước. Không thêm truy vấn COUNT hay tải hàng loạt. Build/diff đạt; unit 6/6 có mốc 0–7, E2E 4/4 ở preview và production với API tổng hợp, Edge desktop và Android mô phỏng. Pages d0b3e405, rollback 66b697da, canonical index-Cn5NcnrB.js. Log .dsh-tmp/cloud-batch-*.log.
+
+
+## Tối ưu cache danh mục D1 & bật `enable_request_signal` (27/11/2026)
+
+- **Hành vi:**
+  - `listCloudBooks()` ([cloud-client.ts](../src/features/sync-cloud/services/cloud-client.ts)) gửi `X-Catalog-Format: 1` để giữ trường `format` trong cache IndexedDB (tránh ghi đè danh sách thiếu `format` làm `refreshCloudCatalog()` phải gửi `X-Catalog-Format: refresh` và tải lại toàn bộ các trang), đồng thời chỉ ghi cache khi mọi mục đều có trường `format` (không làm hỏng cache trước phản hồi từ server cũ).
+  - `catalogFormatSql` ([cloud-library.ts](../server/cloud-library.ts)) gộp hai nhánh `EXISTS` trên `cloud_originals` thành một lượt quét duy nhất (`MAX(CASE ...)` giữ ưu tiên `epub` > `txt` > `null`) và tự fallback an toàn nếu schema cũ chưa có bảng `cloud_epub_original_refs`.
+  - Bật `"compatibility_flags": ["enable_request_signal"]` trong [wrangler.jsonc](../wrangler.jsonc) và [wrangler.ai.jsonc](../wrangler.ai.jsonc) (giữ `compatibility_date: "2026-01-01"`) để các trình lắng nghe `request.signal` ở AI dịch, CapCut TTS và upload tệp gốc thực sự nhận sự kiện ngắt khi người dùng hủy/đóng trang.
+- **Nguồn tham khảo:** [Cloudflare Workers `enable_request_signal`](https://developers.cloudflare.com/changelog/post/2026-11-02-request-signal-default/) · [D1 Insights & Pricing](https://developers.cloudflare.com/d1/platform/pricing/).
+- **Kiểm tra:** Unit kho chung/danh mục `10/10` file (`120/120`, gồm 3 ca hồi quy mới trong `tests/catalog-revision-sync.test.ts`), native workerd/D1/R2 `4/4` file (`40/40`), `npm.cmd run build` (`VITE_TTS_GATEWAY=capcut-v2`, `index-CQlemrF5.js`), `wrangler deploy --config wrangler.ai.jsonc --dry-run` và `wrangler pages functions build` đều mã thoát `0`; E2E `e2e/cloud-catalog.spec.ts` + `e2e/public-library.spec.ts` trên `vite preview` đạt `8/8` (`chromium` + `android-layout`). Log tại `.dsh-tmp/cf-opt/`.
+- **Trạng thái deploy & giới hạn:** **Chưa deploy** lên Cloudflare Pages / AI Worker vì `wrangler whoami` trong phiên hiện tại chưa đăng nhập (`Not authenticated`). Do đó chưa đo trực tiếp số dòng đọc D1 sau tối ưu, chưa kiểm tra 3 bản truyện đang chờ từ 12/11 trên D1 production và chưa kiểm thực tế cắt `request.signal` trên production.
