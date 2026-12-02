@@ -1,6 +1,6 @@
 # Private Novel
 
-02/12/2026. [Chỉ mục](private-novel/docs/README.md) · [Quy tắc](AGENTS.md) · [Nhật ký](HANDOFF-LOG.md).
+02/12/2026. [Chỉ mục](private-novel/docs/README.md) · [Quy tắc](AGENTS.md) · [Nhật ký](HANDOFF-LOG.md) · [Khảo sát bản GitHub và kết quả kiểm tra](private-novel/docs/PROJECT-SNAPSHOT-2026-12-02.md).
 
 ## Bản phát hành và tính năng
 

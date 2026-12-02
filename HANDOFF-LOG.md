@@ -2016,3 +2016,8 @@ Model/effort runtime chưa xác minh. Phạm vi: packed-index/cache, local langu
 - **Kiểm tra** Unit trọng tâm 26/26, E2E Android mode 1/1, hồi quy web 4/4, ảnh ba theme và Impeccable detect không phát hiện lỗi ở bề mặt mới.
 - **Phát hành** OTA `0.5.25-20261202`, `minNativeVersionCode=5`, `2.199.683` byte, SHA-256 `8a3cc6a413bb481aeed7bb0eff793a0482c2ff6ef23df5ac63dc7a13b8407bdc`, rollback `0.5.24-20261201`. Đối chiếu manifest live, CORS từ APK và toàn bộ gói tải về với SHA bản build. APK hiện hành `v0.5.1`.
 - **Giới hạn** E2E dùng AI giả lập và Pixel 7 mô phỏng trong Edge. Kiểm bridge thông báo hệ thống qua unit, chưa chạy cài OTA hoặc thử kéo thanh thông báo trên máy Android thật.
+
+
+## 02/12/2026 · Khảo sát và lưu bản mã nguồn trên GitHub
+
+Codex đối chiếu 255 tệp của Thư Phòng với 3b90e77, chuẩn bị nhánh `snapshot/thu-phong-2026-12-02` từ một bản sao riêng và giữ phạm vi STV17 của commit gốc. Chủ dự án đã xác nhận dùng kho công khai hiện tại. Build đạt. Unit báo 78 lỗi, trong đó 64 ca cũng báo lỗi ở commit gốc. Audit đạt theo 7 kỳ vọng đã khai báo. E2E đạt 9/10, ca còn lại đạt khi dùng nhãn liên kết desktop hiện hành. [Báo cáo, mã nguồn và phạm vi xác minh](private-novel/docs/PROJECT-SNAPSHOT-2026-12-02.md).

@@ -10,6 +10,7 @@ Rà soát code web và ý tưởng GitHub: [so sánh hiện trạng và cơ hộ
 
 ## Hướng dẫn sử dụng và phát triển
 
+- [Khảo sát mã nguồn Thư Phòng ngày 02/12/2026](PROJECT-SNAPSHOT-2026-12-02.md).
 - [Chạy ứng dụng](../README.md), [bản đồ code](../src/README.md), [scripts](../scripts/README.md).
 - [Hướng dẫn sử dụng](USER-GUIDE.md), [hướng dẫn học dự án](PROJECT-LEARNING-GUIDE.md).
 - [Bản đồ mã dùng chung cho nhập, chia và xuất chương](DOCUMENT-CHAPTER-REUSE.md).
